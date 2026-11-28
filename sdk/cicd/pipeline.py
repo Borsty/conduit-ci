@@ -1,8 +1,8 @@
-"""Pipeline-DSL: Pipeline, Steps, Docker-Image pro Pipeline oder Step.
+"""Pipeline DSL: pipeline, steps, Docker image per pipeline or step.
 
-``needs``: Abhängigkeit, Step läuft erst nach Erfolg der genannten (sonst übersprungen).
-``after``: nur Reihenfolge, Step läuft nach den genannten, egal wie sie ausgingen.
-Steps ohne Beziehung zueinander laufen parallel (bis ``Pipeline(parallel=…)``, Standard 4; 1 = nacheinander).
+``needs``: dependency; the step only runs after the named ones succeeded (otherwise skipped).
+``after``: ordering only; the step runs after the named ones, however they ended.
+Unrelated steps run in parallel (up to ``Pipeline(parallel=…)``, default 4; 1 = sequential).
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from typing import Callable
 
 
 class StepFailed(Exception):
-    """Ein Step ist fehlgeschlagen (z. B. Exit-Code != 0 in ``ctx.sh``)."""
+    """A step failed (e.g. exit code != 0 in ``ctx.sh``)."""
 
 
 @dataclass
@@ -20,16 +20,16 @@ class Step:
     fn: Callable
     needs: list[str] = field(default_factory=list)
     after: list[str] = field(default_factory=list)
-    image: str | None = None       # None → Image der Pipeline; "host" → ohne Docker
+    image: str | None = None       # None → the pipeline's image; "host" → without Docker
     allow_failure: bool = False
-    when: Callable | None = None   # when(ctx) -> bool; False → Step wird übersprungen
+    when: Callable | None = None   # when(ctx) -> bool; False → step is skipped
 
 
 class Pipeline:
     def __init__(self, name: str, image: str | None = None, env: dict | None = None, caches: dict | None = None,
                  parallel: int = 4):
-        """caches: {"m2": "/root/.m2"} → benanntes Docker-Volume ``cicd-cache-m2`` in jedem Step-Container
-        (bleibt zwischen Runs erhalten, z. B. Maven-/Gradle-/npm-Cache)."""
+        """caches: {"m2": "/root/.m2"} → named Docker volume ``cicd-cache-m2`` in every step container
+        (kept between runs, e.g. Maven/Gradle/npm cache)."""
         self.name = name
         self.image = image
         self.env = dict(env or {})
@@ -42,7 +42,7 @@ class Pipeline:
         def deco(fn):
             n = name or fn.__name__
             if n in self.steps:
-                raise ValueError(f"Step {n!r} doppelt definiert")
+                raise ValueError(f"Step {n!r} defined twice")
             ref = lambda d: d if isinstance(d, str) else getattr(d, "__cicd_step__", d.__name__)
             self.steps[n] = Step(n, fn, [ref(d) for d in needs], [ref(d) for d in after], image, allow_failure, when)
             fn.__cicd_step__ = n
@@ -50,16 +50,16 @@ class Pipeline:
         return deco
 
     def order(self) -> list[Step]:
-        """Topologische Reihenfolge; Definitionsreihenfolge bleibt erhalten, wo möglich."""
+        """Topological order; definition order is kept where possible."""
         done, out, visiting = set(), [], set()
 
         def visit(n, chain=()):
             if n in done:
                 return
             if n not in self.steps:
-                raise ValueError(f"Unbekannter Step {n!r} in needs/after von {chain[-1] if chain else '?'}")
+                raise ValueError(f"unknown step {n!r} in needs/after of {chain[-1] if chain else '?'}")
             if n in visiting:
-                raise ValueError("Zyklus: " + " → ".join((*chain, n)))
+                raise ValueError("cycle: " + " → ".join((*chain, n)))
             visiting.add(n)
             for d in self.steps[n].needs + self.steps[n].after:
                 visit(d, (*chain, n))

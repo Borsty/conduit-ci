@@ -9,7 +9,7 @@ from ..pipeline import StepFailed
 
 
 def junit(ctx, pattern: str, label: str = "Tests") -> dict:
-    """Liest JUnit-XML (Surefire, Gradle, Apidog) aus dem Workspace und zeigt Ergebnis-Widgets."""
+    """Reads JUnit XML (Surefire, Gradle, Apidog) from the workspace and shows result widgets."""
     tot = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0, "time": 0.0}
     failed = []
     for path in sorted(glob.glob(os.path.join(ctx.workspace, pattern), recursive=True)):
@@ -26,21 +26,21 @@ def junit(ctx, pattern: str, label: str = "Tests") -> dict:
             for tc in s.iter("testcase"):
                 if tc.find("failure") is not None or tc.find("error") is not None:
                     failed.append({"Test": f"{tc.get('classname', '')}.{tc.get('name', '')}".strip("."),
-                                   "Zeit": f"{float(tc.get('time', 0) or 0):.2f}s"})
+                                   "Time": f"{float(tc.get('time', 0) or 0):.2f}s"})
     bad = tot["failures"] + tot["errors"]
     ok = tot["tests"] - bad - tot["skipped"]
     if tot["tests"]:
-        ctx.ui.metric(label, f"{ok}/{tot['tests'] - tot['skipped']}", "grün", tone="err" if bad else "ok")
-        ctx.ui.progress(f"{label}: Erfolgsquote", ok / max(1, tot["tests"] - tot["skipped"]), tone="err" if bad else "ok")
+        ctx.ui.metric(label, f"{ok}/{tot['tests'] - tot['skipped']}", "green", tone="err" if bad else "ok")
+        ctx.ui.progress(f"{label}: pass rate", ok / max(1, tot["tests"] - tot["skipped"]), tone="err" if bad else "ok")
         if failed:
-            ctx.ui.table(f"{label}: fehlgeschlagen", failed[:25])
+            ctx.ui.table(f"{label}: failed", failed[:25])
     else:
-        ctx.ui.badge(label, f"keine Berichte ({pattern})", tone="warn")
+        ctx.ui.badge(label, f"no reports ({pattern})", tone="warn")
     return tot
 
 
 def maven(ctx, goals: str = "verify", args: str = "", reports: bool = True, image: str | None = None) -> dict | None:
-    """``./mvnw -B`` (falls vorhanden, sonst ``mvn``). Mit Cache: ``Pipeline(caches={"m2": "/root/.m2"})``."""
+    """``./mvnw -B`` (if present, otherwise ``mvn``). With a cache: ``Pipeline(caches={"m2": "/root/.m2"})``."""
     mvn = "./mvnw" if os.path.exists(os.path.join(ctx.workspace, "mvnw")) else "mvn"
     rc = ctx.sh(f"{mvn} -B -ntp {goals} {args}".strip(), check=False, image=image)
     res = junit(ctx, "**/target/surefire-reports/TEST-*.xml", "Unit-Tests") if reports else None
@@ -52,7 +52,7 @@ def maven(ctx, goals: str = "verify", args: str = "", reports: bool = True, imag
 
 
 def gradle(ctx, tasks: str = "build", args: str = "", reports: bool = True, image: str | None = None) -> dict | None:
-    """``./gradlew`` (falls vorhanden, sonst ``gradle``). Cache: ``caches={"gradle": "/root/.gradle"}``."""
+    """``./gradlew`` (if present, otherwise ``gradle``). Cache: ``caches={"gradle": "/root/.gradle"}``."""
     gw = "./gradlew" if os.path.exists(os.path.join(ctx.workspace, "gradlew")) else "gradle"
     rc = ctx.sh(f"{gw} --no-daemon {tasks} {args}".strip(), check=False, image=image)
     res = junit(ctx, "**/build/test-results/**/TEST-*.xml", "Tests") if reports else None

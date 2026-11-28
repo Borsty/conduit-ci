@@ -1,9 +1,9 @@
-"""Gemeinsame Pipeline der Shop-Microservices (catalog, cart): einmal bauen, dasselbe Image befördern.
+"""Shared pipeline of the shop microservices (catalog, cart): build once, promote the same image.
 
-Parameter (vom Release über ``ctx.trigger`` oder per ▶ in der UI):
-  target  = test | prod | (leer: beides, Einzel-Run mit eigener Entscheidungsmatrix)
-  version = Image-Tag; fehlt er, ist es die Uhrzeit. ``target=prod`` baut nicht neu, sondern nimmt ``<svc>:<version>``.
-  gated=1 = Freigabe ist schon im Release passiert, hier keine Matrix.
+Parameters (from the release via ``ctx.trigger`` or via ▶ in the UI):
+  target  = test | prod | (empty: both, a standalone run with its own decision matrix)
+  version = image tag; if missing, the current time. ``target=prod`` doesn't rebuild but takes ``<svc>:<version>``.
+  gated=1 = approval already happened in the release, no matrix here.
 """
 import time
 
@@ -11,7 +11,7 @@ from cicd import Pipeline, kit
 from cicd.pipeline import StepFailed
 
 NOMAD = dict(cluster="shop", addr_secret="NOMAD_ADDR_DEMO", token_secret=None)
-HOST = "http://172.17.0.1"   # docker0 auf Claude-Bridge, feste Ports der Nomad-Jobs
+HOST = "http://172.17.0.1"   # docker0 of the host, fixed ports of the Nomad jobs
 
 
 def target(ctx):
@@ -54,10 +54,10 @@ def make(svc: str, test_port: int) -> Pipeline:
     @p.step(after=[apidog, matrix], image=kit.NOMAD_IMAGE, when=to_prod)
     def deploy_prod(ctx):
         if target(ctx) == "" and not ctx.vars.get("tested"):
-            raise StepFailed("Testumgebung nicht grün")
+            raise StepFailed("test environment not green")
         if target(ctx) == "" and ctx.params.get("gated") != "1":
-            kit.gate(ctx, f"shop-{svc} nach Prod")
-        image = ctx.vars.get("image") or f"shop-{svc}:{version(ctx)}"   # build once: dasselbe Image wie im Test
+            kit.gate(ctx, f"shop-{svc} to prod")
+        image = ctx.vars.get("image") or f"shop-{svc}:{version(ctx)}"   # build once: the same image as in test
         kit.nomad_deploy(ctx, "deploy/prod.nomad.hcl", vars={"image": image}, job=f"shop-{svc}", **NOMAD)
 
     return p

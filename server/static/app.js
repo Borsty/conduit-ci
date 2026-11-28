@@ -1,24 +1,24 @@
-// cicd Web-UI: Vanilla-JS, Hash-Router, kein Build. Strenge CSP: keine Inline-Handler, alles per Delegation.
+// cicd web UI: vanilla JS, hash router, no build step. Strict CSP: no inline handlers, everything via delegation.
 'use strict';
 const $app = document.getElementById('app');
 const API = 'api';
 let me = null, ROLE = null, timer = null;
-let WS = localStorage.getItem('cicd.ws') || '', WSLIST = [];   // '' = alle Workspaces
+let WS = localStorage.getItem('cicd.ws') || '', WSLIST = [];   // '' = all workspaces
 const wsq = (pre = '?') => WS ? `${pre}ws=${encodeURIComponent(WS)}` : '';
 const wsOpts = cur => WSLIST.map(w => `<option value="${esc(w.name)}" ${w.name === (cur || 'default') ? 'selected' : ''}>${esc(w.title || w.name)}</option>`).join('');
-const ROUTE = { manuell: 'Manuell', knopfdruck: 'Knopfdruck', dark: 'Dark Deployment', cd: 'CD' };
+const ROUTE = { manual: 'Manual', button: 'Button', dark: 'Dark deployment', cd: 'CD', manuell: 'Manual', knopfdruck: 'Button' };   // old German keys of earlier runs
 
-// ---------- Hilfen ----------
+// ---------- Helpers ----------
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const ago = t => { if (!t) return '–'; const s = Date.now() / 1000 - t; if (s < 60) return 'gerade eben'; if (s < 3600) return `vor ${Math.floor(s / 60)} min`; if (s < 86400) return `vor ${Math.floor(s / 3600)} h`; return new Date(t * 1000).toLocaleDateString('de-DE'); };
+const ago = t => { if (!t) return '–'; const s = Date.now() / 1000 - t; if (s < 60) return 'just now'; if (s < 3600) return `${Math.floor(s / 60)} min ago`; if (s < 86400) return `${Math.floor(s / 3600)} h ago`; return new Date(t * 1000).toLocaleDateString('en-GB'); };
 const dur = s => s == null ? '–' : s < 60 ? `${s.toFixed(1)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
-const ST = { success: 'erfolgreich', failed: 'fehlgeschlagen', running: 'läuft', starting: 'startet', queued: 'wartet', pending: 'offen', skipped: 'übersprungen', cancelled: 'abgebrochen', allowed_failure: 'Fehler erlaubt', waiting: 'wartet auf Freigabe' };
+const ST = { success: 'success', failed: 'failed', running: 'running', starting: 'starting', queued: 'queued', pending: 'pending', skipped: 'skipped', cancelled: 'cancelled', allowed_failure: 'failure allowed', waiting: 'awaiting approval' };
 const st = s => `<span class="st ${esc(s)}">${esc(ST[s] || s)}</span>`;
 const COL = { success: 'var(--ok)', failed: 'var(--err)', running: 'var(--run)', starting: 'var(--run)', allowed_failure: 'var(--warn)', waiting: 'var(--warn)' };
 
 async function api(path, opt = {}) {
   const r = await fetch(`${API}${path}`, { ...opt, headers: { 'Content-Type': 'application/json', 'X-CICD': '1', ...(opt.headers || {}) }, body: opt.body ? JSON.stringify(opt.body) : undefined });
-  if (r.status === 401 && path !== '/login') { me = null; renderLogin(); throw new Error('nicht angemeldet'); }
+  if (r.status === 401 && path !== '/login') { me = null; renderLogin(); throw new Error('not signed in'); }
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
   return r.status === 204 ? null : r.json();
 }
@@ -26,7 +26,7 @@ function toast(msg) { const t = document.createElement('div'); t.className = 'to
 
 function drawer(html, onSubmit) {
   const s = document.createElement('div'); s.className = 'scrim';
-  s.innerHTML = `<form class="drawer">${html}<div class="acts"><button class="btn pri" type="submit">Speichern</button><button class="btn ghost" type="button" data-close>Abbrechen</button></div></form>`;
+  s.innerHTML = `<form class="drawer">${html}<div class="acts"><button class="btn pri" type="submit">Save</button><button class="btn ghost" type="button" data-close>Cancel</button></div></form>`;
   const close = () => s.remove();
   s.addEventListener('click', e => { if (e.target === s || e.target.closest('[data-close]')) close(); });
   s.querySelector('form').addEventListener('submit', async e => { e.preventDefault(); try { if (await onSubmit(Object.fromEntries(new FormData(e.target)), s) !== false) close(); } catch (err) { toast(err.message); } });
@@ -35,7 +35,7 @@ function drawer(html, onSubmit) {
 }
 
 // ---------- Login ----------
-const SSO_ERR = { state: 'Anmeldung abgelaufen, bitte erneut', denied: 'SSO: kein Zugriff', error: 'SSO-Fehler (Server-Log)' };
+const SSO_ERR = { state: 'Sign-in expired, please try again', denied: 'SSO: access denied', error: 'SSO error (see server log)' };
 async function renderLogin() {
   clearInterval(timer); stopStream();
   let info = { oidc: false, password: true };
@@ -45,10 +45,10 @@ async function renderLogin() {
   $app.innerHTML = `<div class="login"><form class="card" id="lf">
     <div class="brand"><img src="favicon.svg" alt="">Conduit CI</div>
     <div class="sub" style="text-align:center">Pipelines in Python, Builds in Docker</div>
-    ${info.password ? `<label>Benutzername</label><input name="user" autocomplete="username" required>
-    <label>Passwort</label><input name="password" type="password" autocomplete="current-password" required>
-    <button class="btn pri" style="width:100%;justify-content:center;margin-top:18px">Anmelden</button>` : ''}
-    ${info.oidc ? `<a class="btn${info.password ? '' : ' pri'}" href="api/oidc/login" style="width:100%;justify-content:center;margin-top:10px">Anmelden mit ${esc(info.label)}</a>` : ''}
+    ${info.password ? `<label>Username</label><input name="user" autocomplete="username" required>
+    <label>Password</label><input name="password" type="password" autocomplete="current-password" required>
+    <button class="btn pri" style="width:100%;justify-content:center;margin-top:18px">Sign in</button>` : ''}
+    ${info.oidc ? `<a class="btn${info.password ? '' : ' pri'}" href="api/oidc/login" style="width:100%;justify-content:center;margin-top:10px">Sign in with ${esc(info.label)}</a>` : ''}
     <div class="err" id="le">${sso ? esc(SSO_ERR[sso] || 'SSO: ' + sso) : ''}</div></form></div>`;
   document.getElementById('lf').addEventListener('submit', async e => {
     e.preventDefault();
@@ -58,16 +58,16 @@ async function renderLogin() {
 }
 
 // ---------- Shell ----------
-const NAV = [['#/ws', 'Workspaces', 'M3 7l9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4'], ['#/', 'Pipelines', 'M4 6h16M4 12h10M4 18h6'], ['#/runs', 'Runs', 'M5 4l14 8-14 8z'], ['#/deploy', 'Deployments', 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5'], ['#/secrets', 'Secrets', 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z'], ['#/agents', 'Agents & Tokens', 'M4 7h16v10H4zM8 21h8M12 17v4'], ['#/docs', 'Pipeline-Skript', 'M8 4H5v16h3M16 4h3v16h-3M10 9l-2 3 2 3M14 9l2 3-2 3']];
-const SHORT = { '#/ws': 'Spaces', '#/deploy': 'Deploy', '#/agents': 'Agents', '#/docs': 'Skript' };   // Beschriftung der Handy-Tableiste
+const NAV = [['#/ws', 'Workspaces', 'M3 7l9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4'], ['#/', 'Pipelines', 'M4 6h16M4 12h10M4 18h6'], ['#/runs', 'Runs', 'M5 4l14 8-14 8z'], ['#/deploy', 'Deployments', 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5'], ['#/secrets', 'Secrets', 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z'], ['#/agents', 'Agents & Tokens', 'M4 7h16v10H4zM8 21h8M12 17v4'], ['#/docs', 'Pipeline script', 'M8 4H5v16h3M16 4h3v16h-3M10 9l-2 3 2 3M14 9l2 3-2 3']];
+const SHORT = { '#/ws': 'Spaces', '#/deploy': 'Deploy', '#/agents': 'Agents', '#/docs': 'Script' };   // labels of the phone tab bar
 function shell(active, inner) {
   const nav = ROLE === 'admin' ? [...NAV, ['#/admin', 'Admin', 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0-1.2-2.9H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 2.9-1.2V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z']] : NAV;
   document.body.dataset.role = ROLE || '';
   const ic = d => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
   $app.innerHTML = `<div class="shell"><aside class="side"><div class="brand"><img src="favicon.svg" alt="">Conduit CI</div>
-    <select id="wssel" class="wssel" aria-label="Workspace"><option value="">Alle Workspaces</option>${WSLIST.map(w => `<option value="${esc(w.name)}" ${w.name === WS ? 'selected' : ''}>${esc(w.title || w.name)}</option>`).join('')}</select>
+    <select id="wssel" class="wssel" aria-label="Workspace"><option value="">All workspaces</option>${WSLIST.map(w => `<option value="${esc(w.name)}" ${w.name === WS ? 'selected' : ''}>${esc(w.title || w.name)}</option>`).join('')}</select>
     <nav class="nav">${nav.map(([h, t, d]) => `<a href="${h}" class="${active === h ? 'on' : ''}">${ic(d)}<span class="l">${t}</span><span class="s">${SHORT[h] || t}</span></a>`).join('')}<a href="monitor.html${WS ? '#ws=' + encodeURIComponent(WS) : ''}" target="_blank" rel="noopener">${ic('M3 5h18v12H3zM8 21h8M12 17v4M7 13l3-3 2 2 4-4')}<span class="l">Build-Monitor ↗</span><span class="s">Monitor</span></a></nav>
-    <div class="foot"><span title="Rolle ${esc(ROLE)}">${esc(me)} <span class="sub">· ${esc(ROLE)}</span></span>${me.startsWith('sso:') ? '' : '<button class="btn sm ghost" data-act="mypw">Passwort</button>'}<button class="btn sm ghost" data-act="logout">Abmelden</button></div></aside>
+    <div class="foot"><span title="Role ${esc(ROLE)}">${esc(me)} <span class="sub">· ${esc(ROLE)}</span></span>${me.startsWith('sso:') ? '' : '<button class="btn sm ghost" data-act="mypw">Password</button>'}<button class="btn sm ghost" data-act="logout">Sign out</button></div></aside>
     <main id="main">${inner}</main></div>`;
   document.getElementById('wssel').addEventListener('change', e => { WS = e.target.value; localStorage.setItem('cicd.ws', WS); route(); });
 }
@@ -78,42 +78,42 @@ document.addEventListener('click', async e => {
     if (act === 'mypw') myPassword();
     if (act === 'newuser') editUser();
     if (act === 'pwuser') editUser(id, true);
-    if (act === 'deluser' && confirm(`Nutzer ${id} löschen? Seine Sessions enden sofort.`)) { await api(`/users/${encodeURIComponent(id)}`, { method: 'DELETE' }); toast('gelöscht'); route(); }
+    if (act === 'deluser' && confirm(`Delete user ${id}? Their sessions end immediately.`)) { await api(`/users/${encodeURIComponent(id)}`, { method: 'DELETE' }); toast('deleted'); route(); }
     if (act === 'logout') { await api('/logout', { method: 'POST' }); me = null; renderLogin(); }
     if (act === 'trigger') { const r = await api(`/jobs/${id}/trigger`, { method: 'POST' }); location.hash = `#/runs/${r.id}`; }
     if (act === 'triggerp') triggerParams(id);
-    if (act === 'approve' || act === 'reject') { await api(`/runs/${id}/approvals/${encodeURIComponent(a.dataset.step)}`, { method: 'POST', body: { ok: act === 'approve' } }); toast(act === 'approve' ? 'Freigegeben' : 'Abgelehnt'); if (!es) refreshRun(); }
+    if (act === 'approve' || act === 'reject') { await api(`/runs/${id}/approvals/${encodeURIComponent(a.dataset.step)}`, { method: 'POST', body: { ok: act === 'approve' } }); toast(act === 'approve' ? 'Approved' : 'Rejected'); if (!es) refreshRun(); }
     if (act === 'pickws') { WS = id; localStorage.setItem('cicd.ws', WS); location.hash = '#/'; }
     if (act === 'newws') editWs();
     if (act === 'editws') editWs(WSLIST.find(w => w.name === id));
-    if (act === 'delws' && confirm(`Workspace ${id} löschen? Seine Secrets gehen mit, Cluster fallen an default.`)) { await api(`/workspaces/${id}`, { method: 'DELETE' }); if (WS === id) { WS = ''; localStorage.setItem('cicd.ws', ''); } await loadWs(); route(); }
+    if (act === 'delws' && confirm(`Delete workspace ${id}? Its secrets are deleted too, its clusters move to default.`)) { await api(`/workspaces/${id}`, { method: 'DELETE' }); if (WS === id) { WS = ''; localStorage.setItem('cicd.ws', ''); } await loadWs(); route(); }
     if (act === 'newjob') newJob();
     if (act === 'editjob') editJob(id);
     if (act === 'groupby') { view.group = id; localStorage.setItem('cicd.group', id); drawPipelines(); }
     if (act === 'tagfilter') { view.tag = view.tag === id ? '' : id; drawPipelines(); }
-    if (act === 'deljob' && confirm('Job löschen? Runs bleiben erhalten.')) { await api(`/jobs/${id}`, { method: 'DELETE' }); route(); }
+    if (act === 'deljob' && confirm('Delete job? Its runs are kept.')) { await api(`/jobs/${id}`, { method: 'DELETE' }); route(); }
     if (act === 'cancel') { await api(`/runs/${id}/cancel`, { method: 'POST' }); route(); }
     if (act === 'newcluster') editCluster();
     if (act === 'editcluster') editCluster(JSON.parse(a.dataset.c));
-    if (act === 'delcluster' && confirm(`Cluster ${id} entfernen? Seine Deploy-Historie hier geht mit.`)) { await api(`/clusters/${id}`, { method: 'DELETE' }); route(); }
+    if (act === 'delcluster' && confirm(`Remove cluster ${id}? Its deploy history here is removed too.`)) { await api(`/clusters/${id}`, { method: 'DELETE' }); route(); }
     if (act === 'newsecret') editSecret();
     if (act === 'editsecret') editSecret(id);
-    if (act === 'delsecret' && confirm(`Secret ${id} löschen?`)) { await api(`/secrets/${id}`, { method: 'DELETE' }); route(); }
+    if (act === 'delsecret' && confirm(`Delete secret ${id}?`)) { await api(`/secrets/${id}`, { method: 'DELETE' }); route(); }
     if (act === 'newtoken') newToken();
     if (act === 'monflag') { await api('/monitor/flags', { method: 'PUT', body: { pipeline: id, on: a.dataset.on === '1' } }); route(); }
     if (act === 'monkey') monitorKey();
-    if (act === 'delmonkey' && confirm('Monitor-Link ungültig machen? Bildschirme damit verlieren den Zugang.')) { await api('/monitor/key', { method: 'DELETE' }); toast('Monitor-Link widerrufen'); }
-    if (act === 'deltoken' && confirm(`Token ${id} widerrufen?`)) { await api(`/tokens/${id}`, { method: 'DELETE' }); route(); }
+    if (act === 'delmonkey' && confirm('Invalidate the monitor link? Screens using it lose access.')) { await api('/monitor/key', { method: 'DELETE' }); toast('Monitor link revoked'); }
+    if (act === 'deltoken' && confirm(`Revoke token ${id}?`)) { await api(`/tokens/${id}`, { method: 'DELETE' }); route(); }
   } catch (err) { toast(err.message); }
 });
 document.addEventListener('click', e => { const r = e.target.closest('tr[data-go], [data-go]:not(a)'); if (r && !e.target.closest('[data-act]')) location.hash = r.dataset.go; });
 
-// ---------- Pipelines (Ordner, Tags, Gruppierung) ----------
+// ---------- Pipelines (folders, tags, grouping) ----------
 const view = { group: localStorage.getItem('cicd.group') || 'folder', tag: '', q: '' };
-const NOFOLDER = '(ohne Ordner)';
+const NOFOLDER = '(no folder)';
 let pipeData = null;
 async function viewPipelines() {
-  shell('#/', '<div class="head"><h1>Pipelines</h1></div><div class="empty">lädt …</div>');
+  shell('#/', '<div class="head"><h1>Pipelines</h1></div><div class="empty">loading …</div>');
   const [jobs, runs, flags] = await Promise.all([api('/jobs' + wsq()), api('/runs?limit=200' + wsq('&')), api('/monitor/flags')]);
   pipeData = { jobs, runs, flags };
   drawPipelines();
@@ -135,11 +135,11 @@ function drawPipelines() {
     const { n, job, rs } = i, last = rs[0];
     const spark = rs.slice(0, 20).reverse().map(r => `<i style="--c:${COL[r.status] || 'var(--dim)'};height:${30 + Math.min(70, ((r.finished || 0) - (r.started || 0)) * 8)}%"></i>`).join('');
     return `<div class="card pipe" data-go="${last ? `#/runs/${last.id}` : '#/'}">
-      <div class="top"><span class="name">${esc(n)}</span><button class="btn sm ghost mon${flags.includes(n) ? ' on' : ''}" data-act="monflag" data-id="${esc(n)}" data-on="${flags.includes(n) ? 0 : 1}" title="${flags.includes(n) ? 'Wird auf dem Build-Monitor gezeigt (klicken: ausblenden)' : 'Auf dem Build-Monitor zeigen'}" aria-label="Build-Monitor">📺</button>${last ? st(last.status) : '<span class="st pending">noch nie</span>'}</div>
-      <div class="spark">${spark || '<span class="sub">noch keine Runs</span>'}</div>
+      <div class="top"><span class="name">${esc(n)}</span><button class="btn sm ghost mon${flags.includes(n) ? ' on' : ''}" data-act="monflag" data-id="${esc(n)}" data-on="${flags.includes(n) ? 0 : 1}" title="${flags.includes(n) ? 'Shown on the build monitor (click to hide)' : 'Show on the build monitor'}" aria-label="Build monitor">📺</button>${last ? st(last.status) : '<span class="st pending">never</span>'}</div>
+      <div class="spark">${spark || '<span class="sub">no runs yet</span>'}</div>
       ${i.tags.length || (i.folder && view.group !== 'folder') ? `<div class="tags">${i.folder && view.group !== 'folder' ? `<span class="fold">📁 ${esc(i.folder)}</span>` : ''}${i.tags.map(t => tagChip(t, t === view.tag)).join('')}</div>` : ''}
-      <div class="meta"><span>${job ? `⎇ ${esc(job.ref)} · ${esc(job.file)}` : 'nur lokale Runs'}</span>${last ? `<span>#${last.number} ${ago(last.created)}</span><span>${esc(last.meta.commit || '')}</span>` : ''}</div>
-      ${job ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm pri" data-act="trigger" data-id="${job.id}">▶ Starten</button><button class="btn sm ghost" data-act="triggerp" data-id="${job.id}" title="Mit Parametern starten (ctx.params)">▶ …</button><button class="btn sm ghost" data-act="editjob" data-id="${job.id}">Bearbeiten</button><button class="btn sm ghost danger" data-act="deljob" data-id="${job.id}">Löschen</button></div>` : ''}
+      <div class="meta"><span>${job ? `⎇ ${esc(job.ref)} · ${esc(job.file)}` : 'local runs only'}</span>${last ? `<span>#${last.number} ${ago(last.created)}</span><span>${esc(last.meta.commit || '')}</span>` : ''}</div>
+      ${job ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm pri" data-act="trigger" data-id="${job.id}">▶ Run</button><button class="btn sm ghost" data-act="triggerp" data-id="${job.id}" title="Run with parameters (ctx.params)">▶ …</button><button class="btn sm ghost" data-act="editjob" data-id="${job.id}">Edit</button><button class="btn sm ghost danger" data-act="deljob" data-id="${job.id}">Delete</button></div>` : ''}
     </div>`;
   };
   const summary = list => { const c = {}; for (const i of list) { const s = i.rs[0]?.status; if (s) c[s] = (c[s] || 0) + 1; } return Object.entries(c).map(([s, k]) => `<span class="dot" style="--c:${COL[s] || 'var(--dim)'}" title="${esc(ST[s] || s)}">${k}</span>`).join(''); };
@@ -150,7 +150,7 @@ function drawPipelines() {
   };
   let body;
   if (view.group === 'folder') {
-    const tree = { kids: {}, items: [] };   // Ordnerbaum aus Pfaden
+    const tree = { kids: {}, items: [] };   // folder tree from paths
     for (const i of shown) { let node = tree; for (const seg of i.folder ? i.folder.split('/') : []) node = node.kids[seg] ??= { kids: {}, items: [] }; node.items.push(i); }
     const all = node => [...node.items, ...Object.values(node.kids).flatMap(all)];
     const render = (node, path, depth) => Object.keys(node.kids).sort().map(k => {
@@ -162,45 +162,45 @@ function drawPipelines() {
     const tags = view.tag ? [view.tag] : [...new Set(shown.flatMap(i => i.tags))].sort();
     body = tags.map(t => { const l = shown.filter(i => i.tags.includes(t)); return section('t:' + t, `#${esc(t)}`, l, grid(l)); }).join('');
     const none = shown.filter(i => !i.tags.length);
-    if (none.length) body += section('t:', '(ohne Tag)', none, grid(none));
+    if (none.length) body += section('t:', '(no tag)', none, grid(none));
   } else body = grid(shown);
   const seg = (v, t) => `<button class="${view.group === v ? 'on' : ''}" data-act="groupby" data-id="${v}">${t}</button>`;
-  document.getElementById('main').innerHTML = `<div class="head"><h1>Pipelines${curWs ? ` <span class="sub">· ${esc(curWs.title || curWs.name)}</span>` : ''}</h1><span class="sub">${items.length} Pipelines · ${runs.length} Runs</span><span class="sp"></span><button class="btn pri" data-act="newjob">+ Job anlegen</button></div>
-    ${items.length ? `<div class="filters"><div class="seg" role="group" aria-label="Gruppieren">${seg('folder', 'Ordner')}${seg('tag', 'Tags')}${seg('none', 'Liste')}</div>
-      <input type="search" id="pq" placeholder="Suchen …" value="${esc(view.q)}" aria-label="Pipelines suchen">
+  document.getElementById('main').innerHTML = `<div class="head"><h1>Pipelines${curWs ? ` <span class="sub">· ${esc(curWs.title || curWs.name)}</span>` : ''}</h1><span class="sub">${items.length} Pipelines · ${runs.length} Runs</span><span class="sp"></span><button class="btn pri" data-act="newjob">+ New job</button></div>
+    ${items.length ? `<div class="filters"><div class="seg" role="group" aria-label="Group by">${seg('folder', 'Folders')}${seg('tag', 'Tags')}${seg('none', 'List')}</div>
+      <input type="search" id="pq" placeholder="Search …" value="${esc(view.q)}" aria-label="Search pipelines">
       ${allTags.length ? `<div class="tags">${allTags.map(t => tagChip(t, t === view.tag)).join('')}${view.tag ? `<button class="tag clr" data-act="tagfilter" data-id="">× Filter</button>` : ''}</div>` : ''}</div>
-      ${shown.length ? body : '<div class="card empty">Nichts gefunden.</div>'}`
-      : `<div class="card empty">Noch nichts da. Lege einen Job an oder melde einen lokalen Run:<br><br><code>python -m cicd run --report</code></div>`}`;
+      ${shown.length ? body : '<div class="card empty">Nothing found.</div>'}`
+      : `<div class="card empty">Nothing here yet. Create a job or report a local run:<br><br><code>python -m cicd run --report</code></div>`}`;
   const pq = document.getElementById('pq');
   if (pq) pq.addEventListener('input', () => { view.q = pq.value; const pos = pq.selectionStart; drawPipelines(); const n = document.getElementById('pq'); n.focus(); n.setSelectionRange(pos, pos); });
   document.querySelectorAll('details.grp').forEach(d => d.addEventListener('toggle', () => localStorage.setItem('cicd.closed.' + d.dataset.key, d.open ? '0' : '1')));
 }
 function jobForm(j = {}) {
   const folders = [...new Set((pipeData?.jobs || []).map(x => x.folder).filter(Boolean))].sort();
-  return `<label>Workspace</label><select name="workspace">${wsOpts(j.workspace || WS)}</select><label>Ordner (optional, verschachtelt mit /)</label><input name="folder" list="dl-folders" value="${esc(j.folder || '')}" placeholder="team-a/backend">
+  return `<label>Workspace</label><select name="workspace">${wsOpts(j.workspace || WS)}</select><label>Folder (optional, nest with /)</label><input name="folder" list="dl-folders" value="${esc(j.folder || '')}" placeholder="team-a/backend">
     <datalist id="dl-folders">${folders.map(f => `<option value="${esc(f)}">`).join('')}</datalist>
-    <label>Tags (Komma-getrennt)</label><input name="tags" value="${esc((j.tags || []).join(', '))}" placeholder="java, nomad, demo">
-    <input type="hidden" name="poll" value="0"><label class="check"><input type="checkbox" name="poll" value="1"${j.poll ? ' checked' : ''}> Branch beobachten: bei neuem Commit automatisch starten (nur http(s)-Repos)</label>`;
+    <label>Tags (comma-separated)</label><input name="tags" value="${esc((j.tags || []).join(', '))}" placeholder="java, nomad, demo">
+    <input type="hidden" name="poll" value="0"><label class="check"><input type="checkbox" name="poll" value="1"${j.poll ? ' checked' : ''}> Watch branch: run automatically on a new commit (http(s) repositories only)</label>`;
 }
 function newJob() {
-  drawer(`<h1>Job anlegen</h1><p class="sub">Ein Agent klont das Repository und führt die Pipeline-Datei aus.</p>
-    <label>Name</label><input name="name" required pattern="[A-Za-z0-9_.\\-]+" placeholder="mein-projekt">
-    <label>Repository (Git-URL oder Pfad auf dem Agent)</label><input name="repo" required placeholder="https://github.com/me/app.git">
+  drawer(`<h1>New job</h1><p class="sub">An agent clones the repository and runs the pipeline file.</p>
+    <label>Name</label><input name="name" required pattern="[A-Za-z0-9_.\\-]+" placeholder="my-project">
+    <label>Repository (Git URL or path on the agent)</label><input name="repo" required placeholder="https://github.com/me/app.git">
     <label>Branch</label><input name="ref" value="main">
-    <label>Pipeline-Datei</label><input name="file" value="pipeline.py">${jobForm()}`, async d => { await api('/jobs', { method: 'POST', body: d }); toast('Job angelegt'); route(); });
+    <label>Pipeline file</label><input name="file" value="pipeline.py">${jobForm()}`, async d => { await api('/jobs', { method: 'POST', body: d }); toast('Job created'); route(); });
 }
 function editJob(id) {
   const j = pipeData.jobs.find(x => x.id === id);
-  drawer(`<h1>${esc(j.name)}</h1><p class="sub">Der Name bleibt, seine Runs hängen daran.</p>${jobForm(j)}
+  drawer(`<h1>${esc(j.name)}</h1><p class="sub">The name stays fixed, its runs are attached to it.</p>${jobForm(j)}
     <label>Repository</label><input name="repo" required value="${esc(j.repo)}">
     <label>Branch</label><input name="ref" value="${esc(j.ref)}">
-    <label>Pipeline-Datei</label><input name="file" value="${esc(j.file)}">`, async d => { await api(`/jobs/${id}`, { method: 'PATCH', body: d }); toast('Gespeichert'); route(); });
+    <label>Pipeline file</label><input name="file" value="${esc(j.file)}">`, async d => { await api(`/jobs/${id}`, { method: 'PATCH', body: d }); toast('Saved'); route(); });
 }
 
 // ---------- Runs ----------
 function triggerParams(id) {
   const j = pipeData?.jobs.find(x => x.id === id);
-  drawer(`<h1>${esc(j?.name || 'Pipeline')} starten</h1><p class="sub">Eine Zeile je Parameter <code>name=wert</code>, in der Pipeline als <code>ctx.params</code>. Für die Entscheidungsmatrix: issue_type, severity, points, warning, gobd, flag, risk, tests, stage.</p>
+  drawer(`<h1>Run ${esc(j?.name || 'pipeline')}</h1><p class="sub">One line per parameter <code>name=value</code>, available in the pipeline as <code>ctx.params</code>. For the decision matrix: issue_type, severity, points, warning, gobd, flag, risk, tests, stage.</p>
     <label>Parameter</label><textarea name="params" rows="7" placeholder="issue_type=bug&#10;severity=cosmetic&#10;points=1"></textarea>`, async d => {
     const params = Object.fromEntries(d.params.split('\n').map(l => l.trim()).filter(l => l.includes('=')).map(l => [l.slice(0, l.indexOf('=')).trim(), l.slice(l.indexOf('=') + 1).trim()]));
     const r = await api(`/jobs/${id}/trigger`, { method: 'POST', body: { params } }); location.hash = `#/runs/${r.id}`;
@@ -210,42 +210,42 @@ function triggerParams(id) {
 // ---------- Workspaces ----------
 async function loadWs() { WSLIST = await api('/workspaces'); if (WS && !WSLIST.some(w => w.name === WS)) { WS = ''; localStorage.setItem('cicd.ws', ''); } }
 async function viewWs() {
-  shell('#/ws', '<div class="empty">lädt …</div>');
+  shell('#/ws', '<div class="empty">loading …</div>');
   await loadWs();
-  shell('#/ws', `<div class="head"><h1>Workspaces</h1><span class="sub">je App oder Microservice-Verbund: eigene Pipelines, Secrets und Nomad-Cluster</span><span class="sp"></span><button class="btn pri" data-act="newws">+ Workspace</button></div>
+  shell('#/ws', `<div class="head"><h1>Workspaces</h1><span class="sub">one per app or group of microservices: own pipelines, secrets and Nomad clusters</span><span class="sp"></span><button class="btn pri" data-act="newws">+ Workspace</button></div>
     <div class="grid g2">${WSLIST.map(w => {
       const bad = w.jobs.filter(j => j.last?.status === 'failed').length, ok = w.jobs.filter(j => j.last?.status === 'success').length;
       return `<div class="card pipe${w.name === WS ? ' cur' : ''}"><div class="top"><span class="name">${esc(w.title || w.name)}</span><span class="sub mono">${esc(w.name)}</span>
-        ${w.running ? `<span class="st running">${w.running} aktiv</span>` : bad ? `<span class="st failed">${bad} rot</span>` : ok ? '<span class="st success">grün</span>' : '<span class="st pending">ruhig</span>'}</div>
-        <div class="wsjobs">${w.jobs.map(j => `<a href="${j.last ? `#/runs/${j.last.id}` : '#/'}" class="wj" title="${esc(ST[j.last?.status] || 'noch nie')}"><i style="--c:${COL[j.last?.status] || 'var(--dim)'}"></i>${esc(j.name)}${j.last?.meta?.route ? ` <span class="sub">${esc(ROUTE[j.last.meta.route] || j.last.meta.route)}</span>` : ''}</a>`).join('') || '<span class="sub">keine Pipelines</span>'}</div>
-        <div class="meta"><span>${w.jobs.length} Pipelines</span><span>${w.secrets} eigene Secrets</span><span>${w.clusters} Cluster</span></div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm pri" data-act="pickws" data-id="${esc(w.name)}">Öffnen</button><button class="btn sm ghost" data-act="editws" data-id="${esc(w.name)}">Umbenennen</button>${w.name !== 'default' && !w.jobs.length ? `<button class="btn sm ghost danger" data-act="delws" data-id="${esc(w.name)}">Löschen</button>` : ''}</div></div>`;
+        ${w.running ? `<span class="st running">${w.running} active</span>` : bad ? `<span class="st failed">${bad} red</span>` : ok ? '<span class="st success">green</span>' : '<span class="st pending">idle</span>'}</div>
+        <div class="wsjobs">${w.jobs.map(j => `<a href="${j.last ? `#/runs/${j.last.id}` : '#/'}" class="wj" title="${esc(ST[j.last?.status] || 'never')}"><i style="--c:${COL[j.last?.status] || 'var(--dim)'}"></i>${esc(j.name)}${j.last?.meta?.route ? ` <span class="sub">${esc(ROUTE[j.last.meta.route] || j.last.meta.route)}</span>` : ''}</a>`).join('') || '<span class="sub">no pipelines</span>'}</div>
+        <div class="meta"><span>${w.jobs.length} Pipelines</span><span>${w.secrets} own secrets</span><span>${w.clusters} Cluster</span></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm pri" data-act="pickws" data-id="${esc(w.name)}">Open</button><button class="btn sm ghost" data-act="editws" data-id="${esc(w.name)}">Rename</button>${w.name !== 'default' && !w.jobs.length ? `<button class="btn sm ghost danger" data-act="delws" data-id="${esc(w.name)}">Delete</button>` : ''}</div></div>`;
     }).join('')}</div>`);
 }
 function editWs(w) {
-  drawer(`<h1>${w ? 'Workspace umbenennen' : 'Workspace anlegen'}</h1><label>Kennung (a-z, 0-9, _-; bleibt fest)</label><input name="name" required pattern="[a-z0-9][a-z0-9_\-]{0,31}" value="${esc(w?.name || '')}" ${w ? 'readonly' : ''} placeholder="shop">
-    <label>Titel</label><input name="title" value="${esc(w?.title || '')}" placeholder="Webshop (Microservices)">`, async d => { await api(`/workspaces/${d.name}`, { method: 'PUT', body: { title: d.title } }); await loadWs(); toast('gespeichert'); route(); });
+  drawer(`<h1>${w ? 'Rename workspace' : 'New workspace'}</h1><label>ID (a-z, 0-9, _-; cannot be changed)</label><input name="name" required pattern="[a-z0-9][a-z0-9_\-]{0,31}" value="${esc(w?.name || '')}" ${w ? 'readonly' : ''} placeholder="shop">
+    <label>Title</label><input name="title" value="${esc(w?.title || '')}" placeholder="Webshop (Microservices)">`, async d => { await api(`/workspaces/${d.name}`, { method: 'PUT', body: { title: d.title } }); await loadWs(); toast('saved'); route(); });
 }
 
 // ---------- Runs ----------
 async function viewRuns() {
-  shell('#/runs', '<div class="head"><h1>Runs</h1></div><div class="empty">lädt …</div>');
+  shell('#/runs', '<div class="head"><h1>Runs</h1></div><div class="empty">loading …</div>');
   const runs = await api('/runs?limit=100' + wsq('&'));
-  document.getElementById('main').innerHTML = `<div class="head"><h1>Runs</h1><span class="sub">die letzten ${runs.length}</span></div>
-    <div class="card" style="padding:4px 8px">${runs.length ? `<table class="runs"><thead><tr><th>Status</th><th>Pipeline</th><th>#</th><th>Quelle</th><th>Commit</th><th>Dauer</th><th>Gestartet</th></tr></thead><tbody>
+  document.getElementById('main').innerHTML = `<div class="head"><h1>Runs</h1><span class="sub">the last ${runs.length}</span></div>
+    <div class="card" style="padding:4px 8px">${runs.length ? `<table class="runs"><thead><tr><th>Status</th><th>Pipeline</th><th>#</th><th>Source</th><th>Commit</th><th>Duration</th><th>Started</th></tr></thead><tbody>
     ${runs.map(r => `<tr class="click" data-go="#/runs/${r.id}"><td>${st(r.status)}</td><td><b>${esc(r.pipeline)}</b></td><td>${r.number}</td>
       <td>${esc(r.source)}${r.meta.route ? ` · <b>${esc(ROUTE[r.meta.route] || r.meta.route)}</b>` : ''}${r.agent ? ` · <span class="sub">${esc(r.agent)}</span>` : r.meta.host ? ` · <span class="sub">${esc(r.meta.host)}</span>` : ''}</td>
       <td class="mono">${esc(r.meta.commit || '')} <span class="sub">${esc((r.meta.message || '').slice(0, 50))}</span></td>
-      <td>${r.finished && r.started ? dur(r.finished - r.started) : '–'}</td><td>${ago(r.created)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Noch keine Runs.</div>'}</div>`;
+      <td>${r.finished && r.started ? dur(r.finished - r.started) : '–'}</td><td>${ago(r.created)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No runs yet.</div>'}</div>`;
 }
 
 const RUN = { id: null, after: 0, events: [], step: null, run: null };
-let es = null, drawQ = false;   // Live-Stream der Run-Ansicht (SSE); Polling nur als Rückfall
+let es = null, drawQ = false;   // live stream of the run view (SSE); polling only as a fallback
 function stopStream() { if (es) { es.close(); es = null; } }
 function redraw() { if (drawQ) return; drawQ = true; requestAnimationFrame(() => { drawQ = false; if (RUN.run && location.hash === '#/runs/' + RUN.id) drawRun(RUN.run); }); }
 async function viewRun(id) {
   if (RUN.id !== id) Object.assign(RUN, { id, after: 0, events: [], step: null, run: null });
-  shell('#/runs', '<div class="empty">lädt …</div>');
+  shell('#/runs', '<div class="empty">loading …</div>');
   stopStream();
   if (!window.EventSource) return pollRun();
   const src = new EventSource(`api/runs/${id}/stream?after=${RUN.after}`);
@@ -253,7 +253,7 @@ async function viewRun(id) {
   src.addEventListener('events', e => { if (es !== src) return; const evs = JSON.parse(e.data); RUN.events.push(...evs); RUN.after = evs.at(-1).seq; redraw(); });
   src.addEventListener('run', e => { if (es !== src) return; const d = JSON.parse(e.data); RUN.run = d.run; RUN.appr = d.approvals; RUN.kids = d.kids; redraw(); });
   src.addEventListener('end', () => { if (es === src) stopStream(); });
-  src.onerror = () => {   // Verbindungsabbruch: Browser verbindet selbst neu (Last-Event-ID); endgültig zu (401/503): Polling
+  src.onerror = () => {   // dropped connection: the browser reconnects by itself (Last-Event-ID); closed for good (401/503): polling
     if (es === src && src.readyState === EventSource.CLOSED) { stopStream(); pollRun(); }
   };
 }
@@ -285,7 +285,7 @@ function drawRun(run) {
   const stick = !logEl || logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 30;
   const runtime = run.started ? dur((run.finished || Date.now() / 1000) - run.started) : '–';
   const graph = levels(run.steps).map(col => `<div class="col">${col.map(s => `<div class="node ${esc(s.status)} ${RUN.step === s.name ? 'sel' : ''}" data-step="${esc(s.name)}">
-      <div class="n"><span>${esc(s.name)}</span>${st(s.status || 'pending')}</div><div class="img" title="${esc(s.image)}${s.after?.length ? ' · nach: ' + esc(s.after.join(', ')) : ''}">${esc(s.image || '')} · ${s.duration != null ? dur(s.duration) : s.reason ? esc(s.reason) : '–'}</div><div class="bar"></div></div>`).join('')}</div>`).join('');
+      <div class="n"><span>${esc(s.name)}</span>${st(s.status || 'pending')}</div><div class="img" title="${esc(s.image)}${s.after?.length ? ' · after: ' + esc(s.after.join(', ')) : ''}">${esc(s.image || '')} · ${s.duration != null ? dur(s.duration) : s.reason ? esc(s.reason) : '–'}</div><div class="bar"></div></div>`).join('')}</div>`).join('');
   const logs = RUN.events.filter(e => (e.kind === 'log' || e.kind === 'step_end') && (!RUN.step || e.step === RUN.step));
   let ln = 0;
   const lines = logs.map(e => {
@@ -297,21 +297,21 @@ function drawRun(run) {
   const m = run.meta;
   main.innerHTML = `<div class="runhead"><div class="row"><a href="#/runs" class="sub">← Runs</a></div>
     <div class="row" style="margin-top:8px"><h1>${esc(theme.title || run.pipeline)} <span class="sub">#${run.number}</span></h1>${st(run.status)}<span class="sp" style="flex:1"></span>
-    ${run.status === 'queued' ? `<button class="btn sm danger" data-act="cancel" data-id="${run.id}">Abbrechen</button>` : ''}
-    ${run.job ? `<button class="btn sm pri" data-act="trigger" data-id="${run.job}">↻ Erneut starten</button>` : ''}</div>
-    <div class="meta" style="margin-top:8px"><span>⏱ ${runtime}</span><span>${esc(run.source)}${run.agent ? ' · ' + esc(run.agent) : ''}</span>${m.host ? `<span>🖥 ${esc(m.host)}</span>` : ''}${m.branch ? `<span>⎇ ${esc(m.branch)}</span>` : ''}${m.commit ? `<span class="mono">${esc(m.commit)} ${esc(m.message || '')}</span>` : ''}<span>von ${esc(m.by || '?')}</span><span>${ago(run.created)}</span>${m.route ? `<span>Weg: <b>${esc(ROUTE[m.route] || m.route)}</b></span>` : ''}${m.parent ? `<span>↖ <a href="#/runs/${esc(m.parent)}">Release-Run</a></span>` : ''}${m.params && Object.keys(m.params).length ? `<span class="mono">${esc(Object.entries(m.params).map(([k, v]) => k + '=' + v).join(' '))}</span>` : ''}</div></div>
-    ${(RUN.appr || []).filter(a => a.status === 'pending').map(a => `<div class="card approval"><b>⏸ ${esc(a.step)}</b> wartet auf Freigabe: ${esc(a.message)} <span class="sp" style="flex:1"></span><button class="btn sm pri" data-act="approve" data-id="${run.id}" data-step="${esc(a.step)}">✓ Freigeben</button> <button class="btn sm danger" data-act="reject" data-id="${run.id}" data-step="${esc(a.step)}">Ablehnen</button></div>`).join('')}
-    ${RUN.kids?.length ? `<div class="card" style="margin-bottom:16px"><h2>Ausgelöste Pipelines</h2><table class="runs"><tbody>${RUN.kids.map(k => `<tr class="click" data-go="#/runs/${k.id}"><td>${st(k.status)}</td><td><b>${esc(k.pipeline)}</b> #${k.number}</td><td class="mono">${esc(Object.entries(k.meta.params || {}).map(([a, b]) => a + '=' + b).join(' '))}</td><td>${k.finished && k.started ? dur(k.finished - k.started) : '–'}</td></tr>`).join('')}</tbody></table></div>` : ''}
-    <div class="card" style="margin-bottom:16px"><h2>Ablauf</h2><div class="graph">${graph || '<span class="sub">Steps erscheinen, sobald ein Agent den Run übernimmt …</span>'}</div></div>
-    <div class="split"><div><div class="tabs"><button data-step="" class="${RUN.step ? '' : 'on'}">Alle Steps</button>${run.steps.map(s => `<button data-step="${esc(s.name)}" class="${RUN.step === s.name ? 'on' : ''}">${esc(s.name)}</button>`).join('')}</div>
-      <div class="log" id="log">${lines || '<div class="l"><span></span><span></span><span class="ev">noch keine Ausgabe</span></div>'}</div></div>
-      <div class="widgets"><h2>Ergebnisse</h2>${widgets || '<div class="sub">Die Pipeline kann hier mit <code>ctx.ui.*</code> Badges, Kennzahlen, Links, Tabellen und Text anzeigen.</div>'}</div></div>`;
+    ${run.status === 'queued' ? `<button class="btn sm danger" data-act="cancel" data-id="${run.id}">Cancel</button>` : ''}
+    ${run.job ? `<button class="btn sm pri" data-act="trigger" data-id="${run.job}">↻ Run again</button>` : ''}</div>
+    <div class="meta" style="margin-top:8px"><span>⏱ ${runtime}</span><span>${esc(run.source)}${run.agent ? ' · ' + esc(run.agent) : ''}</span>${m.host ? `<span>🖥 ${esc(m.host)}</span>` : ''}${m.branch ? `<span>⎇ ${esc(m.branch)}</span>` : ''}${m.commit ? `<span class="mono">${esc(m.commit)} ${esc(m.message || '')}</span>` : ''}<span>by ${esc(m.by || '?')}</span><span>${ago(run.created)}</span>${m.route ? `<span>Route: <b>${esc(ROUTE[m.route] || m.route)}</b></span>` : ''}${m.parent ? `<span>↖ <a href="#/runs/${esc(m.parent)}">Release-Run</a></span>` : ''}${m.params && Object.keys(m.params).length ? `<span class="mono">${esc(Object.entries(m.params).map(([k, v]) => k + '=' + v).join(' '))}</span>` : ''}</div></div>
+    ${(RUN.appr || []).filter(a => a.status === 'pending').map(a => `<div class="card approval"><b>⏸ ${esc(a.step)}</b> awaits approval: ${esc(a.message)} <span class="sp" style="flex:1"></span><button class="btn sm pri" data-act="approve" data-id="${run.id}" data-step="${esc(a.step)}">✓ Approve</button> <button class="btn sm danger" data-act="reject" data-id="${run.id}" data-step="${esc(a.step)}">Reject</button></div>`).join('')}
+    ${RUN.kids?.length ? `<div class="card" style="margin-bottom:16px"><h2>Triggered pipelines</h2><table class="runs"><tbody>${RUN.kids.map(k => `<tr class="click" data-go="#/runs/${k.id}"><td>${st(k.status)}</td><td><b>${esc(k.pipeline)}</b> #${k.number}</td><td class="mono">${esc(Object.entries(k.meta.params || {}).map(([a, b]) => a + '=' + b).join(' '))}</td><td>${k.finished && k.started ? dur(k.finished - k.started) : '–'}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    <div class="card" style="margin-bottom:16px"><h2>Flow</h2><div class="graph">${graph || '<span class="sub">Steps appear once an agent picks up the run …</span>'}</div></div>
+    <div class="split"><div><div class="tabs"><button data-step="" class="${RUN.step ? '' : 'on'}">All steps</button>${run.steps.map(s => `<button data-step="${esc(s.name)}" class="${RUN.step === s.name ? 'on' : ''}">${esc(s.name)}</button>`).join('')}</div>
+      <div class="log" id="log">${lines || '<div class="l"><span></span><span></span><span class="ev">no output yet</span></div>'}</div></div>
+      <div class="widgets"><h2>Results</h2>${widgets || '<div class="sub">The pipeline can show badges, metrics, links, tables and text here with <code>ctx.ui.*</code>.</div>'}</div></div>`;
   const nl = document.getElementById('log');
   if (stick) nl.scrollTop = nl.scrollHeight; else nl.scrollTop = logEl.scrollTop;
 }
 document.addEventListener('click', e => { const s = e.target.closest('[data-step]'); if (s && !s.closest('[data-act]') && RUN.id && location.hash.startsWith('#/runs/')) { RUN.step = s.dataset.step === RUN.step ? null : (s.dataset.step || null); if (RUN.run) drawRun(RUN.run); else refreshRun(true); } });
 
-function md(t) { // bewusst klein: escapen, dann **fett**, `code`, Zeilen
+function md(t) { // deliberately small: escape, then **bold**, `code`, lines
   return esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>').split(/\n{2,}/).map(p => `<p>${p.replace(/\n/g, '<br>')}</p>`).join('');
 }
 function widget(w) {
@@ -329,75 +329,75 @@ function widget(w) {
 
 // ---------- Secrets ----------
 async function viewSecrets() {
-  shell('#/secrets', '<div class="empty">lädt …</div>');
+  shell('#/secrets', '<div class="empty">loading …</div>');
   const all = await api('/secrets');
   const rows = all.filter(r => !r.name.includes('/') || (WS ? r.name.startsWith(WS + '/') : true))
     .map(r => ({ ...r, ws: r.name.includes('/') ? r.name.split('/')[0] : '', short: r.name.split('/').pop() }))
     .sort((a, b) => a.short.localeCompare(b.short) || a.ws.localeCompare(b.ws));
   const shadowed = r => !r.ws && rows.some(x => x.ws && x.short === r.short);
-  document.getElementById('main').innerHTML = `<div class="head"><h1>Secrets</h1><span class="sub">Werte sind hier nie lesbar, nur Runner mit Token holen sie ab: <code>ctx.secret("NAME")</code></span><span class="sp"></span><button class="btn pri" data-act="newsecret">+ Secret</button></div>
-    <div class="card" style="padding:4px 8px">${rows.length ? `<table><thead><tr><th>Name</th><th>Gültig für</th><th>Geändert</th><th>von</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td class="mono">${esc(r.short)}</td><td>${r.ws ? `<span class="tag on">${esc(r.ws)}</span>` : '<span class="sub">global</span>'}${shadowed(r) ? ' <span class="sub">(im Workspace überschrieben)</span>' : ''}</td><td>${ago(r.updated)}</td><td>${esc(r.updated_by)}</td>
-      <td style="text-align:right"><button class="btn sm ghost" data-act="editsecret" data-id="${esc(r.name)}">Ersetzen</button> <button class="btn sm ghost danger" data-act="delsecret" data-id="${esc(r.name)}">Löschen</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Noch keine Secrets.</div>'}</div>`;
+  document.getElementById('main').innerHTML = `<div class="head"><h1>Secrets</h1><span class="sub">Values are never readable here; only runners with a token fetch them: <code>ctx.secret("NAME")</code></span><span class="sp"></span><button class="btn pri" data-act="newsecret">+ Secret</button></div>
+    <div class="card" style="padding:4px 8px">${rows.length ? `<table><thead><tr><th>Name</th><th>Scope</th><th>Changed</th><th>by</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td class="mono">${esc(r.short)}</td><td>${r.ws ? `<span class="tag on">${esc(r.ws)}</span>` : '<span class="sub">global</span>'}${shadowed(r) ? ' <span class="sub">(overridden in the workspace)</span>' : ''}</td><td>${ago(r.updated)}</td><td>${esc(r.updated_by)}</td>
+      <td style="text-align:right"><button class="btn sm ghost" data-act="editsecret" data-id="${esc(r.name)}">Replace</button> <button class="btn sm ghost danger" data-act="delsecret" data-id="${esc(r.name)}">Delete</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">No secrets yet.</div>'}</div>`;
 }
 function editSecret(name) {
   const [ws, short] = name?.includes('/') ? name.split('/') : ['', name || ''];
-  drawer(`<h1>${name ? 'Secret ersetzen' : 'Secret anlegen'}</h1><label>Name (A-Z, 0-9, _)</label><input name="name" required pattern="[A-Za-z0-9_]+" value="${esc(short)}" ${name ? 'readonly' : ''}>
-    <label>Gültig für (Workspace-Secret geht vor dem globalen)</label><select name="ws" ${name ? 'disabled' : ''}><option value="">global</option>${WSLIST.map(w => `<option value="${esc(w.name)}" ${w.name === (name ? ws : WS) ? 'selected' : ''}>${esc(w.title || w.name)}</option>`).join('')}</select>
-    <label>Wert</label><textarea name="value" rows="4" required autocomplete="off"></textarea>`, async d => { const sc = name ? ws : d.ws; await api(`/secrets/${sc ? sc + '/' : ''}${encodeURIComponent(d.name)}`, { method: 'PUT', body: { value: d.value } }); toast('gespeichert'); route(); });
+  drawer(`<h1>${name ? 'Replace secret' : 'New secret'}</h1><label>Name (A-Z, 0-9, _)</label><input name="name" required pattern="[A-Za-z0-9_]+" value="${esc(short)}" ${name ? 'readonly' : ''}>
+    <label>Scope (a workspace secret wins over the global one)</label><select name="ws" ${name ? 'disabled' : ''}><option value="">global</option>${WSLIST.map(w => `<option value="${esc(w.name)}" ${w.name === (name ? ws : WS) ? 'selected' : ''}>${esc(w.title || w.name)}</option>`).join('')}</select>
+    <label>Value</label><textarea name="value" rows="4" required autocomplete="off"></textarea>`, async d => { const sc = name ? ws : d.ws; await api(`/secrets/${sc ? sc + '/' : ''}${encodeURIComponent(d.name)}`, { method: 'PUT', body: { value: d.value } }); toast('saved'); route(); });
 }
 
 // ---------- Agents & Tokens ----------
 async function viewAgents() {
-  shell('#/agents', '<div class="empty">lädt …</div>');
+  shell('#/agents', '<div class="empty">loading …</div>');
   const rows = await api('/agents');
   const origin = location.href.split('#')[0].replace(/\/$/, '');
   document.getElementById('main').innerHTML = `<div class="head"><h1>Agents & Tokens</h1><span class="sp"></span><button class="btn pri" data-act="newtoken">+ Token</button></div>
     <div class="grid two">
-    <div class="card" style="grid-column:1/-1;display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:260px"><h2 style="margin:0 0 4px">Build-Monitor</h2><span class="sub">Vollbild-Ansicht der markierten Pipelines (📺 auf der Karte). Für Bildschirme ohne Login: Link mit Lese-Schlüssel, er öffnet nur den Monitor.</span></div>
-      <a class="btn" href="monitor.html" target="_blank" rel="noopener">Öffnen ↗</a><button class="btn pri" data-act="monkey">Monitor-Link erzeugen</button><button class="btn ghost danger" data-act="delmonkey">Widerrufen</button></div><div class="card" style="padding:4px 8px">${rows.length ? `<table><thead><tr><th>Token</th><th>Angelegt</th><th>Zuletzt benutzt</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.name)}</b></td><td>${ago(r.created)}</td><td>${ago(r.last_used)}</td><td style="text-align:right"><button class="btn sm ghost danger" data-act="deltoken" data-id="${esc(r.name)}">Widerrufen</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Keine Tokens.</div>'}</div>
-    <div class="card"><h2>Rechner anbinden</h2><p class="sub">Ein Token gilt für lokale Runs (Bericht + Secrets) und für Agents, die Jobs abholen.</p>
-<pre class="code"><span class="sx-c"># einmalig</span>
-pip install ./sdk            <span class="sx-c"># oder PYTHONPATH=…/cicd/sdk</span>
+    <div class="card" style="grid-column:1/-1;display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:260px"><h2 style="margin:0 0 4px">Build monitor</h2><span class="sub">Full-screen view of the marked pipelines (📺 on the card). For screens without a login: a link with a read key that opens only the monitor.</span></div>
+      <a class="btn" href="monitor.html" target="_blank" rel="noopener">Open ↗</a><button class="btn pri" data-act="monkey">Create monitor link</button><button class="btn ghost danger" data-act="delmonkey">Revoke</button></div><div class="card" style="padding:4px 8px">${rows.length ? `<table><thead><tr><th>Token</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.name)}</b></td><td>${ago(r.created)}</td><td>${ago(r.last_used)}</td><td style="text-align:right"><button class="btn sm ghost danger" data-act="deltoken" data-id="${esc(r.name)}">Revoke</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">No tokens.</div>'}</div>
+    <div class="card"><h2>Connect a machine</h2><p class="sub">A token works for local runs (report + secrets) and for agents that pick up jobs.</p>
+<pre class="code"><span class="sx-c"># once</span>
+pip install ./sdk            <span class="sx-c"># or PYTHONPATH=…/cicd/sdk</span>
 python -m cicd login ${esc(origin)} &lt;token&gt;
 
-<span class="sx-c"># Pipeline lokal, Secrets vom Server</span>
+<span class="sx-c"># pipeline locally, secrets from the server</span>
 python -m cicd run pipeline.py
-<span class="sx-c"># … und in der UI anzeigen</span>
+<span class="sx-c"># … and show it in the UI</span>
 python -m cicd run --report
-<span class="sx-c"># nur einzelne Steps</span>
+<span class="sx-c"># only some steps</span>
 python -m cicd run -s test -s lint
-<span class="sx-c"># als Agent für Jobs aus der UI</span>
+<span class="sx-c"># as an agent for jobs from the UI</span>
 python -m cicd agent
-<span class="sx-c"># … und nebenher Nomad-Zustand melden (Seite Deployments)</span>
+<span class="sx-c"># … and also report Nomad state (Deployments page)</span>
 python -m cicd agent --nomad</pre></div></div>`;
 }
 async function monitorKey() {
-  if (!confirm('Neuen Monitor-Link erzeugen? Ein alter Link wird damit ungültig.')) return;
+  if (!confirm('Create a new monitor link? Any old link stops working.')) return;
   const r = await api('/monitor/key', { method: 'POST' });
   const url = location.href.split('#')[0].replace(/[^/]*$/, '') + 'monitor.html#key=' + r.key;
-  drawer(`<h1>Monitor-Link</h1><p class="sub">Wird nur jetzt angezeigt. Im Büro-Browser öffnen (Vollbild: F11). Der Schlüssel steht im #-Teil und geht nicht in Server-Logs.</p><div class="secret">${esc(url)}</div>`, () => true)
-    .querySelector('[type=submit]').textContent = 'Fertig';
+  drawer(`<h1>Monitor-Link</h1><p class="sub">Shown only now. Open it in the office browser (full screen: F11). The key is in the # part and never reaches server logs.</p><div class="secret">${esc(url)}</div>`, () => true)
+    .querySelector('[type=submit]').textContent = 'Done';
 }
 function newToken() {
-  drawer(`<h1>Token anlegen</h1><label>Name (z. B. laptop, agent-unraid)</label><input name="name" required pattern="[A-Za-z0-9_.\\-]+">`, async (d, s) => {
+  drawer(`<h1>New token</h1><label>Name (e.g. laptop, agent-unraid)</label><input name="name" required pattern="[A-Za-z0-9_.\\-]+">`, async (d, s) => {
     const r = await api('/tokens', { method: 'POST', body: d });
-    s.querySelector('form').innerHTML = `<h1>Token „${esc(r.name)}"</h1><p class="sub">Wird nur jetzt angezeigt. Wer ihn hat, kann alle Secrets lesen.</p><div class="secret">${esc(r.token)}</div><div class="acts"><button class="btn pri" type="button" data-close>Fertig</button></div>`;
+    s.querySelector('form').innerHTML = `<h1>Token "${esc(r.name)}"</h1><p class="sub">Shown only now. Whoever has it can read every secret.</p><div class="secret">${esc(r.token)}</div><div class="acts"><button class="btn pri" type="button" data-close>Done</button></div>`;
     s.addEventListener('click', e => { if (e.target.closest('[data-close]')) route(); });
     return false;
   });
 }
 
-// ---------- Doku ----------
+// ---------- Docs ----------
 function viewDocs() {
-  shell('#/docs', `<div class="head"><h1>Pipeline-Skript</h1><span class="sub">Eine <code>pipeline.py</code> im Repository, reines Python</span></div>
-  <div class="grid g2"><div class="card"><h2>Beispiel</h2><pre class="code"><span class="sx-k">from</span> cicd <span class="sx-k">import</span> Pipeline
+  shell('#/docs', `<div class="head"><h1>Pipeline script</h1><span class="sub">A <code>pipeline.py</code> in the repository, plain Python</span></div>
+  <div class="grid g2"><div class="card"><h2>Example</h2><pre class="code"><span class="sx-k">from</span> cicd <span class="sx-k">import</span> Pipeline
 
 p = Pipeline(<span class="sx-s">"app"</span>, image=<span class="sx-s">"python:3.13-slim"</span>)
 
 <span class="sx-f">@p.step</span>()
 <span class="sx-k">def</span> test(ctx):
     ctx.sh(<span class="sx-s">"pip install -e . &amp;&amp; pytest -q"</span>)
-    ctx.ui.badge(<span class="sx-s">"Tests"</span>, <span class="sx-s">"grün"</span>, tone=<span class="sx-s">"ok"</span>)
+    ctx.ui.badge(<span class="sx-s">"Tests"</span>, <span class="sx-s">"green"</span>, tone=<span class="sx-s">"ok"</span>)
 
 <span class="sx-f">@p.step</span>(image=<span class="sx-s">"node:22-alpine"</span>)
 <span class="sx-k">def</span> frontend(ctx):
@@ -409,34 +409,34 @@ p = Pipeline(<span class="sx-s">"app"</span>, image=<span class="sx-s">"python:3
     tok = ctx.secret(<span class="sx-s">"DEPLOY_TOKEN"</span>)
     ctx.sh(<span class="sx-s">"./deploy.sh"</span>, env={<span class="sx-s">"TOKEN"</span>: tok})
     ctx.ui.link(<span class="sx-s">"Live"</span>, <span class="sx-s">"https://example.org"</span>)</pre></div>
-  <div class="card"><h2>Bausteine</h2><table>
-    <tr><td><code>Pipeline(name, image, env)</code></td><td>Standard-Image für alle Steps</td></tr>
-    <tr><td><code>@p.step(needs, after, image, when, allow_failure)</code></td><td>Step; <code>needs</code> = Abhängigkeit (bei Fehler übersprungen), <code>after</code> = nur Reihenfolge (läuft trotzdem). Unabhängige Steps laufen parallel; gleiche Images teilen sich einen Container, <code>image="host"</code> läuft ohne Docker</td></tr>
-    <tr><td><code>kit.nomad_deploy(ctx, jobfile, cluster="prod")</code></td><td>Plan + Run auf Nomad; meldet das Deploy für die Seite <i>Deployments</i> (Job-ID aus <code>job "…"</code>, Image aus <code>vars["image"]</code>). <code>ctx.docker_build</code> meldet gebaute Images selbst, sonst <code>ctx.artifact(name)</code></td></tr>
-    <tr><td><code>kit.snyk(ctx, mode, threshold)</code></td><td>Snyk-Scan: <code>test</code> (Abhängigkeiten, Image <code>kit.SNYK_MAVEN_IMAGE</code> o. ä.), <code>code</code>, <code>container</code>, <code>iac</code>; Secret <code>SNYK_TOKEN</code>, Funde als Widgets, Fehlschlag ab <code>threshold</code></td></tr>
-    <tr><td><code>Pipeline(…, parallel=4)</code></td><td>Höchstzahl gleichzeitiger Steps, <code>1</code> = nacheinander</td></tr>
-    <tr><td><code>ctx.sh(cmd, env, check)</code></td><td>Befehl im Container, Workspace unter <code>/workspace</code></td></tr>
-    <tr><td><code>ctx.secret(name)</code></td><td><code>CICD_SECRET_NAME</code> oder vom Server; im Log maskiert</td></tr>
-    <tr><td><code>ctx.vars</code></td><td>Werte zwischen Steps weiterreichen</td></tr>
-    <tr><td><code>ctx.local</code></td><td>True bei lokalen Runs ohne Server</td></tr>
-    <tr><td><code>ctx.ui.badge / metric / progress</code></td><td>Kennzahlen in der Run-Ansicht (<code>tone</code>: ok, warn, err, info)</td></tr>
-    <tr><td><code>ctx.ui.link / table / markdown</code></td><td>Links, Tabellen, Text</td></tr>
-    <tr><td><code>ctx.ui.theme(accent, title)</code></td><td>Akzentfarbe und Titel der Run-Seite</td></tr>
-    <tr><td><code>Pipeline(…, caches={"m2": "/root/.m2"})</code></td><td>Docker-Volume, bleibt zwischen Runs (Maven, Gradle, npm)</td></tr>
-    <tr><td><code>ctx.docker_build(tag, context, dockerfile)</code></td><td>Image aus dem Workspace bauen</td></tr>
-    <tr><td><code>ctx.service(name, image, env, port, wait_http, wait_log)</code></td><td>Hilfs-Container (App unter Test, Datenbank) im Netz des Runs, erreichbar als <code>http://name:port</code>; wird am Ende entfernt, Logs landen im Run</td></tr>
+  <div class="card"><h2>Building blocks</h2><table>
+    <tr><td><code>Pipeline(name, image, env)</code></td><td>Default image for all steps</td></tr>
+    <tr><td><code>@p.step(needs, after, image, when, allow_failure)</code></td><td>Step; <code>needs</code> = dependency (skipped on failure), <code>after</code> = order only (runs anyway). Independent steps run in parallel; steps with the same image share a container, <code>image="host"</code> runs without Docker</td></tr>
+    <tr><td><code>kit.nomad_deploy(ctx, jobfile, cluster="prod")</code></td><td>Plan + run on Nomad; reports the deploy for the <i>Deployments</i> page (job ID from <code>job "…"</code>, image from <code>vars["image"]</code>). <code>ctx.docker_build</code> reports built images itself, otherwise use <code>ctx.artifact(name)</code></td></tr>
+    <tr><td><code>kit.snyk(ctx, mode, threshold)</code></td><td>Snyk scan: <code>test</code> (dependencies, image <code>kit.SNYK_MAVEN_IMAGE</code> or similar), <code>code</code>, <code>container</code>, <code>iac</code>; Secret <code>SNYK_TOKEN</code>, findings as widgets, fails from <code>threshold</code> up</td></tr>
+    <tr><td><code>Pipeline(…, parallel=4)</code></td><td>Maximum number of concurrent steps, <code>1</code> = one after another</td></tr>
+    <tr><td><code>ctx.sh(cmd, env, check)</code></td><td>Command in the container, workspace at <code>/workspace</code></td></tr>
+    <tr><td><code>ctx.secret(name)</code></td><td><code>CICD_SECRET_NAME</code> or from the server; masked in the log</td></tr>
+    <tr><td><code>ctx.vars</code></td><td>Pass values between steps</td></tr>
+    <tr><td><code>ctx.local</code></td><td>True for local runs without a server</td></tr>
+    <tr><td><code>ctx.ui.badge / metric / progress</code></td><td>Metrics in the run view (<code>tone</code>: ok, warn, err, info)</td></tr>
+    <tr><td><code>ctx.ui.link / table / markdown</code></td><td>Links, tables, text</td></tr>
+    <tr><td><code>ctx.ui.theme(accent, title)</code></td><td>Accent colour and title of the run page</td></tr>
+    <tr><td><code>Pipeline(…, caches={"m2": "/root/.m2"})</code></td><td>Docker volume, kept between runs (Maven, Gradle, npm)</td></tr>
+    <tr><td><code>ctx.docker_build(tag, context, dockerfile)</code></td><td>Build an image from the workspace</td></tr>
+    <tr><td><code>ctx.service(name, image, env, port, wait_http, wait_log)</code></td><td>Helper container (app under test, database) in the run's network, reachable as <code>http://name:port</code>; removed at the end, its logs go into the run</td></tr>
   </table></div>
   <div class="card" style="grid-column:1/-1"><h2>Java / Spring Boot / Nomad / Apidog</h2><pre class="code"><span class="sx-k">from</span> cicd <span class="sx-k">import</span> Pipeline, kit
 
-p = Pipeline(<span class="sx-s">"kunden-api"</span>, image=kit.MAVEN_IMAGE, caches={<span class="sx-s">"m2"</span>: <span class="sx-s">"/root/.m2"</span>})
+p = Pipeline(<span class="sx-s">"customer-api"</span>, image=kit.MAVEN_IMAGE, caches={<span class="sx-s">"m2"</span>: <span class="sx-s">"/root/.m2"</span>})
 
 <span class="sx-f">@p.step</span>()
 <span class="sx-k">def</span> build(ctx):
-    kit.maven(ctx, <span class="sx-s">"verify"</span>)                       <span class="sx-c"># Surefire-Berichte → Test-Widgets</span>
-    ctx.vars[<span class="sx-s">"img"</span>] = ctx.docker_build(<span class="sx-s">"kunden-api:ci"</span>)
+    kit.maven(ctx, <span class="sx-s">"verify"</span>)                       <span class="sx-c"># Surefire reports → test widgets</span>
+    ctx.vars[<span class="sx-s">"img"</span>] = ctx.docker_build(<span class="sx-s">"customer-api:ci"</span>)
 
 <span class="sx-f">@p.step</span>(needs=[build], image=<span class="sx-s">"host"</span>)
-<span class="sx-k">def</span> services(ctx):                                  <span class="sx-c"># wie "docker run" vor Apidog in Jenkins</span>
+<span class="sx-k">def</span> services(ctx):                                  <span class="sx-c"># like "docker run" before Apidog in Jenkins</span>
     ctx.service(<span class="sx-s">"db"</span>, <span class="sx-s">"postgres:17-alpine"</span>, env={<span class="sx-s">"POSTGRES_PASSWORD"</span>: <span class="sx-s">"test"</span>}, wait_log=<span class="sx-s">"ready to accept"</span>)
     ctx.service(<span class="sx-s">"app"</span>, ctx.vars[<span class="sx-s">"img"</span>], port=8080, wait_http=<span class="sx-s">"/actuator/health"</span>)
 
@@ -446,81 +446,81 @@ p = Pipeline(<span class="sx-s">"kunden-api"</span>, image=kit.MAVEN_IMAGE, cach
 
 <span class="sx-f">@p.step</span>(needs=[apidog], image=kit.NOMAD_IMAGE, when=<span class="sx-k">lambda</span> ctx: <span class="sx-k">not</span> ctx.local)
 <span class="sx-k">def</span> deploy(ctx):                                    <span class="sx-c"># Secrets NOMAD_ADDR, NOMAD_TOKEN</span>
-    kit.nomad_deploy(ctx, <span class="sx-s">"deploy/kunden-api.nomad.hcl"</span>, vars={<span class="sx-s">"image"</span>: ctx.vars[<span class="sx-s">"img"</span>]})</pre>
-  <p class="sub">Außerdem <code>kit.gradle(ctx, "build")</code> und <code>kit.junit(ctx, "**/TEST-*.xml")</code>. Vollständiges Beispiel mit Nomad-Job: <code>examples/springboot/</code>.</p></div></div>`);
+    kit.nomad_deploy(ctx, <span class="sx-s">"deploy/customer-api.nomad.hcl"</span>, vars={<span class="sx-s">"image"</span>: ctx.vars[<span class="sx-s">"img"</span>]})</pre>
+  <p class="sub">Also <code>kit.gradle(ctx, "build")</code> and <code>kit.junit(ctx, "**/TEST-*.xml")</code>. Complete example with a Nomad job: <code>examples/springboot/</code>.</p></div></div>`);
 }
 
-// ---------- Deployments (gebaute Images, Nomad-Cluster live) ----------
-// Nomad-Zustände → Farbklassen von .st
-const NJ = { running: 'success', pending: 'queued', dead: 'skipped', fehlt: 'failed' };
+// ---------- Deployments (built images, live Nomad clusters) ----------
+// Nomad states → colour classes of .st
+const NJ = { running: 'success', pending: 'queued', dead: 'skipped', missing: 'failed', fehlt: 'failed' };
 const ND = { successful: 'success', running: 'running', failed: 'failed', cancelled: 'cancelled', paused: 'allowed_failure', blocked: 'allowed_failure', pending: 'queued' };
 const nst = (label, cls) => `<span class="st ${esc(cls || 'pending')}">${esc(label || '–')}</span>`;
 const short = d => d ? esc(d.replace(/^sha256:/, '').slice(0, 12)) : '';
 async function viewDeploy() {
-  shell('#/deploy', '<div class="empty">lädt …</div>');
+  shell('#/deploy', '<div class="empty">loading …</div>');
   await refreshDeploy();
   timer = setInterval(() => refreshDeploy().catch(() => {}), 5000);
 }
 function allocs(a = {}) {
-  const parts = [['running', 'laufen', 'ok'], ['starting', 'starten', 'run'], ['queued', 'wartend', 'mute'], ['failed', 'Fehler', 'err'], ['lost', 'verloren', 'err']]
+  const parts = [['running', 'running', 'ok'], ['starting', 'starting', 'run'], ['queued', 'queued', 'mute'], ['failed', 'failed', 'err'], ['lost', 'lost', 'err']]
     .filter(([k]) => a[k]).map(([k, t, c]) => `<span class="ac ${c}">${a[k]} ${t}</span>`);
-  return parts.join(' ') || '<span class="sub">keine</span>';
+  return parts.join(' ') || '<span class="sub">none</span>';
 }
 function clusterCard(c, now) {
   const s = c.status, age = c.reported ? now - c.reported : null, stale = age == null || age > 60;
   const ci = Object.fromEntries(c.deploys.map(d => [`${d.namespace}/${d.job}`, d]));
   const jobs = s?.jobs || [];
   const head = `<div class="row" style="gap:10px;flex-wrap:wrap"><h2 style="margin:0">⬡ ${esc(c.name)}</h2>${!WS && c.workspace ? `<span class="tag">${esc(c.workspace)}</span>` : ''}
-    ${!c.reported ? '<span class="st pending">noch kein Bericht</span>' : !s.ok ? `<span class="st failed">Abfrage fehlgeschlagen</span>` : stale ? `<span class="st allowed_failure">veraltet</span>` : '<span class="st running">live</span>'}
-    <span class="sub">${c.reported ? `Stand ${ago(c.reported)} · ${esc(c.reporter)}` : ''} · Secrets <code>${esc(c.addr_secret)}</code>${c.token_secret ? ` / <code>${esc(c.token_secret)}</code>` : ' · ohne ACL-Token'}</span><span class="sp"></span>
-    <button class="btn sm ghost" data-act="editcluster" data-c="${esc(JSON.stringify({ name: c.name, addr_secret: c.addr_secret, token_secret: c.token_secret, workspace: c.workspace }))}">Bearbeiten</button>
-    <button class="btn sm ghost danger" data-act="delcluster" data-id="${esc(c.name)}">Entfernen</button></div>`;
-  const hint = !c.reported ? `<p class="sub">Ein Agent mit <code>python -m cicd agent --nomad</code> meldet den Zustand (er braucht Netzzugang zu Nomad und liest die beiden Secrets).</p>`
+    ${!c.reported ? '<span class="st pending">no report yet</span>' : !s.ok ? `<span class="st failed">query failed</span>` : stale ? `<span class="st allowed_failure">stale</span>` : '<span class="st running">live</span>'}
+    <span class="sub">${c.reported ? `as of ${ago(c.reported)} · ${esc(c.reporter)}` : ''} · Secrets <code>${esc(c.addr_secret)}</code>${c.token_secret ? ` / <code>${esc(c.token_secret)}</code>` : ' · no ACL token'}</span><span class="sp"></span>
+    <button class="btn sm ghost" data-act="editcluster" data-c="${esc(JSON.stringify({ name: c.name, addr_secret: c.addr_secret, token_secret: c.token_secret, workspace: c.workspace }))}">Edit</button>
+    <button class="btn sm ghost danger" data-act="delcluster" data-id="${esc(c.name)}">Remove</button></div>`;
+  const hint = !c.reported ? `<p class="sub">An agent running <code>python -m cicd agent --nomad</code> reports the state (it needs network access to Nomad and reads both secrets).</p>`
     : s && !s.ok ? `<p class="err" style="margin:8px 0 0">${esc(s.error)}</p>` : '';
   const rows = jobs.map(j => {
     const d = ci[`${j.namespace}/${j.id}`], dep = j.deployment;
     return `<tr class="${j.tracked ? '' : 'other'}"><td><b>${esc(j.id)}</b>${j.namespace !== 'default' ? ` <span class="sub">${esc(j.namespace)}</span>` : ''}${j.type && j.type !== 'service' ? ` <span class="sub">${esc(j.type)}</span>` : ''}</td>
-      <td>${nst(j.stop ? 'gestoppt' : j.status, j.stop ? 'cancelled' : NJ[j.status])}${j.version != null ? ` <span class="sub">v${j.version}</span>` : ''}${j.error ? ` <span class="err">${esc(j.error)}</span>` : ''}</td>
-      <td>${dep ? `${nst(dep.status, ND[dep.status])} <span class="sub">${dep.healthy}/${dep.desired} gesund${dep.unhealthy ? `, ${dep.unhealthy} krank` : ''}</span>${dep.description ? `<div class="sub">${esc(dep.description)}</div>` : ''}` : '<span class="sub">–</span>'}</td>
+      <td>${nst(j.stop ? 'stopped' : j.status, j.stop ? 'cancelled' : NJ[j.status])}${j.version != null ? ` <span class="sub">v${j.version}</span>` : ''}${j.error ? ` <span class="err">${esc(j.error)}</span>` : ''}</td>
+      <td>${dep ? `${nst(dep.status, ND[dep.status])} <span class="sub">${dep.healthy}/${dep.desired} healthy${dep.unhealthy ? `, ${dep.unhealthy} unhealthy` : ''}</span>${dep.description ? `<div class="sub">${esc(dep.description)}</div>` : ''}` : '<span class="sub">–</span>'}</td>
       <td>${allocs(j.allocs)}</td>
       <td class="mono">${(j.images || []).map(esc).join('<br>')}${d && d.image && j.images && !j.images.includes(d.image) ? `<div class="warn">CI: ${esc(d.image)}</div>` : ''}</td>
       <td>${d ? `<a href="#/runs/${d.run}">${esc(d.pipeline)} #${d.number}</a> <span class="sub">${ago(d.t)}</span>` : '<span class="sub">–</span>'}</td></tr>`;
   }).join('');
   const nOther = jobs.filter(j => !j.tracked).length;
-  return `<div class="card deploy${stale && c.reported ? ' stale' : ''}">${head}${hint}${jobs.length ? `<div class="tw"><table class="djobs"><thead><tr><th>Job</th><th>Status</th><th>Rollout</th><th>Allocations</th><th>Image</th><th>Letzter CI-Deploy</th></tr></thead><tbody>${rows}</tbody></table></div>
-    ${nOther ? `<p class="sub" style="margin:6px 0 0">${nOther} weitere Jobs im Cluster (grau), nicht über cicd deployt.</p>` : ''}` : c.deploys.length && !c.reported ? `<table class="djobs"><tbody>${c.deploys.map(d => `<tr><td><b>${esc(d.job)}</b></td><td class="mono">${esc(d.image || '')}</td><td><a href="#/runs/${d.run}">${esc(d.pipeline)} #${d.number}</a> <span class="sub">${ago(d.t)}</span></td></tr>`).join('')}</tbody></table>` : ''}</div>`;
+  return `<div class="card deploy${stale && c.reported ? ' stale' : ''}">${head}${hint}${jobs.length ? `<div class="tw"><table class="djobs"><thead><tr><th>Job</th><th>Status</th><th>Rollout</th><th>Allocations</th><th>Image</th><th>Last CI deploy</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${nOther ? `<p class="sub" style="margin:6px 0 0">${nOther} more jobs in the cluster (grey), not deployed through cicd.</p>` : ''}` : c.deploys.length && !c.reported ? `<table class="djobs"><tbody>${c.deploys.map(d => `<tr><td><b>${esc(d.job)}</b></td><td class="mono">${esc(d.image || '')}</td><td><a href="#/runs/${d.run}">${esc(d.pipeline)} #${d.number}</a> <span class="sub">${ago(d.t)}</span></td></tr>`).join('')}</tbody></table>` : ''}</div>`;
 }
 async function refreshDeploy() {
   const v = await api('/deployments' + wsq()), main = document.getElementById('main');
   if (!main || location.hash !== '#/deploy') return;
-  main.innerHTML = `<div class="head"><h1>Deployments</h1><span class="sub">Nomad-Cluster live (alle 5 s), gebaute Images</span><span class="sp"></span><button class="btn" data-act="newcluster">+ Cluster</button></div>
-    <div class="stack">${v.clusters.map(c => clusterCard(c, v.now)).join('') || `<div class="card empty">Noch kein Cluster. Er entsteht beim ersten <code>kit.nomad_deploy(ctx, …, cluster="prod")</code> oder über „+ Cluster“.</div>`}
-    <div class="card"><h2>Gebaute Container</h2>${v.artifacts.length ? `<div class="tw"><table class="arts"><thead><tr><th>Image</th><th>Digest</th><th>Run</th><th>Step</th><th>Gebaut</th></tr></thead><tbody>
+  main.innerHTML = `<div class="head"><h1>Deployments</h1><span class="sub">Live Nomad clusters (every 5 s), built images</span><span class="sp"></span><button class="btn" data-act="newcluster">+ Cluster</button></div>
+    <div class="stack">${v.clusters.map(c => clusterCard(c, v.now)).join('') || `<div class="card empty">No cluster yet. One is created by the first <code>kit.nomad_deploy(ctx, …, cluster="prod")</code> or with "+ Cluster".</div>`}
+    <div class="card"><h2>Built containers</h2>${v.artifacts.length ? `<div class="tw"><table class="arts"><thead><tr><th>Image</th><th>Digest</th><th>Run</th><th>Step</th><th>Built</th></tr></thead><tbody>
       ${v.artifacts.map(a => `<tr><td class="mono"><b>${esc(a.name)}</b></td><td class="mono sub">${short(a.digest)}</td><td><a href="#/runs/${a.run}">${esc(a.pipeline)} #${a.number}</a></td><td>${esc(a.step)}</td><td>${ago(a.t)}</td></tr>`).join('')}</tbody></table></div>`
-      : '<div class="empty">Noch nichts gebaut. <code>ctx.docker_build(…)</code> meldet Images selbst, anderes mit <code>ctx.artifact(name)</code>.</div>'}</div></div>`;
+      : '<div class="empty">Nothing built yet. <code>ctx.docker_build(…)</code> reports images itself, anything else with <code>ctx.artifact(name)</code>.</div>'}</div></div>`;
 }
 function editCluster(c) {
-  drawer(`<h1>${c ? 'Cluster bearbeiten' : 'Nomad-Cluster anlegen'}</h1><label>Name (wie <code>cluster=</code> in der Pipeline)</label><input name="name" required pattern="[A-Za-z0-9_.\-]+" value="${esc(c?.name || '')}" ${c ? 'readonly' : ''}>
-    <label>Workspace (Secrets werden dort zuerst gesucht)</label><select name="workspace">${wsOpts(c?.workspace || WS)}</select>
-    <label>Secret mit der Adresse (z. B. https://nomad.example:4646)</label><input name="addr_secret" required pattern="[A-Za-z0-9_]+" value="${esc(c?.addr_secret || 'NOMAD_ADDR')}">
-    <label>Secret mit dem ACL-Token (nur Lesen reicht; leer = Nomad ohne ACLs)</label><input name="token_secret" pattern="[A-Za-z0-9_]*" value="${esc(c ? c.token_secret : 'NOMAD_TOKEN')}">`,
-    async d => { await api(`/clusters/${encodeURIComponent(d.name)}`, { method: 'PUT', body: d }); toast('gespeichert'); route(); });
+  drawer(`<h1>${c ? 'Edit cluster' : 'New Nomad cluster'}</h1><label>Name (as in <code>cluster=</code> in the pipeline)</label><input name="name" required pattern="[A-Za-z0-9_.\-]+" value="${esc(c?.name || '')}" ${c ? 'readonly' : ''}>
+    <label>Workspace (secrets are looked up there first)</label><select name="workspace">${wsOpts(c?.workspace || WS)}</select>
+    <label>Secret holding the address (e.g. https://nomad.example:4646)</label><input name="addr_secret" required pattern="[A-Za-z0-9_]+" value="${esc(c?.addr_secret || 'NOMAD_ADDR')}">
+    <label>Secret holding the ACL token (read-only is enough; empty = Nomad without ACLs)</label><input name="token_secret" pattern="[A-Za-z0-9_]*" value="${esc(c ? c.token_secret : 'NOMAD_TOKEN')}">`,
+    async d => { await api(`/clusters/${encodeURIComponent(d.name)}`, { method: 'PUT', body: d }); toast('saved'); route(); });
 }
 
 // ---------- Admin ----------
-const ROLE_TXT = { admin: 'Admin: alles, inkl. Nutzer, Tokens, Secrets, Workspaces', dev: 'Entwickler: Pipelines starten, bearbeiten, freigeben', viewer: 'Nur lesen' };
+const ROLE_TXT = { admin: 'Admin: everything, including users, tokens, secrets, workspaces', dev: 'Developer: run, edit and approve pipelines', viewer: 'Viewer: read only' };
 async function viewAdmin() {
-  shell('#/admin', '<div class="empty">lädt …</div>');
+  shell('#/admin', '<div class="empty">loading …</div>');
   const [users, cfg] = await Promise.all([api('/users'), api('/config')]);
-  const src = { env: 'Umgebung', file: 'YAML', default: 'Standard' };
-  document.getElementById('main').innerHTML = `<div class="head"><h1>Admin</h1><span class="sp"></span><button class="btn pri" data-act="newuser">+ Nutzer</button></div>
-    <div class="card" style="padding:4px 8px;margin-bottom:16px"><h2 style="padding:10px 8px 0">Nutzer & Rollen</h2><table><thead><tr><th>Nutzer</th><th>Art</th><th>Rolle</th><th>Letzter Login</th><th></th></tr></thead><tbody>
-    ${users.map(u => `<tr><td><b>${esc(u.name)}</b>${u.name === me ? ' <span class="sub">(du)</span>' : ''}</td><td>${u.sso ? 'SSO' : 'lokal'}</td>
+  const src = { env: 'Environment', file: 'YAML', default: 'Default' };
+  document.getElementById('main').innerHTML = `<div class="head"><h1>Admin</h1><span class="sp"></span><button class="btn pri" data-act="newuser">+ User</button></div>
+    <div class="card" style="padding:4px 8px;margin-bottom:16px"><h2 style="padding:10px 8px 0">Users & roles</h2><table><thead><tr><th>User</th><th>Type</th><th>Role</th><th>Last login</th><th></th></tr></thead><tbody>
+    ${users.map(u => `<tr><td><b>${esc(u.name)}</b>${u.name === me ? ' <span class="sub">(you)</span>' : ''}</td><td>${u.sso ? 'SSO' : 'local'}</td>
       <td><select class="rolesel" data-user="${esc(u.name)}" title="${esc(ROLE_TXT[u.role] || '')}">${['admin', 'dev', 'viewer'].map(r => `<option ${r === u.role ? 'selected' : ''}>${r}</option>`).join('')}</select></td>
-      <td>${u.last_login ? ago(u.last_login) : '–'}</td><td style="text-align:right">${u.sso ? '' : `<button class="btn sm ghost" data-act="pwuser" data-id="${esc(u.name)}">Passwort setzen</button>`}${u.name === me ? '' : ` <button class="btn sm ghost danger" data-act="deluser" data-id="${esc(u.name)}">Löschen</button>`}</td></tr>`).join('')}</tbody></table>
-    <p class="sub" style="padding:0 8px">${Object.entries(ROLE_TXT).map(([r, t]) => `<b>${r}</b>: ${esc(t.split(': ')[1] || t)}`).join(' · ')}. SSO-Nutzer erscheinen nach ihrem ersten Login mit der Standardrolle (<code>oidc.default_role</code>). API-Tokens und den Monitor-Link verwaltest du unter <a href="#/agents">Agents & Tokens</a>.</p></div>
-    <div class="card" style="padding:4px 8px"><h2 style="padding:10px 8px 0">Server-Konfiguration</h2><p class="sub" style="padding:0 8px">Nur Anzeige: die Werte kommen aus der YAML-Datei oder der Umgebung und lassen sich hier bewusst nicht ändern (Env &gt; YAML &gt; Standard).</p>
-    <table><thead><tr><th>Schlüssel</th><th>Variable</th><th>Wert</th><th>Quelle</th></tr></thead><tbody>${cfg.map(e => `<tr><td class="mono">${esc(e.key)}</td><td class="mono sub">${esc(e.env)}</td><td class="mono">${esc(e.value || '–')}</td><td><span class="pill src-${esc(e.source)}">${esc(src[e.source] || e.source)}</span></td></tr>`).join('')}</tbody></table></div>`;
+      <td>${u.last_login ? ago(u.last_login) : '–'}</td><td style="text-align:right">${u.sso ? '' : `<button class="btn sm ghost" data-act="pwuser" data-id="${esc(u.name)}">Set password</button>`}${u.name === me ? '' : ` <button class="btn sm ghost danger" data-act="deluser" data-id="${esc(u.name)}">Delete</button>`}</td></tr>`).join('')}</tbody></table>
+    <p class="sub" style="padding:0 8px">${Object.entries(ROLE_TXT).map(([r, t]) => `<b>${r}</b>: ${esc(t.split(': ')[1] || t)}`).join(' · ')}. SSO users appear after their first login with the default role (<code>oidc.default_role</code>). API tokens and the monitor link are managed under <a href="#/agents">Agents & Tokens</a>.</p></div>
+    <div class="card" style="padding:4px 8px"><h2 style="padding:10px 8px 0">Server configuration</h2><p class="sub" style="padding:0 8px">Read only: the values come from the YAML file or the environment and deliberately cannot be changed here (env &gt; YAML &gt; default).</p>
+    <table><thead><tr><th>Key</th><th>Variable</th><th>Value</th><th>Source</th></tr></thead><tbody>${cfg.map(e => `<tr><td class="mono">${esc(e.key)}</td><td class="mono sub">${esc(e.env)}</td><td class="mono">${esc(e.value || '–')}</td><td><span class="pill src-${esc(e.source)}">${esc(src[e.source] || e.source)}</span></td></tr>`).join('')}</tbody></table></div>`;
   document.querySelectorAll('.rolesel').forEach(s => s.addEventListener('change', async () => {
     try { await api(`/users/${encodeURIComponent(s.dataset.user)}`, { method: 'PUT', body: { role: s.value } }); toast(`${s.dataset.user}: ${s.value}`); }
     catch (e) { toast(e.message); }
@@ -528,13 +528,13 @@ async function viewAdmin() {
   }));
 }
 function editUser(name, pwOnly) {
-  drawer(pwOnly ? `<h1>Passwort für ${esc(name)}</h1><p class="sub">Laufende Sessions des Nutzers werden beendet.</p><label>Neues Passwort (mind. 12 Zeichen)</label><input name="password" type="password" minlength="12" required autocomplete="new-password">`
-    : `<h1>Lokalen Nutzer anlegen</h1><label>Name</label><input name="name" required pattern="[A-Za-z0-9_.\\-]+"><label>Rolle</label><select name="role"><option>dev</option><option>viewer</option><option>admin</option></select><label>Passwort (mind. 12 Zeichen)</label><input name="password" type="password" minlength="12" required autocomplete="new-password">`,
-    async d => { await api(`/users/${encodeURIComponent(name || d.name)}`, { method: 'PUT', body: pwOnly ? { password: d.password } : { role: d.role, password: d.password } }); toast('gespeichert'); route(); });
+  drawer(pwOnly ? `<h1>Password for ${esc(name)}</h1><p class="sub">The user's open sessions are ended.</p><label>New password (at least 12 characters)</label><input name="password" type="password" minlength="12" required autocomplete="new-password">`
+    : `<h1>New local user</h1><label>Name</label><input name="name" required pattern="[A-Za-z0-9_.\\-]+"><label>Role</label><select name="role"><option>dev</option><option>viewer</option><option>admin</option></select><label>Password (at least 12 characters)</label><input name="password" type="password" minlength="12" required autocomplete="new-password">`,
+    async d => { await api(`/users/${encodeURIComponent(name || d.name)}`, { method: 'PUT', body: pwOnly ? { password: d.password } : { role: d.role, password: d.password } }); toast('saved'); route(); });
 }
 function myPassword() {
-  drawer(`<h1>Eigenes Passwort ändern</h1><label>Altes Passwort</label><input name="old" type="password" required autocomplete="current-password"><label>Neues Passwort (mind. 12 Zeichen)</label><input name="new" type="password" minlength="12" required autocomplete="new-password">`,
-    async d => { await api('/me/password', { method: 'POST', body: d }); toast('Passwort geändert'); });
+  drawer(`<h1>Change your password</h1><label>Current password</label><input name="old" type="password" required autocomplete="current-password"><label>New password (at least 12 characters)</label><input name="new" type="password" minlength="12" required autocomplete="new-password">`,
+    async d => { await api('/me/password', { method: 'POST', body: d }); toast('Password changed'); });
 }
 
 // ---------- Router ----------

@@ -37,9 +37,9 @@ def master_key():
         path = Path(KEY_FILE) if KEY_FILE else DATA / "master.key"
         if not path.exists():
             if KEY_FILE and not CREATE_KEY:
-                sys.exit(f"Master-Schlüssel fehlt: {path} (anlegen: python3 -c 'import secrets;print(secrets.token_hex(32))')")
+                sys.exit(f"master key missing: {path} (create: python3 -c 'import secrets;print(secrets.token_hex(32))')")
             write_private(path, secrets.token_hex(32) + "\n")
-            print(f"WARNUNG: neuer Master-Schlüssel {path}, sichern (ohne ihn sind die Secrets verloren)", file=sys.stderr)
+            print(f"WARNING: new master key {path}, back it up (without it the secrets are lost)", file=sys.stderr)
         _aes = _aesgcm(load_key(path))
     return _aes
 
@@ -47,7 +47,7 @@ def master_key():
 def load_key(path) -> bytes:
     raw = bytes.fromhex(Path(path).read_text().strip())
     if len(raw) != 32:
-        sys.exit(f"Master-Schlüssel {path}: 64 Hex-Zeichen (32 Byte) erwartet")
+        sys.exit(f"master key {path}: expected 64 hex characters (32 bytes)")
     return raw
 
 
@@ -58,7 +58,7 @@ def encrypt(name: str, value: str, aes=None) -> str:
 
 def decrypt(name: str, stored: str, aes=None) -> str:
     if not stored.startswith(PREFIX):
-        raise ValueError(f"Secret {name}: unverschlüsselt in der DB")
+        raise ValueError(f"Secret {name}: unencrypted in the DB")
     raw = base64.b64decode(stored[len(PREFIX):])
     return (aes or master_key()).decrypt(raw[:12], raw[12:], name.encode()).decode()
 
@@ -85,10 +85,10 @@ def migrate_secrets():
             try:
                 decrypt(r["name"], r["value"])
             except InvalidTag:
-                sys.exit(f"Secret {r['name']} passt nicht zum Master-Schlüssel (falscher Schlüssel?) – Abbruch")
+                sys.exit(f"Secret {r['name']} does not match the master key (wrong key?) – aborting")
         else:
             write("UPDATE secrets SET value=? WHERE name=?", (encrypt(r["name"], r["value"]), r["name"]))
-            print(f"Secret {r['name']} verschlüsselt", flush=True)
+            print(f"Secret {r['name']} encrypted", flush=True)
 
 
 def rotate_key(new_path):
@@ -98,4 +98,4 @@ def rotate_key(new_path):
     with transaction() as c:
         for n, v in plain.items():
             c.execute("UPDATE secrets SET value=? WHERE name=?", (encrypt(n, v, new), n))
-    print(f"{len(plain)} Secrets mit neuem Schlüssel verschlüsselt. Jetzt {new_path} als Master-Schlüssel einsetzen.")
+    print(f"{len(plain)} secrets encrypted with the new key. Now install {new_path} as the master key.")

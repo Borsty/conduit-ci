@@ -1,12 +1,12 @@
-"""Live-Zustand der Nomad-Cluster für die Seite „Deployments“.
+"""Live state of the Nomad clusters for the "Deployments" page.
 
-Der cicd-Server hängt in einem internen Netz ohne Internet und kann Nomad nicht selbst fragen. Ein Agent mit
-``--nomad`` holt deshalb alle ``interval`` Sekunden die Cluster-Liste (``/api/clusters``: Name, Secret-Namen, per CI
-deployte Jobs), liest Adresse und Token aus den Secrets und meldet das Ergebnis an ``/api/clusters/<name>/status``.
+The cicd server sits in an internal network without internet access and cannot query Nomad itself. An agent with
+``--nomad`` therefore fetches the cluster list every ``interval`` seconds (``/api/clusters``: name, secret names, jobs
+deployed by CI), reads address and token from the secrets and reports the result to ``/api/clusters/<name>/status``.
 
-Nomad-HTTP-API (nur lesend): ``/v1/jobs`` (alle Jobs mit Zusammenfassung), für die per CI deployten Jobs zusätzlich
-``/v1/job/<id>`` (Version, Images) und ``/v1/job/<id>/deployment`` (Rollout-Zustand). Stand 2026-11-28 nur gegen
-einen nachgebauten Nomad getestet.
+Nomad HTTP API (read-only): ``/v1/jobs`` (all jobs with summary), and for jobs deployed by CI also
+``/v1/job/<id>`` (version, images) and ``/v1/job/<id>/deployment`` (rollout state). As of 2026-11-28 only tested
+against a demo Nomad.
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ def _get(addr, token, path, ns=None):
 
 
 def _summary(js: dict) -> dict:
-    """Allocations über alle Task-Gruppen summiert."""
+    """Allocations summed over all task groups."""
     tot: dict[str, int] = {}
     for g in ((js or {}).get("Summary") or {}).values():
         for k in ("Running", "Starting", "Queued", "Failed", "Lost", "Complete"):
@@ -47,8 +47,8 @@ def cluster_status(addr: str, token: str, tracked: list[dict]) -> dict:
     for t in tracked:
         key = (t.get("namespace") or "default", t["job"])
         j = by_key.get(key)
-        if j is None:   # z. B. Namespace-Liste ohne Recht auf "*": einzeln nachfragen
-            j = {"id": t["job"], "namespace": key[0], "status": "fehlt", "allocs": {}}
+        if j is None:   # e.g. namespace list without permission on "*": ask one by one
+            j = {"id": t["job"], "namespace": key[0], "status": "missing", "allocs": {}}
             jobs.append(j)
             by_key[key] = j
         j["tracked"] = True
@@ -79,11 +79,11 @@ def cluster_status(addr: str, token: str, tracked: list[dict]) -> dict:
 def report_once(client):
     for c in client.get("/api/clusters") or []:
         try:
-            ws = f"?ws={c.get('workspace') or 'default'}"   # Workspace-Secret vor globalem
+            ws = f"?ws={c.get('workspace') or 'default'}"   # workspace secret before the global one
             addr = client.get(f"/api/secrets/{c['addr_secret']}{ws}")["value"]
             token = client.get(f"/api/secrets/{c['token_secret']}{ws}")["value"] if c.get("token_secret") else ""
             st = cluster_status(addr, token, c.get("jobs") or [])
-        except Exception as e:   # Fehler gehört in die UI, nicht nur ins Agent-Log
+        except Exception as e:   # the error belongs in the UI, not just in the agent log
             msg = str(e)
             st = {"ok": False, "error": msg[:300]}
         client.post(f"/api/clusters/{c['name']}/status", st)
@@ -95,6 +95,6 @@ def start(client, interval: float = 10):
             try:
                 report_once(client)
             except Exception as e:
-                print(f"[cicd] Nomad-Abfrage: {e}")
+                print(f"[cicd] Nomad query: {e}")
             time.sleep(interval)
     threading.Thread(target=loop, name="nomad-watch", daemon=True).start()

@@ -1,18 +1,18 @@
-"""Demo: Spring-Boot-App bauen (Maven + Unit-Tests), Image bauen, Snyk (Abhängigkeiten, Code, Image) parallel,
-Deploy in die Testumgebung (Nomad-Job demo-service-test), Apidog gegen die Testumgebung,
-danach Deploy nach „prod“ (Job demo-service). Beides auf dem Demo-Nomad (Cluster „demo“).
+"""Demo: build a Spring Boot app (Maven + unit tests), build the image, Snyk (dependencies, code, image) in parallel,
+deploy to the test environment (Nomad job demo-service-test), Apidog against the test environment,
+then deploy to "prod" (job demo-service). Both on the demo Nomad (cluster "demo").
 
-Snyk und Apidog laufen echt, sobald die Secrets SNYK_TOKEN bzw. APIDOG_ACCESS_TOKEN existieren
-(dann APIDOG_SCENARIO/ENV unten auf echte IDs setzen); ohne sie im FAKE-Modus (fake="auto"):
-Snyk mit Beispielbericht, Apidog als echte HTTP-Prüfungen aus apidog/cases.json.
-Secret NOMAD_ADDR_DEMO (http://172.17.0.1:4646), kein Token.
+Snyk and Apidog run for real once the secrets SNYK_TOKEN and APIDOG_ACCESS_TOKEN exist
+(then set APIDOG_SCENARIO/ENV below to real IDs); without them in FAKE mode (fake="auto"):
+Snyk with a sample report, Apidog as real HTTP checks from apidog/cases.json.
+Secret NOMAD_ADDR_DEMO (http://172.17.0.1:4646), no token.
 """
 import time
 
 from cicd import Pipeline
 from cicd import kit
 
-APIDOG_SCENARIO, APIDOG_ENV = "000000", None   # Platzhalter, nur im echten Modus genutzt
+APIDOG_SCENARIO, APIDOG_ENV = "000000", None   # placeholder, only used in real mode
 
 p = Pipeline("springboot-demo", image=kit.MAVEN_IMAGE, caches={"m2": "/root/.m2"})
 
@@ -25,7 +25,7 @@ def build(ctx):
 
 
 NOMAD = dict(cluster="demo", addr_secret="NOMAD_ADDR_DEMO", token_secret=None)
-TEST_URL = "http://172.17.0.1:18080"   # fester Port des Test-Jobs auf docker0 von Claude-Bridge
+TEST_URL = "http://172.17.0.1:18080"   # fixed port of the test job on the host's docker0
 
 
 @p.step(needs=[build], image=kit.NOMAD_IMAGE)
@@ -35,12 +35,12 @@ def deploy_test(ctx):
 
 @p.step(needs=[deploy_test], image=kit.NODE_IMAGE)
 def apidog(ctx):
-    # Nomad meldet „healthy“, sobald der Task läuft (kein Consul): auf den Health-Endpoint der neuen Version warten
+    # Nomad reports "healthy" as soon as the task runs (no Consul): wait for the new version's health endpoint
     ctx.sh(f"for i in $(seq 60); do wget -qO- {TEST_URL}/actuator/health | grep -q UP && exit 0; sleep 2; done; exit 1")
     kit.apidog(ctx, scenario=APIDOG_SCENARIO, environment=APIDOG_ENV, env_vars={"baseUrl": TEST_URL}, fake="auto")
 
 
-@p.step(image=kit.SNYK_MAVEN_IMAGE)   # ohne needs: parallel zum Build
+@p.step(image=kit.SNYK_MAVEN_IMAGE)   # no needs: parallel to the build
 def snyk_deps(ctx):
     kit.snyk(ctx, "test", threshold="high", fake="auto")
 

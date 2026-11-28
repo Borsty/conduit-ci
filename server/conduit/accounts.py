@@ -29,7 +29,7 @@ def check_pw(pw: str, stored: str) -> bool:
         return False
 
 
-def require_password(pw, msg="Passwort: mindestens 12 Zeichen") -> str:
+def require_password(pw, msg="password: at least 12 characters") -> str:
     if len(str(pw or "")) < MIN_PASSWORD:
         raise ValueError(msg)
     return str(pw)
@@ -71,7 +71,7 @@ def admin_count() -> int:
 
 def check_role(role) -> str:
     if role not in ROLES:
-        raise ValueError("Rolle: admin, dev oder viewer")
+        raise ValueError("role: admin, dev or viewer")
     return role
 
 
@@ -160,7 +160,7 @@ def bootstrap_agent_token():
     if not AGENT_TOKEN_FILE or Path(AGENT_TOKEN_FILE).exists():
         return
     write_private(AGENT_TOKEN_FILE, new_token("agent-docker") + "\n")
-    print(f"Agent-Token angelegt: {AGENT_TOKEN_FILE} (Name agent-docker)", flush=True)
+    print(f"agent token created: {AGENT_TOKEN_FILE} (name agent-docker)", flush=True)
 
 
 def new_monitor_key() -> str:

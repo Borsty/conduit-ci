@@ -23,7 +23,7 @@ p = Pipeline("conduit", image="host")
 def host(ctx) -> str:
     h = ctx.params.get("host") or (urlparse(ctx.server).hostname if ctx.server else None)
     if not h:
-        raise StepFailed("Parameter host fehlt (lokaler Run ohne Server)")
+        raise StepFailed("parameter host missing (local run without a server)")
     return h
 
 
@@ -56,4 +56,4 @@ def verify(ctx):
         except Exception as e:
             seen = {"error": str(e)}
         time.sleep(5)
-    raise StepFailed(f"{url} zeigt nicht Version {ctx.vars['tag']}: {seen}")
+    raise StepFailed(f"{url} does not show version {ctx.vars['tag']}: {seen}")

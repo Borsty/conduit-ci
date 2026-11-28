@@ -8,7 +8,7 @@ from ..web import Reply, created, route
 def monitor(req):
     if req.session_user() or accounts.monitor_key_ok(req.headers.get("X-Monitor-Key", "")):
         return views.monitor(req.q.get("ws"))
-    return Reply(401, {"error": "nicht angemeldet"})
+    return Reply(401, {"error": "not signed in"})
 
 
 @route("GET", "/monitor/flags")
@@ -21,7 +21,7 @@ def set_flag(req):
     b = req.body()
     pl = str(b.get("pipeline", ""))[:64]
     if not pl:
-        raise ValueError("pipeline fehlt")
+        raise ValueError("pipeline missing")
     write("INSERT OR IGNORE INTO monitor VALUES (?)" if b.get("on") else "DELETE FROM monitor WHERE pipeline=?", (pl,))
 
 

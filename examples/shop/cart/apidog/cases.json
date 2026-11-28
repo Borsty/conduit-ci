@@ -1,6 +1,6 @@
 [
-  {"name": "Health ist UP", "path": "/health", "json": {"status": "UP", "service": "cart"}},
-  {"name": "Position anlegen", "method": "POST", "path": "/carts/apidog", "body": {"product": "1", "qty": 2}, "status": 201},
-  {"name": "Menge 0 abgelehnt", "method": "POST", "path": "/carts/apidog", "body": {"product": "1", "qty": 0}, "status": 400},
-  {"name": "Warenkorb lesen", "path": "/carts/apidog", "contains": "\"product\": \"1\""}
+  {"name": "Health is UP", "path": "/health", "json": {"status": "UP", "service": "cart"}},
+  {"name": "Create line item", "method": "POST", "path": "/carts/apidog", "body": {"product": "1", "qty": 2}, "status": 201},
+  {"name": "Quantity 0 rejected", "method": "POST", "path": "/carts/apidog", "body": {"product": "1", "qty": 0}, "status": 400},
+  {"name": "Read cart", "path": "/carts/apidog", "contains": "\"product\": \"1\""}
 ]

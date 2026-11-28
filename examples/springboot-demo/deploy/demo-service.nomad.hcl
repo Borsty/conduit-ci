@@ -1,4 +1,4 @@
-# Spring-Boot-Demo auf dem Demo-Nomad (Claude-Bridge). Ohne Consul: Gesundheit = Task läuft (task_states).
+# Spring Boot demo on the demo Nomad. Without Consul: healthy = task running (task_states).
 variable "image" { type = string }
 
 job "demo-service" {
@@ -26,7 +26,7 @@ job "demo-service" {
       config {
         image      = var.image
         ports      = ["http"]
-        force_pull = false   # lokal gebautes Image, keine Registry
+        force_pull = false   # locally built image, no registry
       }
       resources {
         cpu    = 300

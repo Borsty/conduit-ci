@@ -14,16 +14,16 @@ def apidog(ctx, scenario: str | None = None, folder: str | None = None, environm
            env_vars: dict | None = None, token_secret: str = "APIDOG_ACCESS_TOKEN", out: str = "reports/apidog",
            image: str = NODE_IMAGE, extra: str = "", check: bool = True, fake: bool | str = False,
            cases: str = "apidog/cases.json") -> dict:
-    """Apidog-CLI (``npx apidog-cli run``) gegen einen Service; ``env_vars`` z. B. {"baseUrl": "http://app:8080"}.
+    """Apidog CLI (``npx apidog-cli run``) against a service; ``env_vars`` e.g. {"baseUrl": "http://app:8080"}.
 
-    ``scenario`` = Testszenario-ID (-t), ``folder`` = Ordner-ID (-f), ``environment`` = Umgebungs-ID (-e).
-    Ergebnis: JUnit-Bericht in ``out``, ausgewertet als Widgets.
-    ``fake=True`` (oder ``"auto"`` und kein Token-Secret): statt der Apidog-CLI echte HTTP-Prüfungen aus ``cases``
-    (JSON im Repo, siehe ``fake_apidog.py``) gegen ``env_vars["baseUrl"]``, gleiche JUnit-Auswertung."""
+    ``scenario`` = test scenario ID (-t), ``folder`` = folder ID (-f), ``environment`` = environment ID (-e).
+    Result: a JUnit report in ``out``, evaluated as widgets.
+    ``fake=True`` (or ``"auto"`` and no token secret): instead of the Apidog CLI, real HTTP checks from ``cases``
+    (JSON in the repo, see ``fake_apidog.py``) against ``env_vars["baseUrl"]``, same JUnit evaluation."""
     if use_fake(ctx, fake, token_secret):
         return _fake_apidog(ctx, cases, (env_vars or {}).get("baseUrl", ""), out, check)
     if not (scenario or folder):
-        raise StepFailed("apidog: scenario oder folder angeben")
+        raise StepFailed("apidog: pass a scenario or folder")
     parts = ["npx -y apidog-cli@latest run --access-token \"$APIDOG_ACCESS_TOKEN\""]
     parts.append(f"-t {shlex.quote(scenario)}" if scenario else f"-f {shlex.quote(folder)}")
     if environment:
@@ -40,8 +40,8 @@ def apidog(ctx, scenario: str | None = None, folder: str | None = None, environm
 
 
 def _fake_apidog(ctx, cases, base_url, out, check) -> dict:
-    """Kopiert fake_apidog.py in den Workspace und führt es im Python-Image im Run-Netz aus (erreicht ``http://app:8080``)."""
-    ctx.ui.badge("Apidog", "FAKE: eigene HTTP-Prüfungen statt Apidog-CLI", tone="warn")
+    """Copies fake_apidog.py into the workspace and runs it in the Python image in the run network (reaches ``http://app:8080``)."""
+    ctx.ui.badge("Apidog", "FAKE: own HTTP checks instead of the Apidog CLI", tone="warn")
     dst = os.path.join(ctx.workspace, ".cicd", "fake_apidog.py")
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     with open(os.path.join(os.path.dirname(__file__), "fake_apidog.py"), encoding="utf-8") as src, open(dst, "w") as f:

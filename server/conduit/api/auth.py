@@ -42,16 +42,16 @@ def auth_info(req):
 @route("POST", "/login", public=True)
 def login(req):
     if not oidc.PASSWORD_LOGIN:
-        return Reply(403, {"error": "Passwort-Login abgeschaltet, bitte SSO"})
+        return Reply(403, {"error": "password login disabled, use SSO"})
     ip = req.ip()
     if throttle.blocked(ip):
-        return Reply(429, {"error": "zu viele Fehlversuche, später erneut"})
+        return Reply(429, {"error": "too many failed attempts, try again later"})
     b = req.body()
     user, pw = str(b.get("user", "")), str(b.get("password", ""))
     if not accounts.authenticate(user, pw):
         throttle.failed(ip)
         time.sleep(0.5)
-        return Reply(401, {"error": "Benutzername oder Passwort falsch"})
+        return Reply(401, {"error": "wrong username or password"})
     throttle.succeeded(ip)
     accounts.touch_login(user)
     return Reply(200, {"user": user}, [("Set-Cookie", accounts.new_session(user))])
@@ -77,7 +77,7 @@ if oidc.ENABLED:   # otherwise these paths fall through to 401 like any unknown 
         try:
             url, state = oidc.start(_public_base(req) + "/api/oidc/callback")
         except Exception as e:
-            return Reply(502, {"error": f"SSO nicht erreichbar: {e}"})
+            return Reply(502, {"error": f"SSO unreachable: {e}"})
         # Lax: the return from the IdP is a top-level navigation from a foreign site
         flags = f"Path={BASE}/api/oidc/; HttpOnly; SameSite=Lax; Max-Age={oidc.STATE_TTL}" + (
             "; Secure" if SECURE_COOKIE else "")
@@ -94,10 +94,10 @@ if oidc.ENABLED:   # otherwise these paths fall through to 401 like any unknown 
         try:
             user = oidc.finish(state, q["code"])
         except ValueError as e:
-            print(f"SSO abgelehnt: {e}", flush=True)
+            print(f"SSO rejected: {e}", flush=True)
             return redirect(BASE + "/#sso=denied", CLEAR_STATE)
         except Exception as e:
-            print(f"SSO-Fehler: {e}", flush=True)
+            print(f"SSO error: {e}", flush=True)
             return redirect(BASE + "/#sso=error", CLEAR_STATE)
         print(f"SSO-Login: {user}", flush=True)
         accounts.ensure_sso_user(user)
@@ -114,7 +114,7 @@ def change_own_password(req):
     b = req.body()
     r = one("SELECT pw, sso FROM users WHERE name=?", (req.name,))
     if r["sso"]:
-        raise ValueError("SSO-Konten ändern ihr Passwort beim Identity-Provider")
+        raise ValueError("SSO accounts change their password at the identity provider")
     if not accounts.check_pw(str(b.get("old", "")), r["pw"]):
-        raise ValueError("Altes Passwort falsch")
+        raise ValueError("old password is wrong")
     accounts.set_password(req.name, accounts.require_password(b.get("new")))

@@ -10,7 +10,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-/** Dummy-API zum Vorführen der Pipeline: Version und eine kleine In-Memory-Liste. */
+/** Dummy API for demonstrating the pipeline: version and a small in-memory list. */
 @RestController
 @RequestMapping("/api")
 public class ItemController {

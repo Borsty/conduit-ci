@@ -1,10 +1,10 @@
-"""Release des Workspace „shop“: alle Services in Test, Gesamttest, Entscheidungsmatrix, dann Prod.
+"""Release of the "shop" workspace: all services to test, end-to-end test, decision matrix, then prod.
 
-1. ``test``:    shop-catalog und shop-cart parallel bauen (einmal, Tag = Version), in Test deployen, je Apidog
-2. ``e2e``:     Apidog über alle Services zusammen (Fake-Prüfungen gegen beide Test-URLs)
-3. ``matrix``:  Weg nach Prod aus den Ticket-Feldern (▶ Parameter, z. B. issue_type=bug severity=minor points=2)
-4. ``prod``:    nur wenn nicht Manuell; Knopfdruck wartet auf Freigabe; danach dieselben Images nach Prod,
-                erst catalog, dann cart (Reihenfolge, weil cart auf catalog aufbaut)
+1. ``test``:    build shop-catalog and shop-cart in parallel (once, tag = version), deploy to test, Apidog for each
+2. ``e2e``:     Apidog across all services together (fake checks against both test URLs)
+3. ``matrix``:  path to prod from the ticket fields (▶ parameters, e.g. issue_type=bug severity=minor points=2)
+4. ``prod``:    only if not manual; button waits for approval; then the same images to prod,
+                catalog first, then cart (order matters because cart builds on catalog)
 """
 import json, os, time
 
@@ -22,11 +22,11 @@ def test(ctx):
 
 @p.step(needs=[test])
 def e2e(ctx):
-    for s, port in (("shop-catalog", 18081), ("shop-cart", 18082)):   # je Service gegen seine Test-URL
+    for s, port in (("shop-catalog", 18081), ("shop-cart", 18082)):   # each service against its test URL
         f = f".cicd/e2e-{s}.json"
         os.makedirs(os.path.join(ctx.workspace, ".cicd"), exist_ok=True)
         with open(os.path.join(ctx.workspace, f), "w", encoding="utf-8") as fh:
-            json.dump([{"name": f"{s} läuft in Version {ctx.vars['version']}", "path": "/health",
+            json.dump([{"name": f"{s} runs version {ctx.vars['version']}", "path": "/health",
                         "contains": ctx.vars["version"]}], fh)
         kit.apidog(ctx, env_vars={"baseUrl": f"http://172.17.0.1:{port}"}, fake=True, cases=f, out=f"reports/e2e-{s}")
 
@@ -38,6 +38,6 @@ def matrix(ctx):
 
 @p.step(needs=[matrix], image="host", when=kit.not_manual)
 def prod(ctx):
-    kit.gate(ctx, f"Shop-Release {ctx.vars['version']} nach Prod")
-    for s in SERVICES:   # nacheinander; parallel wäre ctx.trigger(*SERVICES, …)
+    kit.gate(ctx, f"Shop-Release {ctx.vars['version']} to prod")
+    for s in SERVICES:   # one after the other; in parallel it would be ctx.trigger(*SERVICES, …)
         ctx.trigger(s, params={"target": "prod", "version": ctx.vars["version"]})

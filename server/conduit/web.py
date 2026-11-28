@@ -80,7 +80,7 @@ class Request:
         if self._body is None:
             n = int(self.headers.get("Content-Length") or 0)
             if n > MAX_BODY:
-                raise ValueError("Body zu groß")
+                raise ValueError("body too large")
             raw = self.handler.rfile.read(n) if n else b""
             self._body = json.loads(raw) if raw else {}
         return self._body
@@ -135,16 +135,16 @@ def dispatch(req: Request, path: str):
     for r, args in _find(req.method, path, public=True):
         return r.fn(req, **args)
     if not req.authenticate():
-        return Reply(401, {"error": "nicht angemeldet"})
+        return Reply(401, {"error": "not signed in"})
     for r, args in _find(req.method, path, public=False):
         if r.by and r.by != req.kind:
             continue
         if RANK[req.role] < RANK[r.role]:
             writes = r.method != "GET"
-            msg = "nur Lesezugriff (Rolle viewer)" if req.role == "viewer" and writes else "nur für Admins"
+            msg = "read-only access (role viewer)" if req.role == "viewer" and writes else "admins only"
             return Reply(403, {"error": msg})
         return r.fn(req, **args)
-    return Reply(404 if req.is_user else 403, {"error": "unbekannte Route oder nicht erlaubt"})
+    return Reply(404 if req.is_user else 403, {"error": "unknown route or not allowed"})
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -178,7 +178,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == BASE:
             return self.reply(redirect(BASE + "/"))
         if not u.path.startswith(BASE + "/"):
-            return self.reply(Reply(404, {"error": "nicht gefunden"}))
+            return self.reply(Reply(404, {"error": "not found"}))
         path = u.path[len(BASE):]
         req = Request(self, method, path, {k: v[0] for k, v in parse_qs(u.query).items()})
         try:
@@ -189,11 +189,11 @@ class Handler(BaseHTTPRequestHandler):
             elif method == "GET":
                 result = self.static(path)
             else:
-                result = Reply(405, {"error": "Methode nicht erlaubt"})
+                result = Reply(405, {"error": "method not allowed"})
         except (ValueError, json.JSONDecodeError) as e:
             result = Reply(400, {"error": str(e)})
         except KeyError as e:
-            result = Reply(404, {"error": f"nicht gefunden: {e}"})
+            result = Reply(404, {"error": f"not found: {e}"})
         if isinstance(result, Stream):
             return self.stream(result)
         self.reply(result if isinstance(result, Reply) else Reply(204) if result is None else Reply(200, result))
@@ -221,7 +221,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def stream(self, s: Stream):
         if not self.stream_slots.acquire(blocking=False):
-            return self.reply(Reply(503, {"error": "zu viele Streams"}))   # the UI falls back to polling
+            return self.reply(Reply(503, {"error": "too many streams"}))   # the UI falls back to polling
         try:
             self.send_response(200)
             for k, v in (("Content-Type", "text/event-stream; charset=utf-8"), ("Cache-Control", "no-store"),

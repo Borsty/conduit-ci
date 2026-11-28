@@ -1,7 +1,7 @@
-"""Demo: Image bauen und auf den Ein-Knoten-Nomad auf Claude-Bridge deployen (Seite „Deployments“, Cluster „demo“).
+"""Demo: build an image and deploy it to a single-node Nomad ("Deployments" page, cluster "demo").
 
-Secret: NOMAD_ADDR_DEMO (http://172.17.0.1:4646). Kein Token: der Demo-Nomad hat keine ACLs.
-Jeder Run baut ein neues Tag, Nomad rollt die zwei Allocations nacheinander aus.
+Secret: NOMAD_ADDR_DEMO (http://172.17.0.1:4646). No token: the demo Nomad has no ACLs.
+Each run builds a new tag; Nomad rolls out the two allocations one after the other.
 """
 import time
 

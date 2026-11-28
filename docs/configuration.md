@@ -60,7 +60,7 @@ Rotate: `python server.py rotate-key new.key`, then replace the file.
 
 ### `oidc` (single sign-on, optional)
 
-Enabled when `issuer` and `client_id` are both set; the login page then shows an extra button ("Anmelden mit <label>"; the UI is German).
+Enabled when `issuer` and `client_id` are both set; the login page then shows an extra button ("Sign in with <label>").
 
 | Key | Env | Default | Meaning |
 |---|---|---|---|

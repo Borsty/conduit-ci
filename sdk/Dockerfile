@@ -1,4 +1,4 @@
-# Build-Agent: holt Jobs vom Server, startet die Steps als Geschwister-Container über den Docker-Socket des Hosts.
+# Build agent: fetches jobs from the server, starts the steps as sibling containers via the host's Docker socket.
 FROM python:3.13-alpine
 RUN apk add --no-cache docker-cli git
 WORKDIR /app

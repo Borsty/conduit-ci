@@ -1,9 +1,9 @@
-"""Ersatz für die Apidog-CLI ohne Konto: echte HTTP-Prüfungen aus einer JSON-Datei, Ergebnis als JUnit-XML.
+"""Stand-in for the Apidog CLI without an account: real HTTP checks from a JSON file, result as JUnit XML.
 
-Aufruf: python fake_apidog.py cases.json http://app:8080 reports/apidog
+Usage: python fake_apidog.py cases.json http://app:8080 reports/apidog
 cases.json: [{"name": "...", "method": "GET", "path": "/api/x", "body": {...}, "status": 200,
-              "contains": "text", "json": {"feld": "wert"}}, ...]
-Nur Standardbibliothek (läuft im python:alpine-Image).
+              "contains": "text", "json": {"field": "value"}}, ...]
+Standard library only (runs in the python:alpine image).
 """
 import json, os, sys, time, urllib.error, urllib.request
 from xml.sax.saxutils import escape, quoteattr
@@ -19,14 +19,14 @@ def check(base, c):
     except urllib.error.HTTPError as e:
         status, text = e.code, e.read().decode(errors="replace")
     if status != c.get("status", 200):
-        return f"Status {status}, erwartet {c.get('status', 200)}: {text[:200]}"
+        return f"Status {status}, expected {c.get('status', 200)}: {text[:200]}"
     if "contains" in c and c["contains"] not in text:
-        return f"Antwort enthält {c['contains']!r} nicht: {text[:200]}"
+        return f"response does not contain {c['contains']!r}: {text[:200]}"
     if "json" in c:
         got = json.loads(text)
         for k, v in c["json"].items():
             if got.get(k) != v:
-                return f"{k} = {got.get(k)!r}, erwartet {v!r}"
+                return f"{k} = {got.get(k)!r}, expected {v!r}"
     return None
 
 
@@ -37,7 +37,7 @@ def main(cases_file, base, out):
         t0 = time.time()
         try:
             err = check(base, c)
-        except Exception as e:  # Verbindung, JSON …
+        except Exception as e:  # connection, JSON …
             err = f"{type(e).__name__}: {e}"
         dt = time.time() - t0
         failed += bool(err)
@@ -48,7 +48,7 @@ def main(cases_file, base, out):
     with open(os.path.join(out, "apidog-fake.xml"), "w", encoding="utf-8") as f:
         f.write(f'<?xml version="1.0"?>\n<testsuite name="apidog-fake" tests="{len(cases)}" failures="{failed}" errors="0">\n'
                 + "\n".join(rows) + "\n</testsuite>\n")
-    print(f"{len(cases) - failed}/{len(cases)} grün")
+    print(f"{len(cases) - failed}/{len(cases)} green")
     return 1 if failed else 0
 
 

@@ -1,4 +1,4 @@
-# Shop cart (prod): 1 Instanz, fester Port 18092 auf 172.17.0.1. Ohne Consul: Gesundheit = Task läuft.
+# Shop cart (prod): 1 instance, fixed port 18092 on 172.17.0.1. Without Consul: healthy = task running.
 variable "image" { type = string }
 
 job "shop-cart" {
@@ -27,7 +27,7 @@ job "shop-cart" {
       config {
         image      = var.image
         ports      = ["http"]
-        force_pull = false   # lokal gebautes Image, keine Registry
+        force_pull = false   # locally built image, no registry
       }
       resources {
         cpu    = 100

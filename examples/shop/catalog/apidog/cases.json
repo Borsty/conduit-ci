@@ -1,6 +1,6 @@
 [
-  {"name": "Health ist UP", "path": "/health", "json": {"status": "UP", "service": "catalog"}},
-  {"name": "Produktliste", "path": "/products", "contains": "Brot"},
-  {"name": "Produkt lesen", "path": "/products/2", "json": {"name": "Käse"}},
-  {"name": "Unbekanntes Produkt 404", "path": "/products/999", "status": 404}
+  {"name": "Health is UP", "path": "/health", "json": {"status": "UP", "service": "catalog"}},
+  {"name": "Product list", "path": "/products", "contains": "Bread"},
+  {"name": "Read product", "path": "/products/2", "json": {"name": "Cheese"}},
+  {"name": "Unknown product 404", "path": "/products/999", "status": 404}
 ]

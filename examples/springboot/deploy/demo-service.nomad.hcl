@@ -1,4 +1,4 @@
-# Beispiel-Nomad-Job; Werte (Datacenter, Ports, Ressourcen) an die eigene Umgebung anpassen.
+# Example Nomad job; adjust the values (datacenter, ports, resources) to your environment.
 variable "image" { type = string }
 
 job "demo-service" {

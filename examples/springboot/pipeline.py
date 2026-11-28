@@ -1,13 +1,13 @@
-"""Beispiel: Spring-Boot-Modul bauen, als Container starten, mit Apidog testen, auf Nomad deployen.
+"""Example: build a Spring Boot module, start it as a container, test it with Apidog, deploy to Nomad.
 
-Entspricht dem Jenkins-Muster "lokal Container starten und Apidog dagegen laufen lassen":
-``ctx.service`` startet die App (und z. B. eine Datenbank) im Docker-Netz des Runs, der Apidog-Step
-erreicht sie unter ``http://app:8080``. Nach dem Run werden alle Container und das Netz entfernt.
+Matches the Jenkins pattern "start the container locally and run Apidog against it":
+``ctx.service`` starts the app (and e.g. a database) in the run's Docker network; the Apidog step
+reaches it at ``http://app:8080``. After the run all containers and the network are removed.
 
-Snyk prüft parallel dazu die Maven-Abhängigkeiten, den Code und das gebaute Image.
+In parallel, Snyk checks the Maven dependencies, the code and the built image.
 
-Braucht Secrets: SNYK_TOKEN, APIDOG_ACCESS_TOKEN, NOMAD_ADDR, NOMAD_TOKEN (lokal z. B. als CICD_SECRET_NOMAD_ADDR).
-Szenario-/Umgebungs-IDs unten sind Platzhalter.
+Needs secrets: SNYK_TOKEN, APIDOG_ACCESS_TOKEN, NOMAD_ADDR, NOMAD_TOKEN (locally e.g. as CICD_SECRET_NOMAD_ADDR).
+The scenario/environment IDs below are placeholders.
 """
 from cicd import Pipeline
 from cicd import kit
@@ -35,7 +35,7 @@ def apidog(ctx):
     kit.apidog(ctx, scenario="123456", environment="7890", env_vars={"baseUrl": "http://app:8080"})
 
 
-@p.step(image=kit.SNYK_MAVEN_IMAGE)   # ohne needs: läuft parallel zum Build
+@p.step(image=kit.SNYK_MAVEN_IMAGE)   # no needs: runs parallel to the build
 def snyk_deps(ctx):
     kit.snyk(ctx, "test", threshold="high", monitor=not ctx.local)
 

@@ -30,4 +30,4 @@ MIN_PASSWORD = 12
 ROLES = ("admin", "dev", "viewer")
 SSO_DEFAULT_ROLE = os.environ.get("CICD_OIDC_DEFAULT_ROLE", "viewer")
 if SSO_DEFAULT_ROLE not in ROLES:
-    sys.exit(f"oidc.default_role muss {'/'.join(ROLES)} sein, nicht {SSO_DEFAULT_ROLE!r}")
+    sys.exit(f"oidc.default_role must be {'/'.join(ROLES)}, not {SSO_DEFAULT_ROLE!r}")

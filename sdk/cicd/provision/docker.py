@@ -25,7 +25,7 @@ class DockerProvider(Provider):
         o = self.options
         token_env = o.get("token_env", "CICD_TOKEN")
         if not os.environ.get(token_env):
-            raise RuntimeError(f"${token_env} ist nicht gesetzt (Agent-Token)")
+            raise RuntimeError(f"${token_env} is not set (agent token)")
         env = dict(os.environ, CICD_TOKEN=os.environ[token_env])   # by name: the value never shows up in `ps`
         cmd = ["docker", "run", "-d", "--rm", "--label", LABEL, "-e", "CICD_TOKEN",
                "-v", "/var/run/docker.sock:/var/run/docker.sock", "--entrypoint", "python"]

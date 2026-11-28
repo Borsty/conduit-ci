@@ -1,14 +1,14 @@
-"""cicd-Server: Web-UI, API für Runner/Agents, Secrets. Nur Python-Standardbibliothek + SQLite.
+"""cicd server: web UI, API for runners/agents, secrets. Python standard library + SQLite only.
 
-    python3 server.py serve                 # Port 8000, Daten in $CICD_DATA (Standard ./data)
-    python3 server.py adduser <name> [admin|dev|viewer]   # Passwort von stdin, Standard admin
-    python3 server.py token <name>          # Runner-/Agent-Token anlegen, wird einmal ausgegeben
-    python3 server.py setsecret <NAME>      # Secret-Wert von stdin (z. B. für Skripte ohne UI-Login)
-    python3 server.py rotate-key <neu.key>  # alle Secrets auf neuen Master-Schlüssel umschlüsseln
-    python3 server.py config                # wirksame Konfiguration (YAML + Umgebung) anzeigen
+    python3 server.py serve                 # port 8000, data in $CICD_DATA (default ./data)
+    python3 server.py adduser <name> [admin|dev|viewer]   # password from stdin, default admin
+    python3 server.py token <name>          # create a runner/agent token, printed once
+    python3 server.py setsecret <NAME>      # secret value from stdin (e.g. for scripts without a UI login)
+    python3 server.py rotate-key <new.key> # re-encrypt all secrets with a new master key
+    python3 server.py config                # show the effective configuration (YAML + environment)
 
-Code: Paket ``conduit/`` (Aufbau in conduit/__init__.py). Auth: Browser per Session-Cookie, Agents per Bearer-Token.
-Läuft hinter nginx unter dem Pfad $CICD_BASE (Standard /CICD).
+Code: package ``conduit/`` (layout in conduit/__init__.py). Auth: browsers via session cookie, agents via bearer token.
+Runs behind a reverse proxy under the path $CICD_BASE (default /CICD).
 """
 import re
 import sys
@@ -27,7 +27,7 @@ def serve():
     poller.start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     srv.daemon_threads = True
-    print(f"cicd-Server auf :{PORT}{BASE}/ (Daten: {DATA})", flush=True)
+    print(f"cicd server on :{PORT}{BASE}/ (data: {DATA})", flush=True)
     srv.serve_forever()
 
 
@@ -38,13 +38,13 @@ def adduser(name, role="admin"):   # CLI = access to the server, so admin by def
     except ValueError as e:
         sys.exit(str(e))
     accounts.save_local_user(name, pw, role)
-    print(f"Nutzer {name} gespeichert (Rolle {role})")
+    print(f"user {name} saved (role {role})")
 
 
 def setsecret(name):   # value on stdin, not in argv (ps, shell history)
     vault.master_key()
     vault.store_secret(name, sys.stdin.readline().rstrip("\n"), "cli")
-    print(f"Secret {name} gespeichert")
+    print(f"secret {name} saved")
 
 
 def rotate_key(path):

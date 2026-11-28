@@ -1,4 +1,4 @@
-"""Kleiner HTTP-Client (nur stdlib) für Runner und Agent. Auth: ``Authorization: Bearer <token>``."""
+"""Small HTTP client (stdlib only) for runner and agent. Auth: ``Authorization: Bearer <token>``."""
 from __future__ import annotations
 
 import json
@@ -20,7 +20,7 @@ class Client:
         server = server or os.environ.get("CICD_SERVER") or cfg.get("server")
         token = token or os.environ.get("CICD_TOKEN") or cfg.get("token")
         if not token and os.environ.get("CICD_TOKEN_FILE") and Path(os.environ["CICD_TOKEN_FILE"]).exists():
-            token = Path(os.environ["CICD_TOKEN_FILE"]).read_text().strip()   # Docker Compose: vom Server angelegt
+            token = Path(os.environ["CICD_TOKEN_FILE"]).read_text().strip()   # Docker Compose: created by the server
         return cls(server, token) if server and token else None
 
     def _req(self, method, path, body=None):

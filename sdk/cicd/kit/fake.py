@@ -8,6 +8,6 @@ def use_fake(ctx, fake, token_secret) -> bool:
             ctx.secret(token_secret)
             return False
         except Exception:
-            ctx.log(f"⚠ Secret {token_secret} fehlt → FAKE-Modus")
+            ctx.log(f"⚠ Secret {token_secret} missing → FAKE mode")
             return True
     return bool(fake)

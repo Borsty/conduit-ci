@@ -13,7 +13,7 @@ def clean_ws(v) -> str:
     """Workspace must exist; empty means default."""
     w = str(v or "default").strip()
     if not one("SELECT 1 FROM workspaces WHERE name=?", (w,)):
-        raise ValueError(f"Workspace {w!r} gibt es nicht")
+        raise ValueError(f"workspace {w!r} does not exist")
     return w
 
 
@@ -21,7 +21,7 @@ def clean_folder(v) -> str:
     """Folder path ``team/backend``: segments like names, no empty ones, at most 5 levels."""
     parts = [x.strip() for x in str(v or "").strip("/").split("/") if x.strip()]
     if len(parts) > 5 or not all(NAME_RE.match(x) and x.strip(".") for x in parts):
-        raise ValueError("Ordner: Segmente aus A-Z, 0-9, _.- getrennt durch /, höchstens 5 Ebenen")
+        raise ValueError("folder: segments of A-Z, 0-9, _.- separated by /, at most 5 levels")
     return "/".join(parts)
 
 
@@ -32,7 +32,7 @@ def clean_tags(v) -> list[str]:
     for t in (str(x).strip().lower() for x in items):
         if t and t not in out:
             if not re.fullmatch(r"[a-z0-9_.:-]{1,32}", t):
-                raise ValueError(f"Tag {t!r}: nur a-z, 0-9, _.:- (max. 32 Zeichen)")
+                raise ValueError(f"Tag {t!r}: only a-z, 0-9, _.:- (max. 32 characters)")
             out.append(t)
     return out[:20]
 

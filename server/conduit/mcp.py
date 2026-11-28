@@ -1,8 +1,8 @@
-"""Eingebauter MCP-Server (Model Context Protocol, Transport „Streamable HTTP“, nur JSON-Antworten, kein SSE).
+"""Built-in MCP server (Model Context Protocol, "Streamable HTTP" transport, JSON responses only, no SSE).
 
-Endpoint: POST {BASE}/mcp, Auth: ``Authorization: Bearer <API-Token>`` (dieselben Tokens wie Agents, Seite „Agents & Tokens“).
-Grenzen (bewusst): keine Secret-Werte (nur Namen), keine Freigaben (Knopfdruck bleibt beim Menschen),
-nichts anlegen/löschen. Schreiben nur: Pipeline starten, wartenden Run abbrechen.
+Endpoint: POST {BASE}/mcp, Auth: ``Authorization: Bearer <API-Token>`` (the same tokens as agents, page "Agents & Tokens").
+Limits (deliberate): no secret values (names only), no approvals (the button stays with a human),
+nothing is created or deleted. The only writes: start a pipeline, cancel a queued run.
 """
 from __future__ import annotations
 
@@ -27,29 +27,29 @@ def _obj(props: dict, required=()) -> dict:
     return {"type": "object", "properties": props, "required": list(required), "additionalProperties": False}
 
 
-S_WS = {"type": "string", "description": "Workspace-Name (z. B. shop); leer = alle"}
-S_RUN = {"type": "string", "description": "Run-ID (12 Hex-Zeichen)"}
+S_WS = {"type": "string", "description": "workspace name (e.g. shop); empty = all"}
+S_RUN = {"type": "string", "description": "run ID (12 hex characters)"}
 
 TOOLS = [
-    ("list_workspaces", "Workspaces mit ihren Pipelines, letztem Status, Anzahl laufender Runs.", _obj({}), True),
-    ("list_pipelines", "Pipelines (Jobs) mit Quelle, Ordner, Tags und letztem Run.", _obj({"workspace": S_WS}), True),
-    ("list_runs", "Letzte Runs, neueste zuerst. Filter optional.",
+    ("list_workspaces", "Workspaces with their pipelines, last status and number of running runs.", _obj({}), True),
+    ("list_pipelines", "Pipelines (jobs) with source, folder, tags and last run.", _obj({"workspace": S_WS}), True),
+    ("list_runs", "Recent runs, newest first. Filters are optional.",
      _obj({"workspace": S_WS, "pipeline": {"type": "string"},
            "status": {"type": "string", "enum": ["queued", "starting", "running", "success", "failed", "cancelled"]},
            "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20}}), True),
-    ("get_run", "Ein Run: Steps mit Status, Meta (Commit, Parameter, Weg der Entscheidungsmatrix), offene Freigaben, "
-                "ausgelöste Kind-Runs und die Ergebnis-Widgets (Tests, Snyk, Apidog …).", _obj({"run": S_RUN}, ["run"]), True),
-    ("get_run_log", "Log eines Runs (Secrets sind schon beim Melden maskiert). Optional nur ein Step, sonst die letzten Zeilen.",
+    ("get_run", "One run: steps with status, meta (commit, parameters, decision-matrix route), pending approvals, "
+                "triggered child runs and the result widgets (tests, Snyk, Apidog …).", _obj({"run": S_RUN}, ["run"]), True),
+    ("get_run_log", "Log of a run (secrets are already masked when reported). Optionally one step only, otherwise the last lines.",
      _obj({"run": S_RUN, "step": {"type": "string"},
            "tail": {"type": "integer", "minimum": 1, "maximum": 2000, "default": 200}}, ["run"]), True),
-    ("list_deployments", "Gebaute Images und je Nomad-Cluster den Live-Zustand und die letzten CI-Deploys.",
+    ("list_deployments", "Built images and, per Nomad cluster, the live state and the latest CI deploys.",
      _obj({"workspace": S_WS}), True),
-    ("list_secrets", "Nur die NAMEN der Secrets (global und je Workspace), nie Werte.", _obj({"workspace": S_WS}), True),
-    ("trigger_pipeline", "Startet eine Pipeline (wird von einem Agent abgeholt). params landen in ctx.params, z. B. "
-                         "{\"issue_type\": \"bug\", \"severity\": \"minor\", \"points\": \"2\"} für die Entscheidungsmatrix.",
+    ("list_secrets", "Only the NAMES of the secrets (global and per workspace), never values.", _obj({"workspace": S_WS}), True),
+    ("trigger_pipeline", "Starts a pipeline (an agent picks it up). params end up in ctx.params, e.g. "
+                         "{\"issue_type\": \"bug\", \"severity\": \"minor\", \"points\": \"2\"} for the decision matrix.",
      _obj({"pipeline": {"type": "string"}, "params": {"type": "object", "additionalProperties": {"type": "string"}}},
           ["pipeline"]), False),
-    ("cancel_run", "Bricht einen Run ab, der noch in der Warteschlange steht (laufende nicht).", _obj({"run": S_RUN}, ["run"]), False),
+    ("cancel_run", "Cancels a run that is still queued (not running ones).", _obj({"run": S_RUN}, ["run"]), False),
 ]
 
 
@@ -58,25 +58,25 @@ class Mcp:
     def http(self, req) -> Reply:
         """POST only, Bearer token only, no cookie (so no CSRF path). GET/DELETE get 405: no SSE stream."""
         if req.method != "POST":
-            return Reply(405, {"error": "nur POST"}, [("Allow", "POST")])
+            return Reply(405, {"error": "POST only"}, [("Allow", "POST")])
         origin = req.headers.get("Origin")
         if origin and urlparse(origin).netloc != req.headers.get("Host", ""):   # DNS rebinding protection
-            return Reply(403, {"error": "fremder Origin"})
+            return Reply(403, {"error": "foreign origin"})
         who = req.bearer()
         if not who:
-            return Reply(401, {"error": "Bearer-Token nötig (Seite Agents & Tokens)"},
+            return Reply(401, {"error": "bearer token required (page Agents & Tokens)"},
                          [("WWW-Authenticate", 'Bearer realm="cicd"')])
         try:
             n = min(int(req.headers.get("Content-Length") or 0), MAX_MESSAGE)
             msg = json.loads(req.handler.rfile.read(n) or b"null")
         except (ValueError, json.JSONDecodeError):
-            return Reply(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "kein JSON"}})
+            return Reply(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "not JSON"}})
         out = self.handle(msg, who)
         return Reply(202) if out is None else Reply(200, out)
 
     # ---------- JSON-RPC ----------
     def handle(self, msg, who: str):
-        """Eine Nachricht oder ein Batch; gibt die Antwort zurück (None bei reinen Notifications)."""
+        """One message or a batch; returns the response (None for notifications only)."""
         if isinstance(msg, list):
             out = [r for r in (self._one(m, who) for m in msg) if r is not None]
             return out or None
@@ -84,7 +84,7 @@ class Mcp:
 
     def _one(self, m, who):
         if not isinstance(m, dict) or m.get("jsonrpc") != "2.0" or "method" not in m:
-            return self._err(m.get("id") if isinstance(m, dict) else None, -32600, "ungültige Anfrage")
+            return self._err(m.get("id") if isinstance(m, dict) else None, -32600, "invalid request")
         mid, method, params = m.get("id"), m["method"], m.get("params") or {}
         if "id" not in m:   # Notification (initialized, cancelled …)
             return None
@@ -95,9 +95,9 @@ class Mcp:
                     "protocolVersion": v if v in PROTOCOLS else PROTOCOLS[0],
                     "capabilities": {"tools": {"listChanged": False}},
                     "serverInfo": {"name": "cicd", "title": "Conduit CI (sjandt.de/CICD)", "version": "1.0"},
-                    "instructions": "CI/CD-Server: Pipelines in Python, Runs auf Agents, Workspaces je App. "
-                                    "Lesen frei; trigger_pipeline startet echte Builds und Deploys. "
-                                    "Freigaben (Knopfdruck) kann nur ein Mensch in der Web-UI erteilen."})
+                    "instructions": "CI/CD server: pipelines in Python, runs on agents, one workspace per app. "
+                                    "Reading is free; trigger_pipeline starts real builds and deploys. "
+                                    "Approvals (button press) can only be given by a human in the web UI."})
             if method == "ping":
                 return self._ok(mid, {})
             if method == "tools/list":
@@ -109,15 +109,15 @@ class Mcp:
                 name, args = params.get("name"), params.get("arguments") or {}
                 fn = getattr(self, "t_" + str(name), None)
                 if not fn or name not in {t[0] for t in TOOLS}:
-                    return self._err(mid, -32602, f"unbekanntes Tool {name!r}")
+                    return self._err(mid, -32602, f"unknown tool {name!r}")
                 try:
                     res = fn(args, who)
                 except (ValueError, KeyError) as e:
-                    return self._ok(mid, {"content": [{"type": "text", "text": f"Fehler: {e}"}], "isError": True})
+                    return self._ok(mid, {"content": [{"type": "text", "text": f"error: {e}"}], "isError": True})
                 return self._ok(mid, {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False, default=str)}],
                                       "structuredContent": res if isinstance(res, dict) else {"items": res}})
-            return self._err(mid, -32601, f"Methode {method!r} gibt es nicht")
-        except Exception as e:   # nie den Server-Thread verlieren
+            return self._err(mid, -32601, f"method {method!r} does not exist")
+        except Exception as e:   # never lose the server thread
             return self._err(mid, -32603, f"{type(e).__name__}: {e}")
 
     @staticmethod
@@ -128,7 +128,7 @@ class Mcp:
     def _err(mid, code, msg):
         return {"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": msg}}
 
-    # ---------- Hilfen ----------
+    # ---------- Helpers ----------
     def _ws(self, a):
         w = str(a.get("workspace") or "")
         return clean_ws(w) if w else ""
@@ -136,10 +136,10 @@ class Mcp:
     def _run(self, a):
         rid = str(a.get("run", ""))
         if not RUN_RE.fullmatch(rid):
-            raise ValueError("run: 12 Hex-Zeichen")
+            raise ValueError("run: 12 hex characters")
         r = db().execute("SELECT * FROM runs WHERE id=?", (rid,)).fetchone()
         if not r:
-            raise KeyError(f"Run {rid} gibt es nicht")
+            raise KeyError(f"run {rid} does not exist")
         return run_row(r)
 
     @staticmethod
@@ -224,21 +224,21 @@ class Mcp:
             if ws and scope not in ("", ws):
                 continue
             out.append({"name": n, "scope": scope or "global", "updated": s["updated"], "updated_by": s["updated_by"]})
-        return {"secrets": out, "note": "Werte sind über MCP nie lesbar."}
+        return {"secrets": out, "note": "Values are never readable through MCP."}
 
     def t_trigger_pipeline(self, a, who):
         j = db().execute("SELECT * FROM jobs WHERE name=?", (str(a.get("pipeline", "")),)).fetchone()
         if not j:
-            raise KeyError(f"Pipeline {a.get('pipeline')!r} gibt es nicht (list_pipelines)")
+            raise KeyError(f"Pipeline {a.get('pipeline')!r} does not exist (list_pipelines)")
         params = clean_params(a.get("params"))
         meta = {"by": f"{who} (MCP)", "ref": j["ref"]} | ({"params": params} if params else {})
         rid = new_run(j["id"], j["name"], "mcp", meta, j["workspace"] or "default")
         return {"run": rid, "pipeline": j["name"], "status": "queued", "web": f"{BASE}/#/runs/{rid}",
-                "hint": "Fortschritt mit get_run abfragen."}
+                "hint": "Check progress with get_run."}
 
     def t_cancel_run(self, a, who):
         r = self._run(a)
         cur = cancel_queued(r["id"])
         if not cur.rowcount:
-            raise ValueError(f"Run ist {r['status']}, abbrechen geht nur in der Warteschlange")
+            raise ValueError(f"run is {r['status']}, only queued runs can be cancelled")
         return {"run": r["id"], "status": "cancelled"}

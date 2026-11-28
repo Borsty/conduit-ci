@@ -19,15 +19,15 @@ def save_user(req, name):
     cur = one("SELECT * FROM users WHERE name=?", (name,))
     role = accounts.check_role(b.get("role", cur["role"] if cur else "dev"))
     if cur and cur["role"] == "admin" and role != "admin" and accounts.admin_count() <= 1:
-        raise ValueError("Der letzte Admin kann nicht herabgestuft werden")
+        raise ValueError("the last admin cannot be demoted")
     pw = b.get("password")
     if pw is not None:
         if name.startswith("sso:"):
-            raise ValueError("Passwort: mindestens 12 Zeichen, nur für lokale Nutzer")
-        pw = accounts.require_password(pw, "Passwort: mindestens 12 Zeichen, nur für lokale Nutzer")
+            raise ValueError("password: at least 12 characters, local users only")
+        pw = accounts.require_password(pw, "password: at least 12 characters, local users only")
     if not cur:
         if name.startswith("sso:") or not pw:
-            raise ValueError("Neue lokale Nutzer brauchen ein Passwort; SSO-Nutzer entstehen beim ersten Login")
+            raise ValueError("new local users need a password; SSO users are created on first login")
         if not NAME_RE.match(name):
             raise ValueError("Name: A-Z, 0-9, _.-")
         write("INSERT INTO users (name, pw, created, role, sso) VALUES (?,?,?,?,0)",
@@ -43,9 +43,9 @@ def save_user(req, name):
 def delete_user(req, name):
     name = name[:68]
     if name == req.name:
-        raise ValueError("Sich selbst löschen geht nicht")
+        raise ValueError("you cannot delete yourself")
     if accounts.role_of(name) == "admin" and accounts.admin_count() <= 1:
-        raise ValueError("Der letzte Admin kann nicht gelöscht werden")
+        raise ValueError("the last admin cannot be deleted")
     write("DELETE FROM users WHERE name=?", (name,))
     write("DELETE FROM sessions WHERE user=?", (name,))
 

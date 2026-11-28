@@ -1,5 +1,5 @@
-# Testumgebung der Spring-Boot-Demo (Apidog testet dagegen): 1 Instanz, fester Port 18080 auf 172.17.0.1.
-# Ohne Consul: Gesundheit = Task läuft (task_states).
+# Test environment of the Spring Boot demo (Apidog tests against it): 1 instance, fixed port 18080 on 172.17.0.1.
+# Without Consul: healthy = task running (task_states).
 variable "image" { type = string }
 
 job "demo-service-test" {
@@ -28,7 +28,7 @@ job "demo-service-test" {
       config {
         image      = var.image
         ports      = ["http"]
-        force_pull = false   # lokal gebautes Image, keine Registry
+        force_pull = false   # locally built image, no registry
       }
       resources {
         cpu    = 300

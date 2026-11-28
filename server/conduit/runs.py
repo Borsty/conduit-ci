@@ -78,7 +78,7 @@ def decide(rid: str, step: str, ok: bool, by: str):
         cur = c.execute("UPDATE approvals SET status=?, decided=?, by=? WHERE run=? AND step=? AND status='pending'",
                         ("approved" if ok else "rejected", time.time(), by, rid, step))
         if not cur.rowcount:
-            raise ValueError("Freigabe ist nicht mehr offen")
+            raise ValueError("approval is no longer open")
         r = c.execute("SELECT steps FROM runs WHERE id=?", (rid,)).fetchone()
         steps = [s | ({"status": "running"} if s["name"] == step and s.get("status") == "waiting" else {})
                  for s in json.loads(r["steps"] or "[]")]

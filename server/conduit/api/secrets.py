@@ -34,7 +34,7 @@ def save_secret(req, ws, name):
     key = _key(ws, name)
     v = req.body().get("value")
     if not isinstance(v, str) or not v:
-        raise ValueError("value fehlt")
+        raise ValueError("value missing")
     vault.store_secret(key, v, req.name)
 
 

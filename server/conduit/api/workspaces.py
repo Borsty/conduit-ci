@@ -23,7 +23,7 @@ def save_workspace(req, ws):
 @route("DELETE", f"/workspaces/{WS}", role="admin", by="user")
 def delete_workspace(req, ws):
     if ws == "default" or one("SELECT 1 FROM jobs WHERE workspace=?", (ws,)):
-        raise ValueError("Nur leere Workspaces (ohne Pipelines) lassen sich löschen; default nie")
+        raise ValueError("only empty workspaces (without pipelines) can be deleted; never default")
     write("DELETE FROM workspaces WHERE name=?", (ws,))
     write("DELETE FROM secrets WHERE name LIKE ?", (ws + "/%",))
     write("UPDATE clusters SET workspace='default' WHERE workspace=?", (ws,))

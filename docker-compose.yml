@@ -1,8 +1,8 @@
-# CI/CD komplett in Docker: Server + ein Build-Agent.
+# CI/CD entirely in Docker: server + one build agent.
 #   docker compose up -d --build
-#   docker compose exec -T server python server.py adduser admin    # Passwort über stdin
+#   docker compose exec -T server python server.py adduser admin    # password via stdin
 #   UI: http://localhost:8000/CICD/
-# Master-Schlüssel und Agent-Token legt der Server beim ersten Start selbst an (Volume "keys", sichern!).
+# The server creates the master key and agent token on first start (volume "keys", back it up!).
 services:
   server:
     build: ./server
@@ -23,14 +23,14 @@ services:
     command: ["--server", "http://server:8000/CICD", "--parallel", "${CICD_PARALLEL:-2}"]
     environment:
       CICD_TOKEN_FILE: /keys/agent.token
-      # Arbeitsverzeichnisse liegen auf dem Host unter demselben Pfad wie im Container,
-      # damit die Bind-Mounts der Step-Container (-v <workspace>:/workspace) auf dem Host auflösen.
+      # Work directories live on the host under the same path as in the container,
+      # so the bind mounts of the step containers (-v <workspace>:/workspace) resolve on the host.
       TMPDIR: /var/lib/cicd-work
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /var/lib/cicd-work:/var/lib/cicd-work
       - keys:/keys:ro
-      - ./examples:/repos/examples:ro      # lokale Repos für Jobs (Repo-Pfad /repos/examples/...); sonst Git-URLs
+      - ./examples:/repos/examples:ro      # local repos for jobs (repo path /repos/examples/...); otherwise Git URLs
     depends_on: [server]
     restart: unless-stopped
 

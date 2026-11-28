@@ -34,7 +34,7 @@ def create_job(req):
     b = req.body()
     name = str(b.get("name", "")).strip()
     if not NAME_RE.match(name) or not b.get("repo"):
-        raise ValueError("Name (A-Z, 0-9, _.-) und Repository nötig")
+        raise ValueError("name (A-Z, 0-9, _.-) and repository required")
     jid = uuid.uuid4().hex[:12]
     write("INSERT INTO jobs (id,name,repo,ref,file,created,folder,tags,workspace,poll) VALUES (?,?,?,?,?,?,?,?,?,?)",
           (jid, name, str(b["repo"])[:500], str(b.get("ref") or "main")[:100], str(b.get("file") or "pipeline.py")[:200],
@@ -61,7 +61,7 @@ def update_job(req, jid):
     j, b = _job(jid), req.body()
     repo = str(b.get("repo", j["repo"]))
     if not repo.strip():
-        raise ValueError("Repository nötig")
+        raise ValueError("repository required")
     ws = clean_ws(b.get("workspace", j["workspace"]))
     write("UPDATE jobs SET folder=?, tags=?, repo=?, ref=?, file=?, workspace=?, poll=? WHERE id=?",
           (clean_folder(b.get("folder", j["folder"])), json.dumps(clean_tags(b.get("tags", json.loads(j["tags"] or "[]")))),

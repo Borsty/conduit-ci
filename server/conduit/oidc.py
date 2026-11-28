@@ -1,17 +1,17 @@
-"""Optionaler OIDC-Login (z. B. Keycloak): Authorization Code Flow mit PKCE, nur stdlib.
+"""Optional OIDC login (e.g. Keycloak): authorization code flow with PKCE, stdlib only.
 
-Aktiv, wenn CICD_OIDC_ISSUER und CICD_OIDC_CLIENT_ID gesetzt sind:
+Active when CICD_OIDC_ISSUER and CICD_OIDC_CLIENT_ID are set:
   CICD_OIDC_ISSUER          z. B. https://sso.example.de/realms/home
-  CICD_OIDC_CLIENT_ID       Client in Keycloak (confidential oder public)
-  CICD_OIDC_CLIENT_SECRET_FILE / CICD_OIDC_CLIENT_SECRET   Client-Secret (Datei bevorzugt; bei public weglassen)
-  CICD_OIDC_ALLOWED         optional: kommagetrennte Gruppen/Rollen, eine davon muss der Nutzer haben
+  CICD_OIDC_CLIENT_ID       client in Keycloak (confidential or public)
+  CICD_OIDC_CLIENT_SECRET_FILE / CICD_OIDC_CLIENT_SECRET   client secret (file preferred; omit for public)
+  CICD_OIDC_ALLOWED         optional: comma-separated groups/roles, the user must have one of them
                             (Claims groups, realm_access.roles, resource_access.<client>.roles)
-  CICD_OIDC_LABEL           Text des Buttons (Standard "Keycloak")
-  CICD_PUBLIC_URL           öffentliche Basis-URL ohne BASE, z. B. https://sjandt.de (sonst aus Host/X-Forwarded-Proto)
-  CICD_OIDC_PASSWORD_LOGIN=0  lokalen Passwort-Login abschalten
+  CICD_OIDC_LABEL           button text (default "Keycloak")
+  CICD_PUBLIC_URL           public base URL without BASE, e.g. https://example.com (otherwise from Host/X-Forwarded-Proto)
+  CICD_OIDC_PASSWORD_LOGIN=0  disable the local password login
 
-Das ID-Token kommt direkt per TLS vom Token-Endpunkt; laut OIDC Core 3.1.3.7 darf der Client dann
-auf die Signaturprüfung verzichten. Geprüft werden iss, aud/azp, exp und nonce.
+The ID token comes straight from the token endpoint over TLS; per OIDC Core 3.1.3.7 the client may then
+skip the signature check. iss, aud/azp, exp and nonce are checked.
 """
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ def _get_json(url, data=None, headers=None):
             return json.loads(r.read())
     except urllib.error.HTTPError as e:
         body = e.read()[:300].decode(errors="replace")
-        raise RuntimeError(f"OIDC {e.code} von {urllib.parse.urlparse(url).netloc}: {body}") from None
+        raise RuntimeError(f"OIDC {e.code} from {urllib.parse.urlparse(url).netloc}: {body}") from None
 
 
 def meta() -> dict:
@@ -63,7 +63,7 @@ def meta() -> dict:
     if _meta is None:
         m = _get_json(ISSUER + "/.well-known/openid-configuration")
         if m.get("issuer", "").rstrip("/") != ISSUER:
-            raise RuntimeError(f"OIDC: Issuer passt nicht ({m.get('issuer')})")
+            raise RuntimeError(f"OIDC: issuer mismatch ({m.get('issuer')})")
         _meta = m
     return _meta
 
@@ -73,14 +73,14 @@ def _b64(b: bytes) -> str:
 
 
 def start(redirect_uri: str) -> tuple[str, str]:
-    """Liefert (URL zum IdP, state). state kommt zusätzlich in ein Cookie (Bindung an den Browser)."""
+    """Returns (URL to the IdP, state). state also goes into a cookie (binding to the browser)."""
     state, nonce, verifier = secrets.token_urlsafe(24), secrets.token_urlsafe(24), secrets.token_urlsafe(48)
     now = time.time()
     with _lock:
         for k in [k for k, v in _pending.items() if now - v["t"] > STATE_TTL]:
             del _pending[k]
         if len(_pending) > 1000:
-            raise RuntimeError("zu viele offene Anmeldungen")
+            raise RuntimeError("too many pending sign-ins")
         _pending[state] = {"verifier": verifier, "nonce": nonce, "redirect": redirect_uri, "t": now}
     q = urllib.parse.urlencode({
         "response_type": "code", "client_id": CLIENT_ID, "redirect_uri": redirect_uri, "scope": "openid profile email",
@@ -91,7 +91,7 @@ def start(redirect_uri: str) -> tuple[str, str]:
 
 def _roles(claims: dict) -> set:
     out = set(claims.get("groups") or [])
-    out |= {g.lstrip("/") for g in out}                     # Keycloak-Gruppen kommen als "/admins"
+    out |= {g.lstrip("/") for g in out}                     # Keycloak groups arrive as "/admins"
     out |= set((claims.get("realm_access") or {}).get("roles") or [])
     for c in (claims.get("resource_access") or {}).values():
         out |= set(c.get("roles") or [])
@@ -99,11 +99,11 @@ def _roles(claims: dict) -> set:
 
 
 def finish(state: str, code: str) -> str:
-    """Tauscht den Code, prüft das ID-Token, gibt den Benutzernamen zurück (ValueError bei Ablehnung)."""
+    """Exchanges the code, checks the ID token, returns the username (ValueError when rejected)."""
     with _lock:
         p = _pending.pop(state, None)
     if not p or time.time() - p["t"] > STATE_TTL:
-        raise ValueError("Anmeldung abgelaufen, bitte erneut")
+        raise ValueError("sign-in expired, please try again")
     form = {"grant_type": "authorization_code", "code": code, "redirect_uri": p["redirect"],
             "client_id": CLIENT_ID, "code_verifier": p["verifier"]}
     sec = client_secret()
@@ -113,15 +113,15 @@ def finish(state: str, code: str) -> str:
                     {"Content-Type": "application/x-www-form-urlencoded"})
     idt = tok.get("id_token")
     if not idt:
-        raise ValueError("kein ID-Token")
+        raise ValueError("no ID token")
     seg = idt.split(".")[1]
     c = json.loads(base64.urlsafe_b64decode(seg + "=" * (-len(seg) % 4)))
     aud = c.get("aud") if isinstance(c.get("aud"), list) else [c.get("aud")]
     if c.get("iss", "").rstrip("/") != ISSUER or CLIENT_ID not in aud or c.get("exp", 0) < time.time() \
             or c.get("nonce") != p["nonce"] or (len(aud) > 1 and c.get("azp") != CLIENT_ID):
-        raise ValueError("ID-Token ungültig")
+        raise ValueError("ID token invalid")
     roles = _roles(c)
     if ALLOWED and not (ALLOWED & roles):
-        raise ValueError("kein Zugriff (Gruppe/Rolle fehlt)")
+        raise ValueError("no access (group/role missing)")
     user = str(c.get("preferred_username") or c.get("email") or c["sub"])[:64]
     return "sso:" + user

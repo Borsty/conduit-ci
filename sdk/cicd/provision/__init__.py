@@ -38,7 +38,7 @@ class Provider:
 def load_provider(spec: str, server: str, options: dict) -> Provider:
     module, _, cls = PROVIDERS.get(spec, spec).partition(":")
     if not cls:
-        raise ValueError(f"unbekannter Provider {spec!r} (docker, ec2 oder modul:Klasse)")
+        raise ValueError(f"unknown provider {spec!r} (docker, ec2 or module:Class)")
     return getattr(importlib.import_module(module), cls)(server, options)
 
 
@@ -60,8 +60,8 @@ def loop(client, provider: Provider, maximum: int, interval: float, once: bool =
             n = wanted(q, alive, maximum, per_agent)
             if n:
                 ids = provider.launch(n)
-                log(f"[cicd] {q['queued']} wartend, {alive} Agents → {len(ids)} gestartet: {', '.join(ids)}", flush=True)
-        except Exception as e:   # Server oder Cloud kurz weg: nächste Runde
+                log(f"[cicd] {q['queued']} queued, {alive} agents → {len(ids)} started: {', '.join(ids)}", flush=True)
+        except Exception as e:   # server or cloud briefly gone: next round
             log(f"[cicd] provision: {e}", flush=True)
         if once:
             return

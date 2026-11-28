@@ -19,9 +19,9 @@ def list_runs(req):
 @route("POST", "/runs")   # a local runner (--report) announces a run
 def report_run(req):
     b = req.body()
-    pl = str(b.get("pipeline", "unbenannt"))[:64]
+    pl = str(b.get("pipeline", "unnamed"))[:64]
     meta = {**clean_meta(b.get("meta")), "by": req.name}
-    rid = runs.new_run(None, pl, "lokal" if req.kind == "token" else "ui", meta, runs.ws_of_pipeline(pl),
+    rid = runs.new_run(None, pl, "local" if req.kind == "token" else "ui", meta, runs.ws_of_pipeline(pl),
                        json.dumps(clean_steps(b.get("steps"))))
     return created({"id": rid})
 

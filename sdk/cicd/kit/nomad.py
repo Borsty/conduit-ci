@@ -11,26 +11,26 @@ from .images import NOMAD_IMAGE
 def nomad_deploy(ctx, jobfile: str, vars: dict | None = None, addr_secret: str = "NOMAD_ADDR",
                  token_secret: str | None = "NOMAD_TOKEN", image: str = NOMAD_IMAGE, plan_only: bool = False,
                  cluster: str = "default", job: str | None = None, namespace: str | None = None):
-    """``nomad job plan`` + ``nomad job run`` mit ``-var``. Adresse und Token kommen aus Secrets.
+    """``nomad job plan`` + ``nomad job run`` with ``-var``. Address and token come from secrets.
 
-    ``cluster``: Name für die Seite „Deployments“ (pro Cluster eigene Secrets, z. B. ``addr_secret="NOMAD_ADDR_PROD"``).
-    ``job``: Nomad-Job-ID, Standard: aus ``job "…"`` in der Datei. Das deployte Image ist ``vars["image"]``, falls gesetzt."""
+    ``cluster``: name for the "Deployments" page (separate secrets per cluster, e.g. ``addr_secret="NOMAD_ADDR_PROD"``).
+    ``job``: Nomad job ID, default: from ``job "…"`` in the file. The deployed image is ``vars["image"]`` if set."""
     env = {"NOMAD_ADDR": ctx.secret(addr_secret)}
-    if token_secret:   # None: Cluster ohne ACLs (Nomad lehnt sonst jeden Nicht-UUID-Token ab)
+    if token_secret:   # None: cluster without ACLs (Nomad would reject any non-UUID token)
         env["NOMAD_TOKEN"] = ctx.secret(token_secret)
     if namespace:
         env["NOMAD_NAMESPACE"] = namespace
     var_args = " ".join(f"-var {shlex.quote(f'{k}={v}')}" for k, v in (vars or {}).items())
     job_id = job or _nomad_job_id(os.path.join(ctx.workspace, jobfile))
     job = shlex.quote(jobfile)
-    # plan: Exit 0 = keine Änderung, 1 = Änderungen, 255 = Fehler
+    # plan: exit 0 = no change, 1 = changes, 255 = error
     rc = ctx.sh(f"nomad job plan {var_args} {job}", env=env, check=False, image=image)
     if rc not in (0, 1):
         raise StepFailed(f"nomad job plan: Exit-Code {rc}")
     if plan_only:
-        ctx.ui.badge("Nomad", "nur Plan", tone="info")
+        ctx.ui.badge("Nomad", "plan only", tone="info")
         return
-    # vor dem Run melden: `nomad job run` wartet auf das Ende des Rollouts, die Seite „Deployments“ soll ihn schon live zeigen
+    # report before the run: `nomad job run` waits for the rollout to finish, the "Deployments" page should show it live
     ctx.deployed(job_id or os.path.basename(jobfile).split(".")[0], cluster=cluster, image=(vars or {}).get("image"),
                  namespace=namespace or "default", addr_secret=addr_secret, token_secret=token_secret or "")
     ctx.sh(f"nomad job run {var_args} {job}", env=env, image=image)

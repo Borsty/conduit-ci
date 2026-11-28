@@ -22,9 +22,9 @@ class ItemControllerTest {
 
     @Test
     void createdItemCanBeFetched() throws Exception {
-        mvc.perform(post("/api/items").contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Brot\"}"))
-                .andExpect(status().isCreated()).andExpect(jsonPath("$.name").value("Brot"));
-        mvc.perform(get("/api/items/1")).andExpect(status().isOk()).andExpect(jsonPath("$.name").value("Brot"));
+        mvc.perform(post("/api/items").contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Bread\"}"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.name").value("Bread"));
+        mvc.perform(get("/api/items/1")).andExpect(status().isOk()).andExpect(jsonPath("$.name").value("Bread"));
     }
 
     @Test

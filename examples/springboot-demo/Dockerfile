@@ -1,4 +1,4 @@
-# Jar kommt aus dem Maven-Step (target/app.jar), hier nur das Laufzeit-Image.
+# The jar comes from the Maven step (target/app.jar); this is only the runtime image.
 FROM eclipse-temurin:21-jre-alpine
 ARG VERSION=dev
 ENV APP_VERSION=${VERSION}

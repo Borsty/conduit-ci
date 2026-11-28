@@ -24,7 +24,7 @@ class Ec2Provider(Provider):
     def __init__(self, server, options):
         super().__init__(server, options)
         if not options.get("ami"):
-            raise ValueError("ec2: Option ami=… fehlt")
+            raise ValueError("ec2: option ami=… missing")
 
     def _aws(self, *args) -> dict:
         cmd = ["aws", "ec2", *args, "--output", "json"]

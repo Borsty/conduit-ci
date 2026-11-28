@@ -1,4 +1,4 @@
-# Demo-Job für den Ein-Knoten-Nomad auf Claude-Bridge (siehe ../README im cicd-CLAUDE.md, Abschnitt Demo-Nomad).
+# Demo job for a single-node Nomad.
 variable "image" { type = string }
 
 job "nomad-demo" {
@@ -7,7 +7,7 @@ job "nomad-demo" {
 
   update {
     max_parallel     = 1
-    health_check     = "task_states"   # kein Consul im Demo: gesund = Task läuft min_healthy_time lang
+    health_check     = "task_states"   # no Consul in the demo: healthy = task running for min_healthy_time
     min_healthy_time = "5s"
     healthy_deadline = "2m"
     auto_revert      = true
@@ -36,7 +36,7 @@ job "nomad-demo" {
       config {
         image      = var.image
         ports      = ["http"]
-        force_pull = false   # lokal gebautes Image, keine Registry
+        force_pull = false   # locally built image, no registry
       }
       resources {
         cpu    = 50

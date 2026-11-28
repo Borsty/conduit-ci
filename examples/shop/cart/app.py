@@ -1,4 +1,4 @@
-"""Shop-Warenkorb: Positionen anlegen und lesen (im Speicher). Nur Standardbibliothek."""
+"""Shop cart: create and read line items (in memory). Standard library only."""
 import json, os, sys, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -14,11 +14,11 @@ def handle(method, path, body):
             cart = CARTS.setdefault(parts[1], [])
             if method == "POST":
                 if not body.get("product") or int(body.get("qty", 0)) < 1:
-                    return 400, {"error": "product und qty >= 1 nötig"}
+                    return 400, {"error": "product and qty >= 1 required"}
                 cart.append({"product": str(body["product"]), "qty": int(body["qty"])})
                 return 201, {"id": parts[1], "items": len(cart)}
             return 200, {"id": parts[1], "items": len(cart), "lines": cart}
-    return 404, {"error": "nicht gefunden"}
+    return 404, {"error": "not found"}
 
 
 class H(BaseHTTPRequestHandler):

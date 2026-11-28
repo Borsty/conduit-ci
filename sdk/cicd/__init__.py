@@ -1,4 +1,4 @@
-"""cicd – Pipelines als Python-Code.
+"""cicd – pipelines as Python code.
 
     from cicd import Pipeline
 
@@ -7,13 +7,13 @@
     @p.step()
     def test(ctx):
         ctx.sh("python -m pytest -q")
-        ctx.ui.badge("Tests", "grün", tone="ok")
+        ctx.ui.badge("Tests", "green", tone="ok")
 
     @p.step(needs=[test], image="alpine:3.20")
     def deploy(ctx):
         ctx.sh("./deploy.sh", env={"TOKEN": ctx.secret("DEPLOY_TOKEN")})
 
-Lokal ausführen: ``python -m cicd run pipeline.py`` (siehe ``python -m cicd --help``).
+Run locally: ``python -m cicd run pipeline.py`` (see ``python -m cicd --help``).
 """
 from .pipeline import Pipeline, Step, StepFailed  # noqa: F401
 

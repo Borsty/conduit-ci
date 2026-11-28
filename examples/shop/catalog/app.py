@@ -1,8 +1,8 @@
-"""Shop-Katalog: Produkte lesen. Nur Standardbibliothek."""
+"""Shop catalog: read products. Standard library only."""
 import json, os, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-PRODUCTS = {"1": {"id": "1", "name": "Brot", "price": 3.5}, "2": {"id": "2", "name": "Käse", "price": 6.9}}
+PRODUCTS = {"1": {"id": "1", "name": "Bread", "price": 3.5}, "2": {"id": "2", "name": "Cheese", "price": 6.9}}
 
 
 def route(path):
@@ -12,8 +12,8 @@ def route(path):
         return 200, list(PRODUCTS.values())
     if path.startswith("/products/"):
         p = PRODUCTS.get(path.rsplit("/", 1)[1])
-        return (200, p) if p else (404, {"error": "unbekanntes Produkt"})
-    return 404, {"error": "nicht gefunden"}
+        return (200, p) if p else (404, {"error": "unknown product"})
+    return 404, {"error": "not found"}
 
 
 class H(BaseHTTPRequestHandler):
@@ -28,7 +28,7 @@ class H(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     if "--selftest" in sys.argv:
-        assert route("/products/1")[1]["name"] == "Brot" and route("/products/9")[0] == 404
+        assert route("/products/1")[1]["name"] == "Bread" and route("/products/9")[0] == 404
         print("selftest ok")
     else:
         ThreadingHTTPServer(("0.0.0.0", 8080), H).serve_forever()
