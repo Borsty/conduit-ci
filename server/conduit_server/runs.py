@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import sys
+import threading
 import time
 import uuid
 from typing import Iterator
@@ -50,7 +52,7 @@ def claim_next(agent: str) -> dict | None:
         r = c.execute("SELECT r.id, r.meta, r.workspace, j.repo, j.ref, j.file FROM runs r JOIN jobs j ON j.id=r.job "
                       "WHERE r.status='queued' ORDER BY r.created LIMIT 1").fetchone()
         if r:
-            c.execute("UPDATE runs SET status='starting', agent=? WHERE id=?", (agent, r["id"]))
+            c.execute("UPDATE runs SET status='starting', agent=?, seen=? WHERE id=?", (agent, time.time(), r["id"]))
     if not r:
         return None
     return {"run": r["id"], "repo": r["repo"], "ref": r["ref"], "file": r["file"], "workspace": r["workspace"],
@@ -183,11 +185,62 @@ class _Batch:
 
 
 def apply_events(rid: str, events: list[dict]):
-    """Stores events and updates run and step status."""
+    """Stores events and updates run and step status. Every post is also the agent's sign of life."""
+    write("UPDATE runs SET seen=? WHERE id=?", (time.time(), rid))
     batch = _Batch(get_run(rid))
     for ev in events[:MAX_EVENTS]:
         batch.add(ev)
     batch.save()
+
+
+# ---------- agents: live channel and lost agents ----------
+def agent_frames(agent: str) -> Iterator[str]:
+    """SSE for an agent: 'job' when the set of queued runs changes (claim now instead of waiting for the next poll),
+    'cancel' with run ids of this agent that someone aborted. Not a sign of life: behind proxies a dead agent's
+    stream can look open for a long time, so only the agent's POSTs count."""
+    gen, queued, cancelled = -1, None, set()
+    yield "event: hello\ndata: {}\n\n"
+    while True:
+        woke, gen = wait_for_change(gen, KEEPALIVE)
+        out = []
+        q = [r["id"] for r in rows("SELECT id FROM runs WHERE status='queued' ORDER BY created")]
+        if q and q != queued:
+            out.append(f"event: job\ndata: {json.dumps(q)}\n\n")
+        queued = q
+        ids = [r["id"] for r in rows("SELECT id FROM runs WHERE agent=? AND cancel_req IS NOT NULL "
+                                     "AND status IN ('starting','running')", (agent,))]
+        new = [i for i in ids if i not in cancelled]
+        if new:
+            cancelled.update(new)
+            out.append(f"event: cancel\ndata: {json.dumps(new)}\n\n")
+        if not out and not woke:
+            out.append(": keepalive\n\n")
+        if out:
+            yield "".join(out)
+
+
+def reap_lost(timeout: float) -> list[str]:
+    """Runs whose agent has not been heard of for ``timeout`` s fail. Not re-queued: a step may have half deployed."""
+    lost = rows("SELECT id, agent FROM runs WHERE status IN ('starting','running') AND COALESCE(seen, started, created) < ?",
+                (time.time() - timeout,))
+    for r in lost:
+        write("UPDATE runs SET cancel_req=COALESCE(cancel_req, 'server') WHERE id=?", (r["id"],))   # stop it if it returns
+        apply_events(r["id"], [
+            {"t": time.time(), "kind": "log", "step": "conduit", "text": f"✗ agent {r['agent'] or '?'} lost: no sign of life for {timeout:g} s"},
+            {"t": time.time(), "kind": "run_end", "status": "failed", "duration": 0}])
+    return [r["id"] for r in lost]
+
+
+def start_reaper(timeout: float):
+    def loop():
+        while True:
+            time.sleep(min(30, timeout / 2))
+            try:
+                for rid in reap_lost(timeout):
+                    print(f"run {rid}: agent lost, marked failed", flush=True)
+            except Exception as e:   # never lose the thread
+                print(f"reaper: {e}", file=sys.stderr, flush=True)
+    threading.Thread(target=loop, name="reaper", daemon=True).start()
 
 
 # ---------- live stream ----------

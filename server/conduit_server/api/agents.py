@@ -1,13 +1,23 @@
 """Agents claim queued runs; API tokens are managed by admins."""
 from .. import accounts
-from ..runs import claim_next
+from ..runs import agent_frames, claim_next
 from ..store import rows, write
-from ..web import Reply, created, route
+from ..web import Reply, Stream, created, route
+
+
+def agent_id(req, host) -> str:
+    return f"{req.name}@{str(host or '')[:64]}"
 
 
 @route("POST", "/agent/claim", by="token")
 def claim(req):
-    return claim_next(f"{req.name}@{str(req.body().get('host', ''))[:64]}") or Reply(200, None)
+    return claim_next(agent_id(req, req.body().get("host"))) or Reply(200, None)
+
+
+@route("GET", "/agent/stream", by="token")
+def stream(req):
+    """Live channel to the agent (SSE): new jobs, aborts. Agents fall back to polling when it is unavailable."""
+    return Stream(agent_frames(agent_id(req, req.q.get("host"))))
 
 
 @route("GET", "/agents")

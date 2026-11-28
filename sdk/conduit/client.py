@@ -35,6 +35,28 @@ class Client:
             msg = e.read().decode(errors="replace")[:300]
             raise RuntimeError(f"{method} {path}: HTTP {e.code} {msg}") from None
 
+    def stream(self, path, timeout=60):
+        """Server-Sent Events: yields (event, data). The server sends a keepalive every 15 s, so a read timeout
+        means the connection is dead (raises)."""
+        req = urllib.request.Request(self.server + path, headers={
+            "Authorization": "Bearer " + self.token, "Accept": "text/event-stream", "User-Agent": "conduit-runner/0.1"})
+        try:
+            r = urllib.request.urlopen(req, timeout=timeout)
+        except urllib.error.HTTPError as e:
+            raise RuntimeError(f"GET {path}: HTTP {e.code}") from None
+        with r:
+            event, data = "message", []
+            for raw in r:
+                line = raw.decode(errors="replace").rstrip("\r\n")
+                if not line:
+                    if data:
+                        yield event, json.loads("\n".join(data))
+                    event, data = "message", []
+                elif line.startswith("event:"):
+                    event = line[6:].strip()
+                elif line.startswith("data:"):
+                    data.append(line[5:].strip())
+
     def get(self, path):
         return self._req("GET", path)
 

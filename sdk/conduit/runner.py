@@ -37,6 +37,9 @@ def load_pipeline(path: str) -> Pipeline:
     return found[0]
 
 
+ACTIVE: dict[str, "Reporter"] = {}   # run id -> reporter of runs in this process (the agent stream aborts them)
+
+
 class Reporter:
     """Prints events to the terminal and sends them to the server in batches (if connected)."""
 
@@ -51,6 +54,7 @@ class Reporter:
         self.cancel = threading.Event()   # set when someone aborts the run in the UI
         self._last_post = 0.0
         if client and run_id:
+            ACTIVE[run_id] = self
             self.t = threading.Thread(target=self._pump, daemon=True)
             self.t.start()
 
@@ -109,6 +113,7 @@ class Reporter:
 
     def close(self):
         self._stop.set()
+        ACTIVE.pop(self.run_id, None)
         if self.client and self.run_id:
             self.flush()
 

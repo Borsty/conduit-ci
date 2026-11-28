@@ -53,10 +53,17 @@ The browser UI uses a session cookie (`HttpOnly`, `SameSite=Strict`); write requ
 |---|---|
 | `GET /api/agent/queue` | `{queued, starting, running}` run counts, for provisioners |
 | `POST /api/agent/claim` | Returns the oldest queued run (`run`, `repo`, `ref`, `file`, `params`, `workspace`) or nothing |
-| `POST /api/runs/<id>/events` | Steps, log lines, widgets, status changes, artifacts, deployments |
+| `GET /api/agent/stream?host=` | Live channel (SSE): `job` (queued runs changed, claim now), `cancel` (ids of this agent's runs to abort) |
+| `POST /api/runs/<id>/events` | Steps, log lines, widgets, status changes, artifacts, deployments; answers `{"cancel": bool}` |
 | `GET /api/runs/<id>/stream` | Server-Sent Events for watching a run, see below |
 | `POST /api/trigger` | Start a job (used by `ctx.trigger`) |
 | `GET /api/clusters`, `POST /api/clusters/<name>/status` | Nomad live status (agents with `--nomad`) |
+
+Agents talk HTTP only and always start the connection. Data goes up as POSTs; the server pushes the rare signals
+down the agent stream. Without the stream (proxy, old server) the agent polls the claim every 5 s and learns about
+aborts from the events answer. **Lost agents:** the agent posts at least every 3–5 s while it works on a run (also
+while cloning); an open stream does not count, because behind proxies a dead agent's stream can look open. A run without one for `CONDUIT_AGENT_TIMEOUT` (120 s) is marked failed ("agent lost"). It is not
+re-queued, because a step may already have deployed something.
 
 Repositories are cloned with `git clone --depth 1 --branch <ref>`; an absolute path without `.git` is copied instead
 (handy for local experiments).

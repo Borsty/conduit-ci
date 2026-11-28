@@ -32,6 +32,7 @@ KEYS = {
     "oidc.password_login": ("CONDUIT_OIDC_PASSWORD_LOGIN", "1"),
     "oidc.default_role": ("CONDUIT_OIDC_DEFAULT_ROLE", "viewer"),
     "server.max_streams": ("CONDUIT_MAX_STREAMS", "64"),
+    "server.agent_timeout": ("CONDUIT_AGENT_TIMEOUT", "120"),
     "server.trusted_proxies": ("CONDUIT_TRUSTED_PROXIES", "1"),
 }
 

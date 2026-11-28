@@ -14,8 +14,8 @@ import re
 import sys
 from http.server import ThreadingHTTPServer
 
-from conduit_server import accounts, config, poller, store, vault
-from conduit_server.settings import BASE, DATA, PORT, ROLES
+from conduit_server import accounts, config, poller, runs, store, vault
+from conduit_server.settings import AGENT_TIMEOUT, BASE, DATA, PORT, ROLES
 import conduit_server.api  # noqa: F401  (registers the routes)
 from conduit_server.web import Handler
 
@@ -25,6 +25,7 @@ def serve():
     vault.migrate_secrets()
     accounts.bootstrap_agent_token()
     poller.start()
+    runs.start_reaper(AGENT_TIMEOUT)
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     srv.daemon_threads = True
     print(f"conduit server on :{PORT}{BASE}/ (data: {DATA})", flush=True)

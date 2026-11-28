@@ -43,7 +43,8 @@ A fully commented template: [`deploy/conduit.example.yaml`](../deploy/conduit.ex
 | `base_path` | `CONDUIT_BASE` | `""` (root) | Optional path prefix of UI and API, e.g. `/ci`. |
 | `public_url` | `CONDUIT_PUBLIC_URL` | derived | External URL **without** the base path, e.g. `https://ci.example.com`. Used for the OIDC redirect. If unset, built from `X-Forwarded-Proto` and `Host`. |
 | `data_dir` | `CONDUIT_DATA` | `./data` (image: `/data`) | SQLite database. On NFS the server uses `journal_mode=DELETE`; run one instance only. |
-| `max_streams` | `CONDUIT_MAX_STREAMS` | `64` | Max. concurrent live streams (SSE) of the run view. |
+| `max_streams` | `CONDUIT_MAX_STREAMS` | `64` | Max. concurrent live streams (SSE): run views plus one per connected agent. |
+| `agent_timeout` | `CONDUIT_AGENT_TIMEOUT` | `120` | Seconds without a sign of life from its agent before a running run is marked failed. |
 | `trusted_proxies` | `CONDUIT_TRUSTED_PROXIES` | `1` | Reverse proxies in front of the server that append to `X-Forwarded-For` (e.g. `2` for an edge Traefik plus one on the Nomad node). The client IP for the login lockout is the N-th entry from the right. |
 | `insecure_cookie` | `CONDUIT_INSECURE_COOKIE` | `false` | `true` drops the `Secure` cookie flag. Only for plain-HTTP development. |
 

@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 
 from .client import Client, save_config
 from .runner import Run, git_meta, load_pipeline, workspace_of
@@ -106,6 +107,34 @@ def main(argv=None):
         print(f"[conduit] up to {a.parallel} runs at once")
         state = {"busy": 0, "last": time.monotonic()}
         lock = threading.Lock()
+        wake, live = threading.Event(), threading.Event()   # live = stream connected, polling slows down
+
+        def listen():
+            """Live channel: claim at once on 'job', abort on 'cancel'. Polling stays as the fallback."""
+            from .runner import ACTIVE
+            delay = 5
+            while True:
+                try:
+                    for ev, data in client.stream("/api/agent/stream?host=" + urllib.parse.quote(os.uname().nodename)):
+                        if not live.is_set():
+                            print("[conduit] live channel connected", flush=True)
+                            live.set()
+                        delay = 5
+                        if ev == "job":
+                            wake.set()
+                        elif ev == "cancel":
+                            for rid in data:
+                                if rid in ACTIVE:
+                                    ACTIVE[rid].cancel.set()
+                    why = "closed by the server"
+                except Exception as e:
+                    why = str(e)
+                if live.is_set():
+                    print(f"[conduit] live channel lost ({why}), polling until it is back", flush=True)
+                live.clear()
+                time.sleep(delay)
+                delay = min(delay * 2, 60)
+        threading.Thread(target=listen, daemon=True, name="agent-stream").start()
 
         def worker():
             while True:
@@ -123,8 +152,9 @@ def main(argv=None):
                         state["busy"] -= 1
                         if job:
                             state["last"] = time.monotonic()
-                if not job:
-                    time.sleep(5)
+                if not job:   # wait for the next 'job' event; poll anyway (rarely while the stream is up)
+                    if wake.wait(30 if live.is_set() else 5):
+                        wake.clear()
         ts = [threading.Thread(target=worker, daemon=True, name=f"agent-{i}") for i in range(max(1, a.parallel))]
         for t in ts:
             t.start()
@@ -140,6 +170,15 @@ def main(argv=None):
 def run_job(client, job, no_docker):
     print(f"[conduit] Run {job['run']}: {job['repo']}@{job['ref']} {job['file']}")
     tmp = tempfile.mkdtemp(prefix="conduit-")
+    beat = threading.Event()   # sign of life while cloning; the run's reporter takes over afterwards
+
+    def heartbeat():
+        while not beat.wait(5):
+            try:
+                client.post(f"/api/runs/{job['run']}/events", {"events": []})
+            except Exception:
+                pass
+    threading.Thread(target=heartbeat, daemon=True).start()
     try:
         if job["repo"].startswith("/") and not job["repo"].endswith(".git"):
             shutil.copytree(job["repo"], tmp, dirs_exist_ok=True, ignore=shutil.ignore_patterns("node_modules", ".venv"))
@@ -147,6 +186,7 @@ def run_job(client, job, no_docker):
             subprocess.run(["git", "clone", "-q", "--depth", "1", "--branch", job["ref"], job["repo"], tmp], check=True)
         pl = load_pipeline(os.path.join(tmp, job["file"]))
         client.post(f"/api/runs/{job['run']}/events", {"events": [], "steps": pl.describe(), "meta": git_meta(tmp)})
+        beat.set()
         Run(pl, os.path.dirname(os.path.join(tmp, job["file"])), client, server_run=job["run"], no_docker=no_docker,
             params=job.get("params")).execute()
     except Exception as e:
@@ -154,6 +194,7 @@ def run_job(client, job, no_docker):
             {"t": time.time(), "kind": "log", "step": "agent", "text": f"✗ {e}"},
             {"t": time.time(), "kind": "run_end", "status": "failed", "duration": 0}]})
     finally:
+        beat.set()
         shutil.rmtree(tmp, ignore_errors=True)
 
 
