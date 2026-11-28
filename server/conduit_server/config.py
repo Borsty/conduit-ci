@@ -1,7 +1,7 @@
 """Static configuration from YAML, overridden by environment variables.
 
 Order (highest first): environment variable > YAML file > built-in default.
-The file is read from $CICD_CONFIG, else /etc/cicd/cicd.yaml if it exists. Every YAML key maps to exactly one
+The file is read from $CONDUIT_CONFIG, else /etc/conduit/conduit.yaml if it exists. Every YAML key maps to exactly one
 environment variable (table KEYS); the loader only fills variables that are not already set, so the rest of
 the server keeps reading os.environ. Unknown keys are an error (typos must not be silently ignored).
 Secrets do not belong in the file: use the *_file keys.
@@ -12,27 +12,27 @@ import os
 import sys
 from pathlib import Path
 
-DEFAULT_PATH = "/etc/cicd/cicd.yaml"
+DEFAULT_PATH = "/etc/conduit/conduit.yaml"
 
 # YAML path -> (environment variable, default shown by `server.py config`)
 KEYS = {
     "server.port": ("PORT", "8000"),
-    "server.base_path": ("CICD_BASE", "/CICD"),
-    "server.public_url": ("CICD_PUBLIC_URL", ""),
-    "server.data_dir": ("CICD_DATA", "./data"),
-    "server.insecure_cookie": ("CICD_INSECURE_COOKIE", "0"),
-    "security.master_key_file": ("CICD_MASTER_KEY_FILE", "<data_dir>/master.key"),
-    "security.create_master_key": ("CICD_CREATE_KEY", "0"),
-    "security.agent_token_file": ("CICD_AGENT_TOKEN_FILE", ""),
-    "oidc.issuer": ("CICD_OIDC_ISSUER", ""),
-    "oidc.client_id": ("CICD_OIDC_CLIENT_ID", ""),
-    "oidc.client_secret_file": ("CICD_OIDC_CLIENT_SECRET_FILE", ""),
-    "oidc.allowed": ("CICD_OIDC_ALLOWED", ""),
-    "oidc.label": ("CICD_OIDC_LABEL", "Keycloak"),
-    "oidc.password_login": ("CICD_OIDC_PASSWORD_LOGIN", "1"),
-    "oidc.default_role": ("CICD_OIDC_DEFAULT_ROLE", "viewer"),
-    "server.max_streams": ("CICD_MAX_STREAMS", "64"),
-    "server.trusted_proxies": ("CICD_TRUSTED_PROXIES", "1"),
+    "server.base_path": ("CONDUIT_BASE", ""),
+    "server.public_url": ("CONDUIT_PUBLIC_URL", ""),
+    "server.data_dir": ("CONDUIT_DATA", "./data"),
+    "server.insecure_cookie": ("CONDUIT_INSECURE_COOKIE", "0"),
+    "security.master_key_file": ("CONDUIT_MASTER_KEY_FILE", "<data_dir>/master.key"),
+    "security.create_master_key": ("CONDUIT_CREATE_KEY", "0"),
+    "security.agent_token_file": ("CONDUIT_AGENT_TOKEN_FILE", ""),
+    "oidc.issuer": ("CONDUIT_OIDC_ISSUER", ""),
+    "oidc.client_id": ("CONDUIT_OIDC_CLIENT_ID", ""),
+    "oidc.client_secret_file": ("CONDUIT_OIDC_CLIENT_SECRET_FILE", ""),
+    "oidc.allowed": ("CONDUIT_OIDC_ALLOWED", ""),
+    "oidc.label": ("CONDUIT_OIDC_LABEL", "Keycloak"),
+    "oidc.password_login": ("CONDUIT_OIDC_PASSWORD_LOGIN", "1"),
+    "oidc.default_role": ("CONDUIT_OIDC_DEFAULT_ROLE", "viewer"),
+    "server.max_streams": ("CONDUIT_MAX_STREAMS", "64"),
+    "server.trusted_proxies": ("CONDUIT_TRUSTED_PROXIES", "1"),
 }
 
 source: dict[str, str] = {}   # env name -> "env" | "file" (for `server.py config`)
@@ -60,7 +60,7 @@ def load(path: str | None = None) -> str | None:
     for _, (env, _) in KEYS.items():
         if env in os.environ:
             source[env] = "env"
-    path = path or os.environ.get("CICD_CONFIG") or (DEFAULT_PATH if Path(DEFAULT_PATH).exists() else None)
+    path = path or os.environ.get("CONDUIT_CONFIG") or (DEFAULT_PATH if Path(DEFAULT_PATH).exists() else None)
     if not path:
         return None
     try:

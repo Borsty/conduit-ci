@@ -1,10 +1,10 @@
 # Writing pipelines
 
 A pipeline is a Python file (by default `pipeline.py`) that creates a `Pipeline` and decorates step functions.
-The SDK is standard-library-only: `PYTHONPATH=path/to/cicd/sdk` is all you need (no install step).
+The SDK is standard-library-only: `PYTHONPATH=path/to/conduit/sdk` is all you need (no install step).
 
 ```python
-from cicd import Pipeline, kit
+from conduit import Pipeline, kit
 
 p = Pipeline("shop-api", image="maven:3.9-eclipse-temurin-21", caches={"m2": "/root/.m2"}, parallel=4)
 
@@ -24,14 +24,14 @@ def deploy_test(ctx):
 ## Running
 
 ```sh
-python -m cicd steps                          # show steps, images, dependencies
-python -m cicd run                            # everything, in Docker
-python -m cicd run -s test -s lint            # only these steps
-python -m cicd run -p version=1.2.3           # parameters → ctx.params
-python -m cicd run --no-docker --offline      # no Docker, no server (also no server secrets)
-python -m cicd login https://ci.example.com/CICD <token>   # once; token from "Agents & Tokens"
-python -m cicd run --report                   # the run appears in the UI, secrets come from the server
-python -m cicd agent                          # pick up runs started in the UI
+python -m conduit steps                          # show steps, images, dependencies
+python -m conduit run                            # everything, in Docker
+python -m conduit run -s test -s lint            # only these steps
+python -m conduit run -p version=1.2.3           # parameters → ctx.params
+python -m conduit run --no-docker --offline      # no Docker, no server (also no server secrets)
+python -m conduit login https://ci.example.com <token>   # once; token from "Agents & Tokens"
+python -m conduit run --report                   # the run appears in the UI, secrets come from the server
+python -m conduit agent                          # pick up runs started in the UI
 ```
 
 ## Steps
@@ -53,9 +53,9 @@ Cycles and unknown dependencies are reported before anything runs.
 
 - One container per image and run: steps with the same image share it (state such as installed packages carries
   over), steps with a different image get their own.
-- The pipeline's directory is mounted at `/workspace` (also `$CICD_WORKSPACE`).
+- The pipeline's directory is mounted at `/workspace` (also `$CONDUIT_WORKSPACE`).
 - `Pipeline(env={...})` sets environment variables in every step; `ctx.sh(cmd, env={...})` per command.
-- `Pipeline(caches={"m2": "/root/.m2"})` mounts the named volume `cicd-cache-m2` into every step container.
+- `Pipeline(caches={"m2": "/root/.m2"})` mounts the named volume `conduit-cache-m2` into every step container.
   Caches survive runs on purpose.
 - `--no-docker` runs every step directly on the machine.
 
@@ -65,7 +65,7 @@ Cycles and unknown dependencies are reported before anything runs.
 |---|---|
 | `ctx.sh(cmd, env=None, check=True, image=None)` | Run a shell command in the step's container. Returns the exit code; raises on failure if `check`. |
 | `ctx.log(text)` | Write a line to the step log. |
-| `ctx.secret(name)` | Secret value: `CICD_SECRET_<NAME>` from the environment first, then the server. Masked as `•••` in all logs. |
+| `ctx.secret(name)` | Secret value: `CONDUIT_SECRET_<NAME>` from the environment first, then the server. Masked as `•••` in all logs. |
 | `ctx.vars` | Dict shared between steps of the run. Parallel steps must not write the same key. |
 | `ctx.params` | Run parameters (`-p k=v`, UI, `ctx.trigger`). |
 | `ctx.server` | URL of the server the run reports to (`None` locally). |
@@ -76,7 +76,7 @@ Cycles and unknown dependencies are reported before anything runs.
 | `ctx.artifact(name, type="image", digest=None)` | Record a build artifact for the Deployments page. |
 | `ctx.deployed(job, cluster="default", image=None, ...)` | Record a deployment (done by `kit.nomad_deploy`). |
 | `ctx.trigger(*jobs, params=None, wait=True, timeout=3600)` | Start other pipelines on the server, wait for all, return `{job: status}`. |
-| `ctx.approve(message, timeout=86400)` | Wait for a human to approve in the UI; returns the approver, raises on rejection. Local runs need `CICD_APPROVE=1`. |
+| `ctx.approve(message, timeout=86400)` | Wait for a human to approve in the UI; returns the approver, raises on rejection. Local runs need `CONDUIT_APPROVE=1`. |
 
 ## UI widgets
 
@@ -101,7 +101,7 @@ def services(ctx):
     ctx.service("app", ctx.vars["img"], port=8080, wait_http="/actuator/health")   # → http://app:8080
 ```
 
-- Each run has its own Docker network `cicd-<id>`; steps and services join it and reach services by name.
+- Each run has its own Docker network `conduit-<id>`; steps and services join it and reach services by name.
 - `wait_http` polls from a throw-away `busybox` container inside the network; `wait_log` waits for text in the log.
 - At the end of the run the last 60 log lines of each service are attached (`svc:<name>`), then containers and
   network are removed.
@@ -112,7 +112,7 @@ def services(ctx):
 A release pipeline starts the service pipelines and decides how a change reaches production:
 
 ```python
-from cicd import Pipeline, kit
+from conduit import Pipeline, kit
 
 p = Pipeline("shop-release", image="host")
 

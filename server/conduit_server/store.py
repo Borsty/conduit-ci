@@ -52,11 +52,19 @@ _changed = threading.Condition()
 _generation = 0
 
 
+def _migrate_name():
+    """Databases created before the rename were called cicd.db; take them over once."""
+    old, new = DATA / "cicd.db", DATA / "conduit.db"
+    if old.exists() and not new.exists():
+        old.rename(new)  # atomic; no lock: db() runs while callers hold _lock
+
+
 def db() -> sqlite3.Connection:
     c = getattr(_local, "c", None)
     if c is None:
         DATA.mkdir(parents=True, exist_ok=True)
-        c = sqlite3.connect(DATA / "cicd.db", timeout=10)
+        _migrate_name()
+        c = sqlite3.connect(DATA / "conduit.db", timeout=10)
         c.row_factory = sqlite3.Row
         c.execute("PRAGMA journal_mode=DELETE")  # WAL is unreliable on NFS/FUSE
         _local.c = c

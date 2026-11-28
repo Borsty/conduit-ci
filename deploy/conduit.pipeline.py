@@ -14,8 +14,8 @@ from urllib.parse import urlparse
 import time
 import urllib.request
 
-from cicd import Pipeline, StepFailed, kit
-from cicd.runner import git_meta
+from conduit import Pipeline, StepFailed, kit
+from conduit.runner import git_meta
 
 p = Pipeline("conduit", image="host")
 
@@ -45,7 +45,7 @@ def deploy(ctx):
 @p.step(needs=[deploy])
 def verify(ctx):
     """The public URL must report the new version (catches a rollout that Nomad rolled back)."""
-    url = f"https://{host(ctx)}/CICD/api/health"
+    url = f"https://{host(ctx)}/api/health"
     seen = None
     for _ in range(30):
         try:

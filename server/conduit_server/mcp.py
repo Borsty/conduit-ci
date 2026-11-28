@@ -65,7 +65,7 @@ class Mcp:
         who = req.bearer()
         if not who:
             return Reply(401, {"error": "bearer token required (page Agents & Tokens)"},
-                         [("WWW-Authenticate", 'Bearer realm="cicd"')])
+                         [("WWW-Authenticate", 'Bearer realm="conduit"')])
         try:
             n = min(int(req.headers.get("Content-Length") or 0), MAX_MESSAGE)
             msg = json.loads(req.handler.rfile.read(n) or b"null")
@@ -94,7 +94,7 @@ class Mcp:
                 return self._ok(mid, {
                     "protocolVersion": v if v in PROTOCOLS else PROTOCOLS[0],
                     "capabilities": {"tools": {"listChanged": False}},
-                    "serverInfo": {"name": "cicd", "title": "Conduit CI (sjandt.de/CICD)", "version": "1.0"},
+                    "serverInfo": {"name": "conduit", "title": "Conduit CI", "version": "1.0"},
                     "instructions": "CI/CD server: pipelines in Python, runs on agents, one workspace per app. "
                                     "Reading is free; trigger_pipeline starts real builds and deploys. "
                                     "Approvals (button press) can only be given by a human in the web UI."})

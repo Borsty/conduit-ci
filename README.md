@@ -7,7 +7,7 @@ Steps run in Docker containers, the same pipeline runs on your laptop and on a b
 shows runs, logs, deployments and whatever widgets your pipeline wants to show.
 
 ```python
-from cicd import Pipeline
+from conduit import Pipeline
 
 p = Pipeline("app", image="python:3.13-slim")
 
@@ -26,7 +26,7 @@ def deploy(ctx):
 ```
 
 ```sh
-python -m cicd run            # runs locally, in Docker, exactly like the agent would
+python -m conduit run            # runs locally, in Docker, exactly like the agent would
 ```
 
 ## Features
@@ -35,7 +35,7 @@ python -m cicd run            # runs locally, in Docker, exactly like the agent 
   parameters, shared variables. No YAML DSL to learn.
 - **Docker per image**: steps with the same image share one container, steps with their own image get their own.
   Service containers (databases, the app under test) in a per-run network, named build caches, `docker build`.
-- **Local first**: `python -m cicd run` works offline; `--report` streams the run into the UI.
+- **Local first**: `python -m conduit run` works offline; `--report` streams the run into the UI.
 - **Server**: Python standard library + SQLite, one dependency for crypto. Web UI, workspaces, folders and tags,
   build monitor for wall screens, deployments page with live Nomad status.
 - **Secrets**: AES-256-GCM encrypted at rest, master key kept apart from the database, masked in every log,
@@ -54,7 +54,7 @@ docker compose up -d --build
 docker compose exec -T server python server.py adduser admin    # type the password (min. 12 chars), Enter
 ```
 
-Open <http://localhost:8000/CICD/>, create a job with repository `/repos/examples` and file `pipeline.py`, press *Run*.
+Open <http://localhost:8000/>, create a job with repository `/repos/examples` and file `pipeline.py`, press *Run*.
 The bundled agent picks it up and runs the steps on the host's Docker.
 
 The master key and the agent token are generated on first start in the `keys` volume. **Back up that volume**:
@@ -80,14 +80,14 @@ without the key, stored secrets cannot be decrypted.
 ```
 
 The server never builds anything and needs no Docker socket. Agents (the SDK in `agent` mode) pull queued runs,
-check out the repository, execute the pipeline and stream events back. `python -m cicd provision` can start
+check out the repository, execute the pipeline and stream events back. `python -m conduit provision` can start
 agents on demand (Docker containers, EC2 Spot instances or your own provider) that end themselves when idle.
 
 | Directory | Contents |
 |---|---|
 | `server/` | `server.py` (CLI), package `conduit/` (store, vault, accounts, runs, views, web router, `api/` routes per area, MCP, OIDC), web UI (`static/`), Dockerfile |
-| `sdk/cicd/` | Python SDK and CLI (standard library only): DSL, runner, agent, agent provisioner (`provision/`), kit |
-| `deploy/` | Example config (`cicd.example.yaml`) and Nomad job (`nomad/conduit.nomad.hcl`) |
+| `sdk/conduit/` | Python SDK and CLI (standard library only): DSL, runner, agent, agent provisioner (`provision/`), kit |
+| `deploy/` | Example config (`conduit.example.yaml`) and Nomad job (`nomad/conduit.nomad.hcl`) |
 | `examples/` | Example pipelines: basics, Spring Boot, Nomad demo, a two-service shop with a release pipeline |
 
 ## Security notes
@@ -95,12 +95,6 @@ agents on demand (Docker containers, EC2 Spot instances or your own provider) th
 - An agent with the Docker socket is **root on its host**. Run only pipelines you trust, ideally on a dedicated machine.
 - Users have a global role (admin, dev, viewer). Every API token can read every secret (no scopes yet).
 - Put the server behind HTTPS; cookies are `Secure` unless `insecure_cookie` is set.
-
-## Naming
-
-The project is called **Conduit CI**. Technical identifiers keep the original short name `cicd`: the Python package
-(`python -m cicd`), the `CICD_*` environment variables, the default base path `/CICD` and the config path
-`/etc/cicd/cicd.yaml`.
 
 ## Status
 

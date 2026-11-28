@@ -7,8 +7,8 @@ Parameters (from the release via ``ctx.trigger`` or via ▶ in the UI):
 """
 import time
 
-from cicd import Pipeline, kit
-from cicd.pipeline import StepFailed
+from conduit import Pipeline, kit
+from conduit.pipeline import StepFailed
 
 NOMAD = dict(cluster="shop", addr_secret="NOMAD_ADDR_DEMO", token_secret=None)
 HOST = "http://172.17.0.1"   # docker0 of the host, fixed ports of the Nomad jobs

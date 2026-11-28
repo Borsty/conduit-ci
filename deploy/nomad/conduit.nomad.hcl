@@ -1,4 +1,4 @@
-# cicd on Nomad: server + build agent in one group (they share the keys directory and talk over localhost).
+# conduit on Nomad: server + build agent in one group (they share the keys directory and talk over localhost).
 #
 # Prerequisites (see docs/deployment.md#nomad):
 #   * Nomad client with the Docker driver and bind mounts allowed:
@@ -6,7 +6,7 @@
 #   * Images conduit-server and conduit-agent in a registry the client can pull from (or built locally on the client).
 #   * Host directories on the client (created by you, owned by root):
 #       /srv/conduit/data   database           /srv/conduit/keys   master key + agent token (back this up!)
-#       /var/lib/cicd-work  agent workspaces (same path inside and outside the container)
+#       /var/lib/conduit-work  agent workspaces (same path inside and outside the container)
 #   * Optional OIDC client secret as Nomad Variable:
 #       nomad var put nomad/jobs/conduit oidc_client_secret=…
 #
@@ -38,7 +38,7 @@ job "conduit" {
   datacenters = ["*"]
   type        = "service"
 
-  group "cicd" {
+  group "conduit" {
     count = 1                            # exactly one: SQLite and the in-memory OIDC state are single-instance
 
     network {
@@ -49,14 +49,14 @@ job "conduit" {
     }
 
     service {
-      name     = "cicd"
+      name     = "conduit"
       port     = "http"
       provider = "nomad"
-      tags     = ["traefik.enable=true", "traefik.http.routers.cicd.rule=PathPrefix(`/CICD`)"]
+      tags     = ["traefik.enable=true", "traefik.http.routers.conduit.rule=Host(`ci.example.com`)"]
 
       check {
         type     = "http"
-        path     = "/CICD/api/health"
+        path     = "/api/health"
         interval = "15s"
         timeout  = "3s"
       }
@@ -83,11 +83,11 @@ job "conduit" {
 
       # Static configuration; environment variables below override single keys.
       template {
-        destination = "local/cicd.yaml"
+        destination = "local/conduit.yaml"
         data        = <<-YAML
           server:
             port: 8000
-            base_path: /CICD
+            base_path: ""
             public_url: ${var.public_url}
             data_dir: /data
           security:
@@ -96,9 +96,9 @@ job "conduit" {
             agent_token_file: /keys/agent.token
           oidc:
             issuer: "${var.oidc_issuer}"
-            client_id: cicd
+            client_id: conduit
             client_secret_file: /secrets/oidc_client_secret
-            allowed: [cicd-users]
+            allowed: [conduit-users]
             password_login: true
         YAML
       }
@@ -113,7 +113,7 @@ job "conduit" {
       }
 
       env {
-        CICD_CONFIG = "${NOMAD_TASK_DIR}/cicd.yaml"
+        CONDUIT_CONFIG = "${NOMAD_TASK_DIR}/conduit.yaml"
       }
 
       resources {
@@ -133,17 +133,17 @@ job "conduit" {
       config {
         image        = "${var.image_registry}conduit-agent:${var.image_tag}"
         network_mode = "host"                 # reach the server on 127.0.0.1:8000
-        args         = ["--server", "http://127.0.0.1:8000/CICD", "--parallel", "2"]
+        args         = ["--server", "http://127.0.0.1:8000", "--parallel", "2"]
         volumes = [
           "/var/run/docker.sock:/var/run/docker.sock",   # steps run as sibling containers: root on the host!
-          "/var/lib/cicd-work:/var/lib/cicd-work",        # same path inside/outside, see docs/deployment.md
+          "/var/lib/conduit-work:/var/lib/conduit-work",        # same path inside/outside, see docs/deployment.md
           "/srv/conduit/keys:/keys:ro",
         ]
       }
 
       env {
-        CICD_TOKEN_FILE = "/keys/agent.token"
-        TMPDIR          = "/var/lib/cicd-work"
+        CONDUIT_TOKEN_FILE = "/keys/agent.token"
+        TMPDIR          = "/var/lib/conduit-work"
       }
 
       resources {

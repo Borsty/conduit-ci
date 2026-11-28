@@ -28,7 +28,7 @@ class Step:
 class Pipeline:
     def __init__(self, name: str, image: str | None = None, env: dict | None = None, caches: dict | None = None,
                  parallel: int = 4):
-        """caches: {"m2": "/root/.m2"} → named Docker volume ``cicd-cache-m2`` in every step container
+        """caches: {"m2": "/root/.m2"} → named Docker volume ``conduit-cache-m2`` in every step container
         (kept between runs, e.g. Maven/Gradle/npm cache)."""
         self.name = name
         self.image = image
@@ -43,9 +43,9 @@ class Pipeline:
             n = name or fn.__name__
             if n in self.steps:
                 raise ValueError(f"Step {n!r} defined twice")
-            ref = lambda d: d if isinstance(d, str) else getattr(d, "__cicd_step__", d.__name__)
+            ref = lambda d: d if isinstance(d, str) else getattr(d, "__conduit_step__", d.__name__)
             self.steps[n] = Step(n, fn, [ref(d) for d in needs], [ref(d) for d in after], image, allow_failure, when)
-            fn.__cicd_step__ = n
+            fn.__conduit_step__ = n
             return fn
         return deco
 

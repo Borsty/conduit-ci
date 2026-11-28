@@ -27,7 +27,7 @@ TONES = {"ok", "warn", "err", "info"}
 
 def load_pipeline(path: str) -> Pipeline:
     path = os.path.abspath(path)
-    spec = importlib.util.spec_from_file_location("cicd_user_pipeline", path)
+    spec = importlib.util.spec_from_file_location("conduit_user_pipeline", path)
     mod = importlib.util.module_from_spec(spec)
     sys.path.insert(0, os.path.dirname(path))
     spec.loader.exec_module(mod)
@@ -100,7 +100,7 @@ class Reporter:
             try:
                 self.client.post(f"/api/runs/{self.run_id}/events", {"events": batch})
             except Exception as e:  # server gone: the run continues locally
-                print(f"[cicd] reporting to the server failed: {e}", file=sys.stderr)
+                print(f"[conduit] reporting to the server failed: {e}", file=sys.stderr)
 
     def close(self):
         self._stop.set()
@@ -195,13 +195,13 @@ class Context:
 
     def approve(self, message: str = "Approve this step?", timeout: float = 86400) -> str:
         """Button press: waits until a human approves in the UI (returns their name) or rejects (StepFailed).
-        Locally without a server: only with CICD_APPROVE=1."""
+        Locally without a server: only with CONDUIT_APPROVE=1."""
         c = self.run.client
         if not c or not self.run.server_run:
-            if os.environ.get("CICD_APPROVE") == "1":
-                self.log("approved locally via CICD_APPROVE=1")
+            if os.environ.get("CONDUIT_APPROVE") == "1":
+                self.log("approved locally via CONDUIT_APPROVE=1")
                 return "local"
-            raise StepFailed("approval required: run locally with CICD_APPROVE=1")
+            raise StepFailed("approval required: run locally with CONDUIT_APPROVE=1")
         self.reporter.emit("approval", step=self.step, message=message)
         self.reporter.flush()
         self.log(f"⏸ awaiting approval: {message}")
@@ -227,11 +227,11 @@ class Context:
         self.reporter.emit("log", step=self.step, text=f"$ {cmd}", cmd=True)
         if image == "host" or self.run.no_docker:
             argv = ["sh", "-c", cmd]
-            proc_env = {**os.environ, **full_env, "CICD_WORKSPACE": self.workspace}
+            proc_env = {**os.environ, **full_env, "CONDUIT_WORKSPACE": self.workspace}
             cwd = self.workspace
         else:
             cid = self.run.container(image)
-            argv = ["docker", "exec", "-w", "/workspace", "-e", "CICD_WORKSPACE=/workspace"]
+            argv = ["docker", "exec", "-w", "/workspace", "-e", "CONDUIT_WORKSPACE=/workspace"]
             for k in full_env:
                 argv += ["-e", k]   # value via docker's environment, not in argv (ps)
             argv += [cid, "sh", "-c", cmd]
@@ -253,7 +253,7 @@ class Context:
         """Builds an image from the workspace (e.g. the Spring Boot module), to start it as a service afterwards."""
         if self.run.no_docker:
             raise StepFailed("docker_build needs Docker (run without --no-docker)")
-        argv = ["docker", "build", "-t", tag, "--label", "cicd.run=" + self.run.tag]
+        argv = ["docker", "build", "-t", tag, "--label", "conduit.run=" + self.run.tag]
         if dockerfile:
             argv += ["-f", os.path.join(self.workspace, dockerfile)]
         for k, v in (build_args or {}).items():
@@ -288,7 +288,7 @@ class Context:
 
 
 class Secrets:
-    """Order: environment variable CICD_SECRET_<NAME>, then the server (token required)."""
+    """Order: environment variable CONDUIT_SECRET_<NAME>, then the server (token required)."""
 
     def __init__(self, client: Client | None, run_id: str | None = None):
         self.client, self.cache, self.run_id = client, {}, run_id
@@ -296,7 +296,7 @@ class Secrets:
     def get(self, name):
         if name in self.cache:
             return self.cache[name]
-        v = os.environ.get("CICD_SECRET_" + name.upper())
+        v = os.environ.get("CONDUIT_SECRET_" + name.upper())
         if v is None and self.client:
             try:   # the server resolves a workspace secret before the global one (via the run)
                 v = self.client.get(f"/api/secrets/{name}" + (f"?run={self.run_id}" if self.run_id else ""))["value"]
@@ -304,7 +304,7 @@ class Secrets:
                 if "HTTP 404" not in str(e):
                     raise
         if v is None:
-            raise StepFailed(f"Secret {name!r} not found (neither CICD_SECRET_{name.upper()} nor the server)")
+            raise StepFailed(f"Secret {name!r} not found (neither CONDUIT_SECRET_{name.upper()} nor the server)")
         self.cache[name] = v
         return v
 
@@ -323,7 +323,7 @@ class Run:
         self.reporter = Reporter(client, self.server_run, quiet)
         self.secrets = Secrets(client, self.server_run)
         self.params = dict(params or {})
-        self.tag = "cicd-" + uuid.uuid4().hex[:8]
+        self.tag = "conduit-" + uuid.uuid4().hex[:8]
         self.lock = threading.RLock()
 
     def network(self):
@@ -333,7 +333,7 @@ class Run:
 
     def _network(self):
         if not getattr(self, "_net", None):
-            out = subprocess.run(["docker", "network", "create", "--label", "cicd.run=" + self.tag, self.tag],
+            out = subprocess.run(["docker", "network", "create", "--label", "conduit.run=" + self.tag, self.tag],
                                  capture_output=True, text=True)
             if out.returncode:
                 raise StepFailed(f"docker network create: {out.stderr.strip()}")
@@ -347,10 +347,10 @@ class Run:
     def _container(self, image):
         if image not in self.containers:
             self.reporter.emit("log", step="docker", text=f"starting {image}")
-            argv = ["docker", "run", "-d", "--rm", "--label", "cicd.run=" + self.tag, "--network", self.network(),
+            argv = ["docker", "run", "-d", "--rm", "--label", "conduit.run=" + self.tag, "--network", self.network(),
                     "-v", f"{self.workspace}:/workspace"]
             for name, path in self.pipeline.caches.items():
-                argv += ["-v", f"cicd-cache-{name}:{path}"]
+                argv += ["-v", f"conduit-cache-{name}:{path}"]
             argv += ["--entrypoint", "sh", image, "-c", "sleep infinity"]
             out = subprocess.run(argv, capture_output=True, text=True)
             if out.returncode:
@@ -364,7 +364,7 @@ class Run:
         if name in self.services:
             raise StepFailed(f"service {name!r} is already running")
         host_mode = self.no_docker
-        argv = ["docker", "run", "-d", "--rm", "--label", "cicd.run=" + self.tag, "--name", f"{self.tag}-{name}"]
+        argv = ["docker", "run", "-d", "--rm", "--label", "conduit.run=" + self.tag, "--name", f"{self.tag}-{name}"]
         argv += ["-p", f"127.0.0.1:{port}:{port}"] if host_mode and port else ["--network", self.network(), "--network-alias", name]
         for k in env:
             argv += ["-e", k]

@@ -1,6 +1,6 @@
 """Live state of the Nomad clusters for the "Deployments" page.
 
-The cicd server sits in an internal network without internet access and cannot query Nomad itself. An agent with
+The conduit server sits in an internal network without internet access and cannot query Nomad itself. An agent with
 ``--nomad`` therefore fetches the cluster list every ``interval`` seconds (``/api/clusters``: name, secret names, jobs
 deployed by CI), reads address and token from the secrets and reports the result to ``/api/clusters/<name>/status``.
 
@@ -23,7 +23,7 @@ MAX_JOBS = 300
 def _get(addr, token, path, ns=None):
     q = {"namespace": ns} if ns else {}
     url = addr.rstrip("/") + path + ("?" + urllib.parse.urlencode(q) if q else "")
-    req = urllib.request.Request(url, headers={"X-Nomad-Token": token, "User-Agent": "cicd-agent"} if token else {})
+    req = urllib.request.Request(url, headers={"X-Nomad-Token": token, "User-Agent": "conduit-agent"} if token else {})
     with urllib.request.urlopen(req, timeout=10) as r:
         raw = r.read()
         return json.loads(raw) if raw and raw != b"null" else None
@@ -95,6 +95,6 @@ def start(client, interval: float = 10):
             try:
                 report_once(client)
             except Exception as e:
-                print(f"[cicd] Nomad query: {e}")
+                print(f"[conduit] Nomad query: {e}")
             time.sleep(interval)
     threading.Thread(target=loop, name="nomad-watch", daemon=True).start()

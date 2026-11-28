@@ -1,4 +1,4 @@
-"""CLI: python -m cicd run|steps|login|agent|provision"""
+"""CLI: python -m conduit run|steps|login|agent|provision"""
 from __future__ import annotations
 
 import argparse
@@ -15,7 +15,7 @@ from .runner import Run, git_meta, load_pipeline, workspace_of
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="cicd", description="Run Python pipelines locally or through the cicd server")
+    ap = argparse.ArgumentParser(prog="conduit", description="Run Python pipelines locally or through the conduit server")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     r = sub.add_parser("run", help="run a pipeline")
@@ -30,7 +30,7 @@ def main(argv=None):
     s = sub.add_parser("steps", help="show the steps and their order")
     s.add_argument("file", nargs="?", default="pipeline.py")
 
-    lg = sub.add_parser("login", help="save server and token (~/.config/cicd/config.json)")
+    lg = sub.add_parser("login", help="save server and token (~/.config/conduit/config.json)")
     lg.add_argument("server"), lg.add_argument("token")
 
     ag = sub.add_parser("agent", help="pick up jobs from the server and run them")
@@ -75,35 +75,35 @@ def main(argv=None):
         if client and not a.report:
             run.secrets.client = client   # secrets from the server, the run stays local
         if run.server_run:
-            print(f"[cicd] Run {run.server_run} → {client.server}/#/runs/{run.server_run}")
+            print(f"[conduit] Run {run.server_run} → {client.server}/#/runs/{run.server_run}")
         return 0 if run.execute() else 1
 
     if a.cmd == "provision":
         from . import provision
         client = Client.from_env(a.server, a.token)
         if not client:
-            sys.exit("no server/token (cicd login or CICD_SERVER/CICD_TOKEN)")
+            sys.exit("no server/token (conduit login or CONDUIT_SERVER/CONDUIT_TOKEN)")
         provider = provision.load_provider(a.provider, a.agent_server or client.server,
                                            dict(x.split("=", 1) for x in a.opt))
-        print(f"[cicd] Provisioner {a.provider}: up to {a.max} agents for {client.server}", flush=True)
+        print(f"[conduit] Provisioner {a.provider}: up to {a.max} agents for {client.server}", flush=True)
         provision.loop(client, provider, a.max, a.interval, once=a.once)
         return 0
 
     if a.cmd == "agent":
         client = Client.from_env(a.server, a.token)
         if not client:
-            sys.exit("no server/token (cicd login or CICD_SERVER/CICD_TOKEN)")
-        print(f"[cicd] agent waiting for jobs from {client.server}")
+            sys.exit("no server/token (conduit login or CONDUIT_SERVER/CONDUIT_TOKEN)")
+        print(f"[conduit] agent waiting for jobs from {client.server}")
         if a.nomad:
             from . import nomad_watch
             nomad_watch.start(client, a.nomad)
-            print(f"[cicd] reporting Nomad state every {a.nomad:g} s")
+            print(f"[conduit] reporting Nomad state every {a.nomad:g} s")
         if a.once:
             job = client.post("/api/agent/claim", {"host": os.uname().nodename})
             if job:
                 run_job(client, job, a.no_docker)
             return 0
-        print(f"[cicd] up to {a.parallel} runs at once")
+        print(f"[conduit] up to {a.parallel} runs at once")
         state = {"busy": 0, "last": time.monotonic()}
         lock = threading.Lock()
 
@@ -117,7 +117,7 @@ def main(argv=None):
                     if job:
                         run_job(client, job, a.no_docker)
                 except Exception as e:   # server briefly gone: keep trying
-                    print(f"[cicd] claim: {e}", flush=True)
+                    print(f"[conduit] claim: {e}", flush=True)
                 finally:
                     with lock:
                         state["busy"] -= 1
@@ -133,13 +133,13 @@ def main(argv=None):
             time.sleep(1)
             with lock:
                 if a.idle and not state["busy"] and time.monotonic() - state["last"] > a.idle:
-                    print(f"[cicd] {a.idle:g} s without a run, agent exits", flush=True)
+                    print(f"[conduit] {a.idle:g} s without a run, agent exits", flush=True)
                     return 0
 
 
 def run_job(client, job, no_docker):
-    print(f"[cicd] Run {job['run']}: {job['repo']}@{job['ref']} {job['file']}")
-    tmp = tempfile.mkdtemp(prefix="cicd-")
+    print(f"[conduit] Run {job['run']}: {job['repo']}@{job['ref']} {job['file']}")
+    tmp = tempfile.mkdtemp(prefix="conduit-")
     try:
         if job["repo"].startswith("/") and not job["repo"].endswith(".git"):
             shutil.copytree(job["repo"], tmp, dirs_exist_ok=True, ignore=shutil.ignore_patterns("node_modules", ".venv"))

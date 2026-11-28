@@ -1,5 +1,5 @@
 # Conduit server alone on Nomad, data in a Nomad host volume (no Docker bind mounts needed), reached through a
-# Traefik with the Nomad provider. Agents run elsewhere (python -m cicd agent / provision).
+# Traefik with the Nomad provider. Agents run elsewhere (python -m conduit agent / provision).
 #
 # Prerequisites:
 #   * Nomad client config:   host_volume "conduit" { path = "/srv/conduit" }
@@ -55,9 +55,14 @@ job "conduit" {
       tags = [
         "traefik.enable=true",
         "traefik.http.routers.conduit.rule=Host(`${var.host}`)",
+        # old links used the path prefix /CICD; send them to the root
+        "traefik.http.routers.conduit.middlewares=conduit-legacy",
+        "traefik.http.middlewares.conduit-legacy.redirectregex.regex=^(https?://[^/]+)/CICD(/.*)?$",
+        "traefik.http.middlewares.conduit-legacy.redirectregex.replacement=$${1}$${2}",
+        "traefik.http.middlewares.conduit-legacy.redirectregex.permanent=true",
         # Traefik's Nomad provider ignores Nomad's check results, so Traefik checks each backend itself
         # and only sends traffic to allocations whose /api/health answers 200
-        "traefik.http.services.conduit.loadbalancer.healthcheck.path=/CICD/api/health",
+        "traefik.http.services.conduit.loadbalancer.healthcheck.path=/api/health",
         "traefik.http.services.conduit.loadbalancer.healthcheck.interval=5s",
         "traefik.http.services.conduit.loadbalancer.healthcheck.timeout=3s",
       ]
@@ -66,7 +71,7 @@ job "conduit" {
 
       check {
         type     = "http"
-        path     = "/CICD/api/health"
+        path     = "/api/health"
         interval = "15s"
         timeout  = "3s"
       }
@@ -113,10 +118,10 @@ job "conduit" {
       }
 
       env {
-        CICD_PUBLIC_URL      = "https://${var.host}"
-        CICD_DATA            = "/conduit/data"
-        CICD_MASTER_KEY_FILE = "/conduit/keys/master.key"
-        CICD_TRUSTED_PROXIES = "${var.trusted_proxies}"
+        CONDUIT_PUBLIC_URL      = "https://${var.host}"
+        CONDUIT_DATA            = "/conduit/data"
+        CONDUIT_MASTER_KEY_FILE = "/conduit/keys/master.key"
+        CONDUIT_TRUSTED_PROXIES = "${var.trusted_proxies}"
       }
 
       resources {

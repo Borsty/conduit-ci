@@ -10,7 +10,7 @@ from .settings import AGENT_TOKEN_FILE, BASE, MIN_PASSWORD, NAME_RE, ROLES, SECU
 from .store import db, one, transaction, write
 from .vault import write_private
 
-SESSION_COOKIE = "cicd_session"
+SESSION_COOKIE = "conduit_session"
 LOGIN_WINDOW, LOGIN_MAX_FAILS = 600, 10
 
 
@@ -139,7 +139,7 @@ def token_hash(t: str) -> str:
 
 
 def new_token(name: str) -> str:
-    t = "cicd_" + secrets.token_urlsafe(32)
+    t = "conduit_" + secrets.token_urlsafe(32)
     write("INSERT INTO tokens VALUES (?,?,?,NULL)", (token_hash(t), name, time.time()))
     return t
 
@@ -154,7 +154,7 @@ def token_name(raw: str) -> str | None:
 
 
 def bootstrap_agent_token():
-    """Docker Compose: on first start create an agent token and write it to $CICD_AGENT_TOKEN_FILE
+    """Docker Compose: on first start create an agent token and write it to $CONDUIT_AGENT_TOKEN_FILE
     (volume shared with the agent container). Nothing happens if the file exists."""
     from pathlib import Path
     if not AGENT_TOKEN_FILE or Path(AGENT_TOKEN_FILE).exists():

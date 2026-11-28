@@ -2,8 +2,8 @@
 
 The server reads its settings from three places, highest priority first:
 
-1. **Environment variables** (`CICD_*`, `PORT`)
-2. **YAML file**: `$CICD_CONFIG`, otherwise `/etc/cicd/cicd.yaml` if it exists
+1. **Environment variables** (`CONDUIT_*`, `PORT`)
+2. **YAML file**: `$CONDUIT_CONFIG`, otherwise `/etc/conduit/conduit.yaml` if it exists
 3. **Built-in defaults**
 
 So the YAML file holds the static, reviewable configuration, and the environment overrides single values per
@@ -16,8 +16,8 @@ docker compose exec server python server.py config
 
 ```
 server.port                  PORT                           8000                     [file]
-server.base_path             CICD_BASE                      /ci                      [env]
-oidc.allowed                 CICD_OIDC_ALLOWED              admins,devs              [env]
+server.base_path             CONDUIT_BASE                      /ci                      [env]
+oidc.allowed                 CONDUIT_OIDC_ALLOWED              admins,devs              [env]
 …
 ```
 
@@ -28,10 +28,10 @@ Rules:
   comma-separated strings in the environment.
 - **No secrets in the file.** Use the `*_file` keys and mount the secret files (Docker secrets, Nomad `secrets/`,
   Kubernetes secrets). The YAML file is meant to be committed.
-- The Docker image ships `/etc/cicd/cicd.yaml` with container defaults (`/data`, `/run/cicd/master.key`, port 8000).
-  Mounting your own file there or setting `CICD_CONFIG` replaces it as a whole.
+- The Docker image ships `/etc/conduit/conduit.yaml` with container defaults (`/data`, `/run/conduit/master.key`, port 8000).
+  Mounting your own file there or setting `CONDUIT_CONFIG` replaces it as a whole.
 
-A fully commented template: [`deploy/cicd.example.yaml`](../deploy/cicd.example.yaml).
+A fully commented template: [`deploy/conduit.example.yaml`](../deploy/conduit.example.yaml).
 
 ## Options
 
@@ -39,21 +39,21 @@ A fully commented template: [`deploy/cicd.example.yaml`](../deploy/cicd.example.
 
 | Key | Env | Default | Meaning |
 |---|---|---|---|
-| `port` | `PORT` | `8000` | HTTP port. The image's `HEALTHCHECK` assumes 8000 and `/CICD`; change it too if you change these. |
-| `base_path` | `CICD_BASE` | `/CICD` | Path prefix of UI and API. Only prefixed setups are tested. |
-| `public_url` | `CICD_PUBLIC_URL` | derived | External URL **without** the base path, e.g. `https://ci.example.com`. Used for the OIDC redirect. If unset, built from `X-Forwarded-Proto` and `Host`. |
-| `data_dir` | `CICD_DATA` | `./data` (image: `/data`) | SQLite database. On NFS the server uses `journal_mode=DELETE`; run one instance only. |
-| `max_streams` | `CICD_MAX_STREAMS` | `64` | Max. concurrent live streams (SSE) of the run view. |
-| `trusted_proxies` | `CICD_TRUSTED_PROXIES` | `1` | Reverse proxies in front of the server that append to `X-Forwarded-For` (e.g. `2` for an edge Traefik plus one on the Nomad node). The client IP for the login lockout is the N-th entry from the right. |
-| `insecure_cookie` | `CICD_INSECURE_COOKIE` | `false` | `true` drops the `Secure` cookie flag. Only for plain-HTTP development. |
+| `port` | `PORT` | `8000` | HTTP port. The image's `HEALTHCHECK` assumes 8000 and an empty base path; change it too if you change these. |
+| `base_path` | `CONDUIT_BASE` | `""` (root) | Optional path prefix of UI and API, e.g. `/ci`. |
+| `public_url` | `CONDUIT_PUBLIC_URL` | derived | External URL **without** the base path, e.g. `https://ci.example.com`. Used for the OIDC redirect. If unset, built from `X-Forwarded-Proto` and `Host`. |
+| `data_dir` | `CONDUIT_DATA` | `./data` (image: `/data`) | SQLite database. On NFS the server uses `journal_mode=DELETE`; run one instance only. |
+| `max_streams` | `CONDUIT_MAX_STREAMS` | `64` | Max. concurrent live streams (SSE) of the run view. |
+| `trusted_proxies` | `CONDUIT_TRUSTED_PROXIES` | `1` | Reverse proxies in front of the server that append to `X-Forwarded-For` (e.g. `2` for an edge Traefik plus one on the Nomad node). The client IP for the login lockout is the N-th entry from the right. |
+| `insecure_cookie` | `CONDUIT_INSECURE_COOKIE` | `false` | `true` drops the `Secure` cookie flag. Only for plain-HTTP development. |
 
 ### `security`
 
 | Key | Env | Default | Meaning |
 |---|---|---|---|
-| `master_key_file` | `CICD_MASTER_KEY_FILE` | `<data_dir>/master.key` (image: `/run/cicd/master.key`) | 64 hex chars (32 bytes) that encrypt all secrets. Keep it **apart** from the database and back it up separately. |
-| `create_master_key` | `CICD_CREATE_KEY` | `false` | `true`: generate the key file on first start if missing. With `false` and an explicit `master_key_file`, a missing key stops the server (no silent plain-text fallback). |
-| `agent_token_file` | `CICD_AGENT_TOKEN_FILE` | – | If set and the file does not exist, the server creates an API token named `agent-docker` and writes it there (mode 0600). Used to bootstrap a bundled agent. |
+| `master_key_file` | `CONDUIT_MASTER_KEY_FILE` | `<data_dir>/master.key` (image: `/run/conduit/master.key`) | 64 hex chars (32 bytes) that encrypt all secrets. Keep it **apart** from the database and back it up separately. |
+| `create_master_key` | `CONDUIT_CREATE_KEY` | `false` | `true`: generate the key file on first start if missing. With `false` and an explicit `master_key_file`, a missing key stops the server (no silent plain-text fallback). |
+| `agent_token_file` | `CONDUIT_AGENT_TOKEN_FILE` | – | If set and the file does not exist, the server creates an API token named `agent-docker` and writes it there (mode 0600). Used to bootstrap a bundled agent. |
 
 Generate a key yourself: `python3 -c 'import secrets; print(secrets.token_hex(32))' > master.key && chmod 600 master.key`.
 Rotate: `python server.py rotate-key new.key`, then replace the file.
@@ -64,26 +64,26 @@ Enabled when `issuer` and `client_id` are both set; the login page then shows an
 
 | Key | Env | Default | Meaning |
 |---|---|---|---|
-| `issuer` | `CICD_OIDC_ISSUER` | – | Issuer URL, for Keycloak `https://<host>/realms/<realm>`. Discovery via `/.well-known/openid-configuration`. |
-| `client_id` | `CICD_OIDC_CLIENT_ID` | – | Client ID. |
-| `client_secret_file` | `CICD_OIDC_CLIENT_SECRET_FILE` | – | File containing the client secret. Alternatively the env var `CICD_OIDC_CLIENT_SECRET` (not available in YAML on purpose). Omit for a public client (PKCE is always used). |
-| `allowed` | `CICD_OIDC_ALLOWED` | – | Groups or roles; a user needs at least one. Empty = everyone who can log in to the realm. Checked against the `groups` claim, `realm_access.roles` and `resource_access.*.roles`. |
-| `label` | `CICD_OIDC_LABEL` | `Keycloak` | Text of the login button. |
-| `password_login` | `CICD_OIDC_PASSWORD_LOGIN` | `true` | `false` hides the password form and rejects `/api/login` (SSO only). Keep one local admin around for emergencies by leaving it on until SSO works. |
+| `issuer` | `CONDUIT_OIDC_ISSUER` | – | Issuer URL, for Keycloak `https://<host>/realms/<realm>`. Discovery via `/.well-known/openid-configuration`. |
+| `client_id` | `CONDUIT_OIDC_CLIENT_ID` | – | Client ID. |
+| `client_secret_file` | `CONDUIT_OIDC_CLIENT_SECRET_FILE` | – | File containing the client secret. Alternatively the env var `CONDUIT_OIDC_CLIENT_SECRET` (not available in YAML on purpose). Omit for a public client (PKCE is always used). |
+| `allowed` | `CONDUIT_OIDC_ALLOWED` | – | Groups or roles; a user needs at least one. Empty = everyone who can log in to the realm. Checked against the `groups` claim, `realm_access.roles` and `resource_access.*.roles`. |
+| `label` | `CONDUIT_OIDC_LABEL` | `Keycloak` | Text of the login button. |
+| `password_login` | `CONDUIT_OIDC_PASSWORD_LOGIN` | `true` | `false` hides the password form and rejects `/api/login` (SSO only). Keep one local admin around for emergencies by leaving it on until SSO works. |
 
-| `default_role` | `CICD_OIDC_DEFAULT_ROLE` | `viewer` | Role an SSO user gets on first login (`admin`, `dev`, `viewer`). Admins change it later on the *Admin* page. |
+| `default_role` | `CONDUIT_OIDC_DEFAULT_ROLE` | `viewer` | Role an SSO user gets on first login (`admin`, `dev`, `viewer`). Admins change it later on the *Admin* page. |
 
 SSO users appear as `sso:<preferred_username>`. The prefix keeps a Keycloak
 account named `admin` from becoming the local `admin`.
 
 #### Keycloak setup
 
-1. Clients → *Create client*: type OpenID Connect, ID `cicd`, *Client authentication* on (confidential) or off (public),
+1. Clients → *Create client*: type OpenID Connect, ID `conduit`, *Client authentication* on (confidential) or off (public),
    *Standard flow* on, everything else off.
-2. *Valid redirect URIs*: `https://ci.example.com/CICD/api/oidc/callback` (your `public_url` + `base_path`).
+2. *Valid redirect URIs*: `https://ci.example.com/api/oidc/callback` (your `public_url` + `base_path`).
 3. Credentials tab → copy the secret into the file named by `client_secret_file`.
-4. For group-based access: Client scopes → `cicd-dedicated` → *Add mapper* → *Group Membership*, claim name `groups`,
-   *Full group path* off, *Add to ID token* on. Then `allowed: [cicd-users]`. Realm or client roles work without a mapper.
+4. For group-based access: Client scopes → `conduit-dedicated` → *Add mapper* → *Group Membership*, claim name `groups`,
+   *Full group path* off, *Add to ID token* on. Then `allowed: [conduit-users]`. Realm or client roles work without a mapper.
 
 How it works: Authorization Code flow with PKCE (S256), `state` bound to the browser by a short-lived cookie, `nonce`
 checked. The ID token is taken directly from the token endpoint over TLS and checked for issuer, audience, `azp`,
@@ -96,37 +96,37 @@ The agent and CLI are configured by flags and environment, not by the YAML file:
 
 | Setting | Source |
 |---|---|
-| Server URL | `--server`, `CICD_SERVER`, or `~/.config/cicd/config.json` (written by `python -m cicd login`) |
-| Token | `--token`, `CICD_TOKEN`, the config file, or `CICD_TOKEN_FILE` (path to a file with the token) |
-| Work directory | `TMPDIR` (checkouts go to `$TMPDIR/cicd-*`) |
+| Server URL | `--server`, `CONDUIT_SERVER`, or `~/.config/conduit/config.json` (written by `python -m conduit login`) |
+| Token | `--token`, `CONDUIT_TOKEN`, the config file, or `CONDUIT_TOKEN_FILE` (path to a file with the token) |
+| Work directory | `TMPDIR` (checkouts go to `$TMPDIR/conduit-*`) |
 | Parallel runs | `--parallel N` (default 3) |
 | Nomad status reporting | `--nomad [SECONDS]` |
-| Local secrets | `CICD_SECRET_<NAME>` overrides `ctx.secret("NAME")` |
-| Local approvals | `CICD_APPROVE=1` auto-approves `ctx.approve()` in runs without a server |
+| Local secrets | `CONDUIT_SECRET_<NAME>` overrides `ctx.secret("NAME")` |
+| Local approvals | `CONDUIT_APPROVE=1` auto-approves `ctx.approve()` in runs without a server |
 
 ## Examples
 
 Development, everything in `./data`, plain HTTP:
 
 ```sh
-cd server && CICD_INSECURE_COOKIE=1 PORT=8811 python3 server.py serve
+cd server && CONDUIT_INSECURE_COOKIE=1 PORT=8811 python3 server.py serve
 ```
 
 Production with a committed config and one override per environment:
 
 ```yaml
-# /etc/cicd/cicd.yaml
+# /etc/conduit/conduit.yaml
 server:
   public_url: https://ci.example.com
 security:
-  master_key_file: /run/secrets/cicd_master_key
+  master_key_file: /run/secrets/conduit_master_key
 oidc:
   issuer: https://sso.example.com/realms/main
-  client_id: cicd
-  client_secret_file: /run/secrets/cicd_oidc
+  client_id: conduit
+  client_secret_file: /run/secrets/conduit_oidc
   allowed: [ci-users]
 ```
 
 ```sh
-CICD_OIDC_ISSUER=https://sso-staging.example.com/realms/main python server.py serve
+CONDUIT_OIDC_ISSUER=https://sso-staging.example.com/realms/main python server.py serve
 ```

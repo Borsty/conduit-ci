@@ -10,8 +10,8 @@ All variants below use the same two images:
 
 | Image | Build | Contents |
 |---|---|---|
-| `conduit-server` | `docker build -t conduit-server server/` | Python 3.13 alpine, server, UI, default config `/etc/cicd/cicd.yaml` |
-| `conduit-agent` | `docker build -t conduit-agent sdk/` | Python 3.13 alpine, docker-cli, git, SDK; entrypoint `python -m cicd agent` |
+| `conduit-server` | `docker build -t conduit-server server/` | Python 3.13 alpine, server, UI, default config `/etc/conduit/conduit.yaml` |
+| `conduit-agent` | `docker build -t conduit-agent sdk/` | Python 3.13 alpine, docker-cli, git, SDK; entrypoint `python -m conduit agent` |
 
 ## How agents run steps (read this once)
 
@@ -20,7 +20,7 @@ the checkout with `-v <checkout>:/workspace`, and that path is resolved **on the
 agent's work directory must exist under the **same path** on the host and in the agent container:
 
 ```
--v /var/lib/cicd-work:/var/lib/cicd-work  -e TMPDIR=/var/lib/cicd-work
+-v /var/lib/conduit-work:/var/lib/conduit-work  -e TMPDIR=/var/lib/conduit-work
 ```
 
 Anything else (a named volume, a different path) makes `/workspace` empty inside the steps.
@@ -38,18 +38,18 @@ docker compose exec -T server python server.py adduser admin    # password on st
 
 | Variable | Default | |
 |---|---|---|
-| `CICD_PORT` | `8000` | published port |
-| `CICD_PARALLEL` | `2` | concurrent runs of the agent |
+| `CONDUIT_PORT` | `8000` | published port |
+| `CONDUIT_PARALLEL` | `2` | concurrent runs of the agent |
 
 - On first start the server creates the master key and an agent token in the `keys` volume
-  (`CICD_CREATE_KEY=1`, `CICD_AGENT_TOKEN_FILE`); the agent reads the token via `CICD_TOKEN_FILE`.
+  (`CONDUIT_CREATE_KEY=1`, `CONDUIT_AGENT_TOKEN_FILE`); the agent reads the token via `CONDUIT_TOKEN_FILE`.
   If the agent starts first, it exits and is restarted by Compose once the token exists.
 - `./examples` is mounted at `/repos/examples` for local test jobs. Real jobs use Git URLs.
 - To use a config file, mount it and point to it:
   ```yaml
   services:
     server:
-      volumes: ["./cicd.yaml:/etc/cicd/cicd.yaml:ro"]
+      volumes: ["./conduit.yaml:/etc/conduit/conduit.yaml:ro"]
   ```
   The environment entries in the compose file still win over the file.
 
@@ -66,7 +66,7 @@ docker run -d --name conduit --restart unless-stopped \
   --user 99:100 --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
   -p 8000:8000 \
   -v /srv/conduit/data:/data \
-  -v /srv/conduit/keys/master.key:/run/cicd/master.key:ro \
+  -v /srv/conduit/keys/master.key:/run/conduit/master.key:ro \
   conduit-server
 docker exec -i conduit python server.py adduser admin
 docker exec conduit python server.py token agent-1      # prints the token once
@@ -77,9 +77,9 @@ Agent on a build host:
 ```sh
 docker run -d --name conduit-agent --restart unless-stopped \
   -v /var/run/docker.sock:/var/run/docker.sock \
-  -v /var/lib/cicd-work:/var/lib/cicd-work -e TMPDIR=/var/lib/cicd-work \
-  -e CICD_TOKEN=<token> \
-  conduit-agent --server https://ci.example.com/CICD --parallel 3
+  -v /var/lib/conduit-work:/var/lib/conduit-work -e TMPDIR=/var/lib/conduit-work \
+  -e CONDUIT_TOKEN=<token> \
+  conduit-agent --server https://ci.example.com --parallel 3
 ```
 
 Add `--nomad` to the agent arguments if it should report the live status of your Nomad clusters
@@ -89,8 +89,8 @@ Add `--nomad` to the agent arguments if it should report the live status of your
 
 [`deploy/nomad/conduit.nomad.hcl`](../deploy/nomad/conduit.nomad.hcl) runs server and agent as one group:
 
-- `server` task: config rendered from a `template` into `local/cicd.yaml` (`CICD_CONFIG`), OIDC client secret from
-  the Nomad Variable `nomad/jobs/conduit` into `secrets/`. Service `cicd` with an HTTP check and Traefik tags.
+- `server` task: config rendered from a `template` into `local/conduit.yaml` (`CONDUIT_CONFIG`), OIDC client secret from
+  the Nomad Variable `nomad/jobs/conduit` into `secrets/`. Service `conduit` with an HTTP check and Traefik tags.
 - `agent` task: `poststart` sidecar, host network, reaches the server on `127.0.0.1:8000`, reads the bootstrap token
   from the shared keys directory.
 - `count = 1`: SQLite and the in-memory OIDC state are single-instance.
@@ -106,7 +106,7 @@ plugin "docker" {
 ```
 
 ```sh
-sudo mkdir -p /srv/conduit/data /srv/conduit/keys /var/lib/cicd-work
+sudo mkdir -p /srv/conduit/data /srv/conduit/keys /var/lib/conduit-work
 docker build -t registry.example.com/conduit-server:1.0 server/ && docker push registry.example.com/conduit-server:1.0
 docker build -t registry.example.com/conduit-agent:1.0  sdk/    && docker push registry.example.com/conduit-agent:1.0
 
@@ -128,9 +128,9 @@ group or job with `count = N`, give each a token (`server.py token …`) via a N
 ### Server only
 
 [`deploy/nomad/conduit-server.nomad.hcl`](../deploy/nomad/conduit-server.nomad.hcl) runs just the server, for setups
-where the agents live elsewhere (a build VM, `python -m cicd provision`). It needs a Nomad host volume `conduit`
+where the agents live elsewhere (a build VM, `python -m conduit provision`). It needs a Nomad host volume `conduit`
 holding `data/` and `keys/master.key` (owned by 99:100), registers service `conduit` with a router for `-var host=…`,
-and sets `CICD_TRUSTED_PROXIES` (default 2: an edge proxy in front of the Traefik that reads the Nomad catalog).
+and sets `CONDUIT_TRUSTED_PROXIES` (default 2: an edge proxy in front of the Traefik that reads the Nomad catalog).
 
 ```sh
 nomad job run -var host=ci.example.com -var image_tag=1.0 deploy/nomad/conduit-server.nomad.hcl
@@ -144,19 +144,19 @@ reverts to the last good version (`auto_revert`); `nomad job run` then exits non
 
 [`deploy/conduit.pipeline.py`](../deploy/conduit.pipeline.py) lets Conduit deploy itself. Create a job with the
 repository's https URL, branch `main`, file `deploy/conduit.pipeline.py` and **Watch branch** on. The server then checks
-the branch every `CICD_POLL_INTERVAL` seconds (default 120, smart-HTTP ref lookup, no git binary or webhook needed)
+the branch every `CONDUIT_POLL_INTERVAL` seconds (default 120, smart-HTTP ref lookup, no git binary or webhook needed)
 and queues a run for each new commit. The run builds `conduit-server:<commit>` on an agent that shares the Docker
 daemon with the Nomad client, rolls it out as above and fails unless the public `/api/health` reports the new version.
 It needs the secret `NOMAD_ADDR`; `host` defaults to the server the agent talks to.
 
 ### Health
 
-`GET /CICD/api/health` (public) checks that the database answers, the master key encrypts and decrypts, and the UI is
+`GET /api/health` (public) checks that the database answers, the master key encrypts and decrypts, and the UI is
 present. It returns `{"ok", "version", "uptime", "checks"}`, with HTTP 503 if any check fails.
 
 ## Reverse proxy
 
-The server is designed to sit behind a TLS-terminating proxy under a path prefix (`/CICD` by default).
+The server is designed to sit behind a TLS-terminating proxy at the root of its own host name (a path prefix works via `base_path`).
 
 - Forward `X-Forwarded-For` (the **rightmost** entry is used for login rate limiting) and `X-Forwarded-Proto`.
 - Long-running requests: none; the UI polls. Normal timeouts are fine.
@@ -164,21 +164,21 @@ The server is designed to sit behind a TLS-terminating proxy under a path prefix
   ```yaml
   http:
     routers:
-      conduit: { rule: "Host(`ci.example.com`) && PathPrefix(`/CICD`)", service: conduit, tls: { certResolver: le } }
+      conduit: { rule: "Host(`ci.example.com`)", service: conduit, tls: { certResolver: le } }
     services:
       conduit: { loadBalancer: { servers: [ { url: "http://10.0.0.10:8000" } ] } }
   ```
 
 ## Agents on demand (provisioner)
 
-`python -m cicd provision` starts agents only while runs wait. It polls `GET /api/agent/queue` (any API token)
+`python -m conduit provision` starts agents only while runs wait. It polls `GET /api/agent/queue` (any API token)
 every `--interval` seconds (default 15) and, when queued runs exceed the free capacity of the agents that already
 exist, asks a provider for more, up to `--max` (default 4). The agents it starts run with `agent --idle SEC` and
 end themselves after SEC seconds without work. The provisioner never stops an agent, so restarting it is harmless.
 
 ```sh
-export CICD_TOKEN=…   # agent token
-python -m cicd provision --server https://ci.example.com/CICD --provider docker --max 3 --opt idle=300
+export CONDUIT_TOKEN=…   # agent token
+python -m conduit provision --server https://ci.example.com --provider docker --max 3 --opt idle=300
 ```
 
 | Option | |
@@ -188,18 +188,18 @@ python -m cicd provision --server https://ci.example.com/CICD --provider docker 
 | `--opt K=V` | Provider options, repeatable. All providers: `idle` (seconds, default 300), `parallel` (runs per agent, default 1) |
 
 **docker**: one `conduit-agent` container per agent on this host, with the Docker socket. Options `image`, `network`,
-`work_dir` (default `/var/lib/cicd-work`, mounted at the same path), `volume` (one extra mount), `token_env`.
+`work_dir` (default `/var/lib/conduit-work`, mounted at the same path), `volume` (one extra mount), `token_env`.
 The token is passed to the container by variable name, never on the command line.
 
 **ec2**: one instance per agent through the AWS CLI (`aws` must be installed and configured where the provisioner
-runs). Needs an AMI with Docker, git, Python 3 and the SDK (`sdk_dir`, default `/opt/cicd/sdk`) and an instance
-profile allowed to read the agent token from SSM Parameter Store (`token_param`, default `/cicd/agent-token`,
+runs). Needs an AMI with Docker, git, Python 3 and the SDK (`sdk_dir`, default `/opt/conduit/sdk`) and an instance
+profile allowed to read the agent token from SSM Parameter Store (`token_param`, default `/conduit/agent-token`,
 SecureString). The token is never in the user data. The instance powers off when the agent ends and is started with
 `InstanceInitiatedShutdownBehavior=terminate`. Options: `ami` (required), `instance_type` (default `t3.large`),
 `spot` (default `1`, one-time Spot), `subnet`, `security_group`, `key_name`, `instance_profile`, `region`, `tag`
-(default `cicd-agent`; instances are counted by this tag). **Not yet tested against AWS.**
+(default `conduit-agent`; instances are counted by this tag). **Not yet tested against AWS.**
 
-Own provider: subclass `cicd.provision.Provider`, implement `alive() -> int` (agents that exist, including booting
+Own provider: subclass `conduit.provision.Provider`, implement `alive() -> int` (agents that exist, including booting
 ones) and `launch(count) -> list[str]`, and pass `--provider mypkg.mod:MyProvider`.
 
 Limitation: an agent that dies mid-run (Spot interruption, OOM) leaves its run in `running`; cancel it by hand.
@@ -208,7 +208,7 @@ Limitation: an agent that dies mid-run (Spot interruption, OOM) leaves its run i
 
 | What | Where | Note |
 |---|---|---|
-| Database | `<data_dir>/cicd.db` | SQLite; copy while stopped, or `sqlite3 cicd.db ".backup x.db"` |
+| Database | `<data_dir>/conduit.db` | SQLite; copy while stopped, or `sqlite3 conduit.db ".backup x.db"` |
 | Master key | `master_key_file` | **Separately** from the database. Lost key = lost secrets. |
 | Agent token file | `agent_token_file` | Re-creatable: delete it and restart the server (revoke the old token in the UI). |
 

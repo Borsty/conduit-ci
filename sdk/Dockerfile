@@ -2,6 +2,6 @@
 FROM python:3.13-alpine
 RUN apk add --no-cache docker-cli git
 WORKDIR /app
-COPY cicd ./cicd
+COPY conduit ./conduit
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
-ENTRYPOINT ["python", "-m", "cicd", "agent"]
+ENTRYPOINT ["python", "-m", "conduit", "agent"]

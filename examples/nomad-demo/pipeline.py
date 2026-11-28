@@ -5,8 +5,8 @@ Each run builds a new tag; Nomad rolls out the two allocations one after the oth
 """
 import time
 
-from cicd import Pipeline
-from cicd import kit
+from conduit import Pipeline
+from conduit import kit
 
 p = Pipeline("nomad-demo", image="host")
 

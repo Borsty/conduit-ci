@@ -9,7 +9,7 @@ from ..settings import BASE, SECURE_COOKIE, STATIC, VERSION
 from ..web import Reply, redirect, route
 
 throttle = LoginThrottle()
-OIDC_COOKIE = "cicd_oidc"
+OIDC_COOKIE = "conduit_oidc"
 
 
 STARTED = time.time()

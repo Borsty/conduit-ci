@@ -8,7 +8,7 @@
 """
 import json, os, time
 
-from cicd import Pipeline, kit
+from conduit import Pipeline, kit
 
 SERVICES = ("shop-catalog", "shop-cart")
 p = Pipeline("shop-release", image=kit.PYTHON_IMAGE)
@@ -23,8 +23,8 @@ def test(ctx):
 @p.step(needs=[test])
 def e2e(ctx):
     for s, port in (("shop-catalog", 18081), ("shop-cart", 18082)):   # each service against its test URL
-        f = f".cicd/e2e-{s}.json"
-        os.makedirs(os.path.join(ctx.workspace, ".cicd"), exist_ok=True)
+        f = f".conduit/e2e-{s}.json"
+        os.makedirs(os.path.join(ctx.workspace, ".conduit"), exist_ok=True)
         with open(os.path.join(ctx.workspace, f), "w", encoding="utf-8") as fh:
             json.dump([{"name": f"{s} runs version {ctx.vars['version']}", "path": "/health",
                         "contains": ctx.vars["version"]}], fh)

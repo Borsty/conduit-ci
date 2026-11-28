@@ -1,17 +1,17 @@
 # CI/CD entirely in Docker: server + one build agent.
 #   docker compose up -d --build
 #   docker compose exec -T server python server.py adduser admin    # password via stdin
-#   UI: http://localhost:8000/CICD/
+#   UI: http://localhost:8000/
 # The server creates the master key and agent token on first start (volume "keys", back it up!).
 services:
   server:
     build: ./server
     image: conduit-server
-    ports: ["${CICD_PORT:-8000}:8000"]
+    ports: ["${CONDUIT_PORT:-8000}:8000"]
     environment:
-      CICD_MASTER_KEY_FILE: /keys/master.key
-      CICD_CREATE_KEY: "1"
-      CICD_AGENT_TOKEN_FILE: /keys/agent.token
+      CONDUIT_MASTER_KEY_FILE: /keys/master.key
+      CONDUIT_CREATE_KEY: "1"
+      CONDUIT_AGENT_TOKEN_FILE: /keys/agent.token
     volumes:
       - data:/data
       - keys:/keys
@@ -20,15 +20,15 @@ services:
   agent:
     build: ./sdk
     image: conduit-agent
-    command: ["--server", "http://server:8000/CICD", "--parallel", "${CICD_PARALLEL:-2}"]
+    command: ["--server", "http://server:8000", "--parallel", "${CONDUIT_PARALLEL:-2}"]
     environment:
-      CICD_TOKEN_FILE: /keys/agent.token
+      CONDUIT_TOKEN_FILE: /keys/agent.token
       # Work directories live on the host under the same path as in the container,
       # so the bind mounts of the step containers (-v <workspace>:/workspace) resolve on the host.
-      TMPDIR: /var/lib/cicd-work
+      TMPDIR: /var/lib/conduit-work
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - /var/lib/cicd-work:/var/lib/cicd-work
+      - /var/lib/conduit-work:/var/lib/conduit-work
       - keys:/keys:ro
       - ./examples:/repos/examples:ro      # local repos for jobs (repo path /repos/examples/...); otherwise Git URLs
     depends_on: [server]

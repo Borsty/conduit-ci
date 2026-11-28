@@ -1,23 +1,23 @@
-"""cicd server: web UI, API for runners/agents, secrets. Python standard library + SQLite only.
+"""conduit server: web UI, API for runners/agents, secrets. Python standard library + SQLite only.
 
-    python3 server.py serve                 # port 8000, data in $CICD_DATA (default ./data)
+    python3 server.py serve                 # port 8000, data in $CONDUIT_DATA (default ./data)
     python3 server.py adduser <name> [admin|dev|viewer]   # password from stdin, default admin
     python3 server.py token <name>          # create a runner/agent token, printed once
     python3 server.py setsecret <NAME>      # secret value from stdin (e.g. for scripts without a UI login)
     python3 server.py rotate-key <new.key> # re-encrypt all secrets with a new master key
     python3 server.py config                # show the effective configuration (YAML + environment)
 
-Code: package ``conduit/`` (layout in conduit/__init__.py). Auth: browsers via session cookie, agents via bearer token.
-Runs behind a reverse proxy under the path $CICD_BASE (default /CICD).
+Code: package ``conduit_server/`` (layout in conduit_server/__init__.py). Auth: browsers via session cookie, agents via bearer token.
+Runs behind a reverse proxy under the path $CONDUIT_BASE (default: root).
 """
 import re
 import sys
 from http.server import ThreadingHTTPServer
 
-from conduit import accounts, config, poller, store, vault
-from conduit.settings import BASE, DATA, PORT, ROLES
-import conduit.api  # noqa: F401  (registers the routes)
-from conduit.web import Handler
+from conduit_server import accounts, config, poller, store, vault
+from conduit_server.settings import BASE, DATA, PORT, ROLES
+import conduit_server.api  # noqa: F401  (registers the routes)
+from conduit_server.web import Handler
 
 
 def serve():
@@ -27,7 +27,7 @@ def serve():
     poller.start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     srv.daemon_threads = True
-    print(f"cicd server on :{PORT}{BASE}/ (data: {DATA})", flush=True)
+    print(f"conduit server on :{PORT}{BASE}/ (data: {DATA})", flush=True)
     srv.serve_forever()
 
 

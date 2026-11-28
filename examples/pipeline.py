@@ -1,9 +1,9 @@
 """Example pipeline: shows steps, dependencies, images, secrets and UI widgets.
 
-    cd examples && PYTHONPATH=../sdk python3 -m cicd run            # with Docker
-    cd examples && PYTHONPATH=../sdk python3 -m cicd run --no-docker # without Docker
+    cd examples && PYTHONPATH=../sdk python3 -m conduit run            # with Docker
+    cd examples && PYTHONPATH=../sdk python3 -m conduit run --no-docker # without Docker
 """
-from cicd import Pipeline
+from conduit import Pipeline
 
 p = Pipeline("example", image="python:3.13-alpine", env={"PYTHONDONTWRITEBYTECODE": "1"})
 
@@ -24,7 +24,7 @@ def test(ctx):
 
 @p.step(needs=[info], image="alpine:3.20")
 def lint(ctx):
-    ctx.sh("echo 'lint: 2 warnings' && ls \"$CICD_WORKSPACE\"")
+    ctx.sh("echo 'lint: 2 warnings' && ls \"$CONDUIT_WORKSPACE\"")
     ctx.ui.badge("Lint", "2 warnings", tone="warn")
 
 

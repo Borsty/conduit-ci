@@ -1,6 +1,6 @@
 """Agent provisioning: start build agents on demand while runs are queued.
 
-``python -m cicd provision --provider docker|ec2|module:Class`` polls ``GET /api/agent/queue`` and asks the
+``python -m conduit provision --provider docker|ec2|module:Class`` polls ``GET /api/agent/queue`` and asks the
 provider for more agents when runs wait and fewer than ``--max`` agents are alive. Agents are started with
 ``agent --idle SEC`` and end themselves when there is no work; the provisioner never stops anything, so a crash
 of the provisioner cannot kill a running build.
@@ -14,7 +14,7 @@ import importlib
 import math
 import time
 
-PROVIDERS = {"docker": "cicd.provision.docker:DockerProvider", "ec2": "cicd.provision.ec2:Ec2Provider"}
+PROVIDERS = {"docker": "conduit.provision.docker:DockerProvider", "ec2": "conduit.provision.ec2:Ec2Provider"}
 
 
 class Provider:
@@ -31,7 +31,7 @@ class Provider:
 
     def agent_command(self) -> list[str]:
         o = self.options
-        return ["python", "-m", "cicd", "agent", "--server", self.server, "--idle", str(o.get("idle", 300)),
+        return ["python", "-m", "conduit", "agent", "--server", self.server, "--idle", str(o.get("idle", 300)),
                 "--parallel", str(o.get("parallel", 1))]
 
 
@@ -60,9 +60,9 @@ def loop(client, provider: Provider, maximum: int, interval: float, once: bool =
             n = wanted(q, alive, maximum, per_agent)
             if n:
                 ids = provider.launch(n)
-                log(f"[cicd] {q['queued']} queued, {alive} agents → {len(ids)} started: {', '.join(ids)}", flush=True)
+                log(f"[conduit] {q['queued']} queued, {alive} agents → {len(ids)} started: {', '.join(ids)}", flush=True)
         except Exception as e:   # server or cloud briefly gone: next round
-            log(f"[cicd] provision: {e}", flush=True)
+            log(f"[conduit] provision: {e}", flush=True)
         if once:
             return
         time.sleep(interval)

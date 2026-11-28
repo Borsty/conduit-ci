@@ -14,7 +14,7 @@ import urllib.request
 from .runs import new_run
 from .store import one, rows, write
 
-INTERVAL = max(30, int(os.environ.get("CICD_POLL_INTERVAL", 120)))
+INTERVAL = max(30, int(os.environ.get("CONDUIT_POLL_INTERVAL", 120)))
 
 
 def remote_head(repo: str, ref: str, timeout: float = 15) -> str | None:

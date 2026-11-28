@@ -7,7 +7,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "cicd" / "config.json"
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "conduit" / "config.json"
 
 
 class Client:
@@ -17,16 +17,16 @@ class Client:
     @classmethod
     def from_env(cls, server=None, token=None):
         cfg = json.loads(CONFIG.read_text()) if CONFIG.exists() else {}
-        server = server or os.environ.get("CICD_SERVER") or cfg.get("server")
-        token = token or os.environ.get("CICD_TOKEN") or cfg.get("token")
-        if not token and os.environ.get("CICD_TOKEN_FILE") and Path(os.environ["CICD_TOKEN_FILE"]).exists():
-            token = Path(os.environ["CICD_TOKEN_FILE"]).read_text().strip()   # Docker Compose: created by the server
+        server = server or os.environ.get("CONDUIT_SERVER") or cfg.get("server")
+        token = token or os.environ.get("CONDUIT_TOKEN") or cfg.get("token")
+        if not token and os.environ.get("CONDUIT_TOKEN_FILE") and Path(os.environ["CONDUIT_TOKEN_FILE"]).exists():
+            token = Path(os.environ["CONDUIT_TOKEN_FILE"]).read_text().strip()   # Docker Compose: created by the server
         return cls(server, token) if server and token else None
 
     def _req(self, method, path, body=None):
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(self.server + path, data=data, method=method, headers={
-            "Authorization": "Bearer " + self.token, "Content-Type": "application/json", "User-Agent": "cicd-runner/0.1"})
+            "Authorization": "Bearer " + self.token, "Content-Type": "application/json", "User-Agent": "conduit-runner/0.1"})
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
                 raw = r.read()

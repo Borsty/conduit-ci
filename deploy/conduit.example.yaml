@@ -1,0 +1,24 @@
+# conduit server configuration (static). Copy to /etc/conduit/conduit.yaml or point CONDUIT_CONFIG at it.
+# Every key can be overridden by the environment variable named in the comment; the environment always wins.
+# Secrets never go here: use the *_file keys. Check the effective result with: python server.py config
+
+server:
+  port: 8000                          # PORT
+  base_path: ""                       # CONDUIT_BASE         path prefix the UI and API live under
+  public_url: https://ci.example.com  # CONDUIT_PUBLIC_URL   external URL without base_path (OIDC redirect)
+  data_dir: /data                     # CONDUIT_DATA         SQLite DB, artifacts
+  insecure_cookie: false              # CONDUIT_INSECURE_COOKIE  true only for plain-HTTP development
+
+security:
+  master_key_file: /keys/master.key   # CONDUIT_MASTER_KEY_FILE  32-byte hex key that encrypts secrets; keep off the data volume
+  create_master_key: false            # CONDUIT_CREATE_KEY   true: generate the key on first start if missing
+  agent_token_file: /keys/agent.token # CONDUIT_AGENT_TOKEN_FILE  write a bootstrap agent token here if missing
+
+oidc:                                 # optional single sign-on (Keycloak or any OIDC provider)
+  issuer: ""                          # CONDUIT_OIDC_ISSUER  e.g. https://sso.example.com/realms/main; empty = off
+  client_id: conduit                     # CONDUIT_OIDC_CLIENT_ID
+  client_secret_file: ""              # CONDUIT_OIDC_CLIENT_SECRET_FILE  (or env CONDUIT_OIDC_CLIENT_SECRET)
+  allowed: []                         # CONDUIT_OIDC_ALLOWED  groups/roles, one required; empty = every realm user
+  label: Keycloak                     # CONDUIT_OIDC_LABEL   login button text
+  password_login: true                # CONDUIT_OIDC_PASSWORD_LOGIN  false: SSO only
+  default_role: viewer                # CONDUIT_OIDC_DEFAULT_ROLE  role on first SSO login: admin|dev|viewer

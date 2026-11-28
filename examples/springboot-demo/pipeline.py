@@ -9,8 +9,8 @@ Secret NOMAD_ADDR_DEMO (http://172.17.0.1:4646), no token.
 """
 import time
 
-from cicd import Pipeline
-from cicd import kit
+from conduit import Pipeline
+from conduit import kit
 
 APIDOG_SCENARIO, APIDOG_ENV = "000000", None   # placeholder, only used in real mode
 

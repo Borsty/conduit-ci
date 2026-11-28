@@ -2,13 +2,13 @@
 
 ## CLI
 
-`python -m cicd <command>` (set `PYTHONPATH` to `sdk/`):
+`python -m conduit <command>` (set `PYTHONPATH` to `sdk/`):
 
 | Command | |
 |---|---|
 | `run [file] [-s STEP]… [-p K=V]… [--no-docker] [--report] [--offline]` | Run a pipeline locally |
 | `steps [file]` | List steps |
-| `login SERVER TOKEN` | Store server URL and token in `~/.config/cicd/config.json` (mode 0600) |
+| `login SERVER TOKEN` | Store server URL and token in `~/.config/conduit/config.json` (mode 0600) |
 | `agent [--parallel N] [--nomad [SEC]] [--once] [--idle SEC] [--no-docker]` | Work off queued runs; `--idle` ends the agent after SEC s without a run |
 | `provision --provider docker\|ec2\|mod:Class [--max N] [--opt K=V]…` | Start agents on demand, see [Deployment](deployment.md#agents-on-demand-provisioner) |
 
@@ -41,11 +41,11 @@ YAML/env are never editable in the UI).
 ## API tokens
 
 Create tokens under **Agents & Tokens** in the UI or with `server.py token`. Only the SHA-256 hash is stored.
-Send them as `Authorization: Bearer cicd_…`. A token can claim runs, report events, read secrets, trigger pipelines
+Send them as `Authorization: Bearer conduit_…`. A token can claim runs, report events, read secrets, trigger pipelines
 and use the MCP endpoint. There are no scopes: treat every token like a secret with full pipeline access.
 
 The browser UI uses a session cookie (`HttpOnly`, `SameSite=Strict`); write requests additionally need the header
-`X-CICD: 1` (CSRF protection).
+`X-Conduit: 1` (CSRF protection).
 
 ## Agent protocol (overview)
 
@@ -72,12 +72,12 @@ Repositories are cloned with `git clone --depth 1 --branch <ref>`; an absolute p
 | `end` | The run and all runs it triggered are finished; the server closes the stream |
 
 Writes wake the streams immediately (no polling inside the server); idle streams get a `: keepalive` comment every
-15 seconds. Each stream holds one server thread, so they are capped (`CICD_MAX_STREAMS`, default 64); beyond that the
+15 seconds. Each stream holds one server thread, so they are capped (`CONDUIT_MAX_STREAMS`, default 64); beyond that the
 server answers 503 and the UI falls back to polling every 1.5 s. Proxies must not buffer the response (the server sends
 `X-Accel-Buffering: no`; Traefik streams by default).
 
 ```sh
-curl -N -H "Authorization: Bearer $TOKEN" https://ci.example.com/CICD/api/runs/<id>/stream
+curl -N -H "Authorization: Bearer $TOKEN" https://ci.example.com/api/runs/<id>/stream
 ```
 
 ## MCP server
@@ -86,7 +86,7 @@ The server speaks the Model Context Protocol (Streamable HTTP, JSON responses) a
 with an API token. Example for Claude Code:
 
 ```sh
-claude mcp add --transport http cicd https://ci.example.com/CICD/mcp \
+claude mcp add --transport http conduit https://ci.example.com/mcp \
   --header "Authorization: Bearer <token>"
 ```
 

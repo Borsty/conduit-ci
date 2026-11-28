@@ -1,6 +1,6 @@
-"""cicd – pipelines as Python code.
+"""conduit – pipelines as Python code.
 
-    from cicd import Pipeline
+    from conduit import Pipeline
 
     p = Pipeline("demo", image="python:3.13-slim")
 
@@ -13,7 +13,7 @@
     def deploy(ctx):
         ctx.sh("./deploy.sh", env={"TOKEN": ctx.secret("DEPLOY_TOKEN")})
 
-Run locally: ``python -m cicd run pipeline.py`` (see ``python -m cicd --help``).
+Run locally: ``python -m conduit run pipeline.py`` (see ``python -m conduit --help``).
 """
 from .pipeline import Pipeline, Step, StepFailed  # noqa: F401
 

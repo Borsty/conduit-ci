@@ -1,9 +1,9 @@
-// cicd web UI: vanilla JS, hash router, no build step. Strict CSP: no inline handlers, everything via delegation.
+// conduit web UI: vanilla JS, hash router, no build step. Strict CSP: no inline handlers, everything via delegation.
 'use strict';
 const $app = document.getElementById('app');
 const API = 'api';
 let me = null, ROLE = null, timer = null;
-let WS = localStorage.getItem('cicd.ws') || '', WSLIST = [];   // '' = all workspaces
+let WS = localStorage.getItem('conduit.ws') || '', WSLIST = [];   // '' = all workspaces
 const wsq = (pre = '?') => WS ? `${pre}ws=${encodeURIComponent(WS)}` : '';
 const wsOpts = cur => WSLIST.map(w => `<option value="${esc(w.name)}" ${w.name === (cur || 'default') ? 'selected' : ''}>${esc(w.title || w.name)}</option>`).join('');
 const ROUTE = { manual: 'Manual', button: 'Button', dark: 'Dark deployment', cd: 'CD', manuell: 'Manual', knopfdruck: 'Button' };   // old German keys of earlier runs
@@ -17,7 +17,7 @@ const st = s => `<span class="st ${esc(s)}">${esc(ST[s] || s)}</span>`;
 const COL = { success: 'var(--ok)', failed: 'var(--err)', running: 'var(--run)', starting: 'var(--run)', allowed_failure: 'var(--warn)', waiting: 'var(--warn)' };
 
 async function api(path, opt = {}) {
-  const r = await fetch(`${API}${path}`, { ...opt, headers: { 'Content-Type': 'application/json', 'X-CICD': '1', ...(opt.headers || {}) }, body: opt.body ? JSON.stringify(opt.body) : undefined });
+  const r = await fetch(`${API}${path}`, { ...opt, headers: { 'Content-Type': 'application/json', 'X-Conduit': '1', ...(opt.headers || {}) }, body: opt.body ? JSON.stringify(opt.body) : undefined });
   if (r.status === 401 && path !== '/login') { me = null; renderLogin(); throw new Error('not signed in'); }
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
   return r.status === 204 ? null : r.json();
@@ -69,7 +69,7 @@ function shell(active, inner) {
     <nav class="nav">${nav.map(([h, t, d]) => `<a href="${h}" class="${active === h ? 'on' : ''}">${ic(d)}<span class="l">${t}</span><span class="s">${SHORT[h] || t}</span></a>`).join('')}<a href="monitor.html${WS ? '#ws=' + encodeURIComponent(WS) : ''}" target="_blank" rel="noopener">${ic('M3 5h18v12H3zM8 21h8M12 17v4M7 13l3-3 2 2 4-4')}<span class="l">Build-Monitor ↗</span><span class="s">Monitor</span></a></nav>
     <div class="foot"><span title="Role ${esc(ROLE)}">${esc(me)} <span class="sub">· ${esc(ROLE)}</span></span>${me.startsWith('sso:') ? '' : '<button class="btn sm ghost" data-act="mypw">Password</button>'}<button class="btn sm ghost" data-act="logout">Sign out</button></div></aside>
     <main id="main">${inner}</main></div>`;
-  document.getElementById('wssel').addEventListener('change', e => { WS = e.target.value; localStorage.setItem('cicd.ws', WS); route(); });
+  document.getElementById('wssel').addEventListener('change', e => { WS = e.target.value; localStorage.setItem('conduit.ws', WS); route(); });
 }
 document.addEventListener('click', async e => {
   const a = e.target.closest('[data-act]'); if (!a) return;
@@ -83,13 +83,13 @@ document.addEventListener('click', async e => {
     if (act === 'trigger') { const r = await api(`/jobs/${id}/trigger`, { method: 'POST' }); location.hash = `#/runs/${r.id}`; }
     if (act === 'triggerp') triggerParams(id);
     if (act === 'approve' || act === 'reject') { await api(`/runs/${id}/approvals/${encodeURIComponent(a.dataset.step)}`, { method: 'POST', body: { ok: act === 'approve' } }); toast(act === 'approve' ? 'Approved' : 'Rejected'); if (!es) refreshRun(); }
-    if (act === 'pickws') { WS = id; localStorage.setItem('cicd.ws', WS); location.hash = '#/'; }
+    if (act === 'pickws') { WS = id; localStorage.setItem('conduit.ws', WS); location.hash = '#/'; }
     if (act === 'newws') editWs();
     if (act === 'editws') editWs(WSLIST.find(w => w.name === id));
-    if (act === 'delws' && confirm(`Delete workspace ${id}? Its secrets are deleted too, its clusters move to default.`)) { await api(`/workspaces/${id}`, { method: 'DELETE' }); if (WS === id) { WS = ''; localStorage.setItem('cicd.ws', ''); } await loadWs(); route(); }
+    if (act === 'delws' && confirm(`Delete workspace ${id}? Its secrets are deleted too, its clusters move to default.`)) { await api(`/workspaces/${id}`, { method: 'DELETE' }); if (WS === id) { WS = ''; localStorage.setItem('conduit.ws', ''); } await loadWs(); route(); }
     if (act === 'newjob') newJob();
     if (act === 'editjob') editJob(id);
-    if (act === 'groupby') { view.group = id; localStorage.setItem('cicd.group', id); drawPipelines(); }
+    if (act === 'groupby') { view.group = id; localStorage.setItem('conduit.group', id); drawPipelines(); }
     if (act === 'tagfilter') { view.tag = view.tag === id ? '' : id; drawPipelines(); }
     if (act === 'deljob' && confirm('Delete job? Its runs are kept.')) { await api(`/jobs/${id}`, { method: 'DELETE' }); route(); }
     if (act === 'cancel') { await api(`/runs/${id}/cancel`, { method: 'POST' }); route(); }
@@ -109,7 +109,7 @@ document.addEventListener('click', async e => {
 document.addEventListener('click', e => { const r = e.target.closest('tr[data-go], [data-go]:not(a)'); if (r && !e.target.closest('[data-act]')) location.hash = r.dataset.go; });
 
 // ---------- Pipelines (folders, tags, grouping) ----------
-const view = { group: localStorage.getItem('cicd.group') || 'folder', tag: '', q: '' };
+const view = { group: localStorage.getItem('conduit.group') || 'folder', tag: '', q: '' };
 const NOFOLDER = '(no folder)';
 let pipeData = null;
 async function viewPipelines() {
@@ -145,7 +145,7 @@ function drawPipelines() {
   const summary = list => { const c = {}; for (const i of list) { const s = i.rs[0]?.status; if (s) c[s] = (c[s] || 0) + 1; } return Object.entries(c).map(([s, k]) => `<span class="dot" style="--c:${COL[s] || 'var(--dim)'}" title="${esc(ST[s] || s)}">${k}</span>`).join(''); };
   const grid = list => `<div class="grid g2">${list.map(card).join('')}</div>`;
   const section = (key, title, list, inner, depth = 0) => {
-    const closed = localStorage.getItem('cicd.closed.' + key) === '1';
+    const closed = localStorage.getItem('conduit.closed.' + key) === '1';
     return `<details class="grp" data-key="${esc(key)}" ${closed ? '' : 'open'} style="--d:${depth}"><summary><span class="gt">${title}</span><span class="sub">${list.length}</span>${summary(list)}</summary>${inner}</details>`;
   };
   let body;
@@ -170,10 +170,10 @@ function drawPipelines() {
       <input type="search" id="pq" placeholder="Search …" value="${esc(view.q)}" aria-label="Search pipelines">
       ${allTags.length ? `<div class="tags">${allTags.map(t => tagChip(t, t === view.tag)).join('')}${view.tag ? `<button class="tag clr" data-act="tagfilter" data-id="">× Filter</button>` : ''}</div>` : ''}</div>
       ${shown.length ? body : '<div class="card empty">Nothing found.</div>'}`
-      : `<div class="card empty">Nothing here yet. Create a job or report a local run:<br><br><code>python -m cicd run --report</code></div>`}`;
+      : `<div class="card empty">Nothing here yet. Create a job or report a local run:<br><br><code>python -m conduit run --report</code></div>`}`;
   const pq = document.getElementById('pq');
   if (pq) pq.addEventListener('input', () => { view.q = pq.value; const pos = pq.selectionStart; drawPipelines(); const n = document.getElementById('pq'); n.focus(); n.setSelectionRange(pos, pos); });
-  document.querySelectorAll('details.grp').forEach(d => d.addEventListener('toggle', () => localStorage.setItem('cicd.closed.' + d.dataset.key, d.open ? '0' : '1')));
+  document.querySelectorAll('details.grp').forEach(d => d.addEventListener('toggle', () => localStorage.setItem('conduit.closed.' + d.dataset.key, d.open ? '0' : '1')));
 }
 function jobForm(j = {}) {
   const folders = [...new Set((pipeData?.jobs || []).map(x => x.folder).filter(Boolean))].sort();
@@ -208,7 +208,7 @@ function triggerParams(id) {
 }
 
 // ---------- Workspaces ----------
-async function loadWs() { WSLIST = await api('/workspaces'); if (WS && !WSLIST.some(w => w.name === WS)) { WS = ''; localStorage.setItem('cicd.ws', ''); } }
+async function loadWs() { WSLIST = await api('/workspaces'); if (WS && !WSLIST.some(w => w.name === WS)) { WS = ''; localStorage.setItem('conduit.ws', ''); } }
 async function viewWs() {
   shell('#/ws', '<div class="empty">loading …</div>');
   await loadWs();
@@ -357,19 +357,19 @@ async function viewAgents() {
       <a class="btn" href="monitor.html" target="_blank" rel="noopener">Open ↗</a><button class="btn pri" data-act="monkey">Create monitor link</button><button class="btn ghost danger" data-act="delmonkey">Revoke</button></div><div class="card" style="padding:4px 8px">${rows.length ? `<table><thead><tr><th>Token</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.name)}</b></td><td>${ago(r.created)}</td><td>${ago(r.last_used)}</td><td style="text-align:right"><button class="btn sm ghost danger" data-act="deltoken" data-id="${esc(r.name)}">Revoke</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">No tokens.</div>'}</div>
     <div class="card"><h2>Connect a machine</h2><p class="sub">A token works for local runs (report + secrets) and for agents that pick up jobs.</p>
 <pre class="code"><span class="sx-c"># once</span>
-pip install ./sdk            <span class="sx-c"># or PYTHONPATH=…/cicd/sdk</span>
-python -m cicd login ${esc(origin)} &lt;token&gt;
+pip install ./sdk            <span class="sx-c"># or PYTHONPATH=…/conduit/sdk</span>
+python -m conduit login ${esc(origin)} &lt;token&gt;
 
 <span class="sx-c"># pipeline locally, secrets from the server</span>
-python -m cicd run pipeline.py
+python -m conduit run pipeline.py
 <span class="sx-c"># … and show it in the UI</span>
-python -m cicd run --report
+python -m conduit run --report
 <span class="sx-c"># only some steps</span>
-python -m cicd run -s test -s lint
+python -m conduit run -s test -s lint
 <span class="sx-c"># as an agent for jobs from the UI</span>
-python -m cicd agent
+python -m conduit agent
 <span class="sx-c"># … and also report Nomad state (Deployments page)</span>
-python -m cicd agent --nomad</pre></div></div>`;
+python -m conduit agent --nomad</pre></div></div>`;
 }
 async function monitorKey() {
   if (!confirm('Create a new monitor link? Any old link stops working.')) return;
@@ -390,7 +390,7 @@ function newToken() {
 // ---------- Docs ----------
 function viewDocs() {
   shell('#/docs', `<div class="head"><h1>Pipeline script</h1><span class="sub">A <code>pipeline.py</code> in the repository, plain Python</span></div>
-  <div class="grid g2"><div class="card"><h2>Example</h2><pre class="code"><span class="sx-k">from</span> cicd <span class="sx-k">import</span> Pipeline
+  <div class="grid g2"><div class="card"><h2>Example</h2><pre class="code"><span class="sx-k">from</span> conduit <span class="sx-k">import</span> Pipeline
 
 p = Pipeline(<span class="sx-s">"app"</span>, image=<span class="sx-s">"python:3.13-slim"</span>)
 
@@ -416,7 +416,7 @@ p = Pipeline(<span class="sx-s">"app"</span>, image=<span class="sx-s">"python:3
     <tr><td><code>kit.snyk(ctx, mode, threshold)</code></td><td>Snyk scan: <code>test</code> (dependencies, image <code>kit.SNYK_MAVEN_IMAGE</code> or similar), <code>code</code>, <code>container</code>, <code>iac</code>; Secret <code>SNYK_TOKEN</code>, findings as widgets, fails from <code>threshold</code> up</td></tr>
     <tr><td><code>Pipeline(…, parallel=4)</code></td><td>Maximum number of concurrent steps, <code>1</code> = one after another</td></tr>
     <tr><td><code>ctx.sh(cmd, env, check)</code></td><td>Command in the container, workspace at <code>/workspace</code></td></tr>
-    <tr><td><code>ctx.secret(name)</code></td><td><code>CICD_SECRET_NAME</code> or from the server; masked in the log</td></tr>
+    <tr><td><code>ctx.secret(name)</code></td><td><code>CONDUIT_SECRET_NAME</code> or from the server; masked in the log</td></tr>
     <tr><td><code>ctx.vars</code></td><td>Pass values between steps</td></tr>
     <tr><td><code>ctx.local</code></td><td>True for local runs without a server</td></tr>
     <tr><td><code>ctx.ui.badge / metric / progress</code></td><td>Metrics in the run view (<code>tone</code>: ok, warn, err, info)</td></tr>
@@ -426,7 +426,7 @@ p = Pipeline(<span class="sx-s">"app"</span>, image=<span class="sx-s">"python:3
     <tr><td><code>ctx.docker_build(tag, context, dockerfile)</code></td><td>Build an image from the workspace</td></tr>
     <tr><td><code>ctx.service(name, image, env, port, wait_http, wait_log)</code></td><td>Helper container (app under test, database) in the run's network, reachable as <code>http://name:port</code>; removed at the end, its logs go into the run</td></tr>
   </table></div>
-  <div class="card" style="grid-column:1/-1"><h2>Java / Spring Boot / Nomad / Apidog</h2><pre class="code"><span class="sx-k">from</span> cicd <span class="sx-k">import</span> Pipeline, kit
+  <div class="card" style="grid-column:1/-1"><h2>Java / Spring Boot / Nomad / Apidog</h2><pre class="code"><span class="sx-k">from</span> conduit <span class="sx-k">import</span> Pipeline, kit
 
 p = Pipeline(<span class="sx-s">"customer-api"</span>, image=kit.MAVEN_IMAGE, caches={<span class="sx-s">"m2"</span>: <span class="sx-s">"/root/.m2"</span>})
 
@@ -475,7 +475,7 @@ function clusterCard(c, now) {
     <span class="sub">${c.reported ? `as of ${ago(c.reported)} · ${esc(c.reporter)}` : ''} · Secrets <code>${esc(c.addr_secret)}</code>${c.token_secret ? ` / <code>${esc(c.token_secret)}</code>` : ' · no ACL token'}</span><span class="sp"></span>
     <button class="btn sm ghost" data-act="editcluster" data-c="${esc(JSON.stringify({ name: c.name, addr_secret: c.addr_secret, token_secret: c.token_secret, workspace: c.workspace }))}">Edit</button>
     <button class="btn sm ghost danger" data-act="delcluster" data-id="${esc(c.name)}">Remove</button></div>`;
-  const hint = !c.reported ? `<p class="sub">An agent running <code>python -m cicd agent --nomad</code> reports the state (it needs network access to Nomad and reads both secrets).</p>`
+  const hint = !c.reported ? `<p class="sub">An agent running <code>python -m conduit agent --nomad</code> reports the state (it needs network access to Nomad and reads both secrets).</p>`
     : s && !s.ok ? `<p class="err" style="margin:8px 0 0">${esc(s.error)}</p>` : '';
   const rows = jobs.map(j => {
     const d = ci[`${j.namespace}/${j.id}`], dep = j.deployment;
@@ -488,7 +488,7 @@ function clusterCard(c, now) {
   }).join('');
   const nOther = jobs.filter(j => !j.tracked).length;
   return `<div class="card deploy${stale && c.reported ? ' stale' : ''}">${head}${hint}${jobs.length ? `<div class="tw"><table class="djobs"><thead><tr><th>Job</th><th>Status</th><th>Rollout</th><th>Allocations</th><th>Image</th><th>Last CI deploy</th></tr></thead><tbody>${rows}</tbody></table></div>
-    ${nOther ? `<p class="sub" style="margin:6px 0 0">${nOther} more jobs in the cluster (grey), not deployed through cicd.</p>` : ''}` : c.deploys.length && !c.reported ? `<table class="djobs"><tbody>${c.deploys.map(d => `<tr><td><b>${esc(d.job)}</b></td><td class="mono">${esc(d.image || '')}</td><td><a href="#/runs/${d.run}">${esc(d.pipeline)} #${d.number}</a> <span class="sub">${ago(d.t)}</span></td></tr>`).join('')}</tbody></table>` : ''}</div>`;
+    ${nOther ? `<p class="sub" style="margin:6px 0 0">${nOther} more jobs in the cluster (grey), not deployed through conduit.</p>` : ''}` : c.deploys.length && !c.reported ? `<table class="djobs"><tbody>${c.deploys.map(d => `<tr><td><b>${esc(d.job)}</b></td><td class="mono">${esc(d.image || '')}</td><td><a href="#/runs/${d.run}">${esc(d.pipeline)} #${d.number}</a> <span class="sub">${ago(d.t)}</span></td></tr>`).join('')}</tbody></table>` : ''}</div>`;
 }
 async function refreshDeploy() {
   const v = await api('/deployments' + wsq()), main = document.getElementById('main');

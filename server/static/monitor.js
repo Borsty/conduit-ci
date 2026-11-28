@@ -1,8 +1,8 @@
 // Build monitor: shows every pipeline flagged in the UI. Access via login cookie or a monitor key
 // in the URL fragment (monitor.html#key=mon_…); the fragment never reaches the server, only the X-Monitor-Key header.
 'use strict';
-const key = new URLSearchParams(location.hash.slice(1)).get('key') || localStorage.getItem('cicd-monitor-key') || '';
-if (key) localStorage.setItem('cicd-monitor-key', key);
+const key = new URLSearchParams(location.hash.slice(1)).get('key') || localStorage.getItem('conduit-monitor-key') || '';
+if (key) localStorage.setItem('conduit-monitor-key', key);
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ST = { success: 'succeeded', failed: 'failed', running: 'running', starting: 'starting', queued: 'queued', cancelled: 'cancelled', waiting: 'awaiting approval' };

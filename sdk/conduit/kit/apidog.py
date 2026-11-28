@@ -42,11 +42,11 @@ def apidog(ctx, scenario: str | None = None, folder: str | None = None, environm
 def _fake_apidog(ctx, cases, base_url, out, check) -> dict:
     """Copies fake_apidog.py into the workspace and runs it in the Python image in the run network (reaches ``http://app:8080``)."""
     ctx.ui.badge("Apidog", "FAKE: own HTTP checks instead of the Apidog CLI", tone="warn")
-    dst = os.path.join(ctx.workspace, ".cicd", "fake_apidog.py")
+    dst = os.path.join(ctx.workspace, ".conduit", "fake_apidog.py")
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     with open(os.path.join(os.path.dirname(__file__), "fake_apidog.py"), encoding="utf-8") as src, open(dst, "w") as f:
         f.write(src.read())
-    rc = ctx.sh(f"python .cicd/fake_apidog.py {shlex.quote(cases)} {shlex.quote(base_url)} {shlex.quote(out)}",
+    rc = ctx.sh(f"python .conduit/fake_apidog.py {shlex.quote(cases)} {shlex.quote(base_url)} {shlex.quote(out)}",
                 check=False, image=PYTHON_IMAGE)
     res = junit(ctx, f"{out}/**/*.xml", "Apidog (FAKE)")
     if rc and check:

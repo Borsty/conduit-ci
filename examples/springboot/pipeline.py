@@ -6,11 +6,11 @@ reaches it at ``http://app:8080``. After the run all containers and the network 
 
 In parallel, Snyk checks the Maven dependencies, the code and the built image.
 
-Needs secrets: SNYK_TOKEN, APIDOG_ACCESS_TOKEN, NOMAD_ADDR, NOMAD_TOKEN (locally e.g. as CICD_SECRET_NOMAD_ADDR).
+Needs secrets: SNYK_TOKEN, APIDOG_ACCESS_TOKEN, NOMAD_ADDR, NOMAD_TOKEN (locally e.g. as CONDUIT_SECRET_NOMAD_ADDR).
 The scenario/environment IDs below are placeholders.
 """
-from cicd import Pipeline
-from cicd import kit
+from conduit import Pipeline
+from conduit import kit
 
 p = Pipeline("demo-service", image=kit.MAVEN_IMAGE, caches={"m2": "/root/.m2"})
 

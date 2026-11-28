@@ -1,0 +1,8 @@
+# Built-in defaults of the server image (/etc/conduit/conduit.yaml). Replace by mounting your own file there,
+# or set CONDUIT_CONFIG; single keys can be overridden with environment variables.
+server:
+  port: 8000
+  base_path: ""
+  data_dir: /data
+security:
+  master_key_file: /run/conduit/master.key

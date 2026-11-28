@@ -1,14 +1,14 @@
 """Optional OIDC login (e.g. Keycloak): authorization code flow with PKCE, stdlib only.
 
-Active when CICD_OIDC_ISSUER and CICD_OIDC_CLIENT_ID are set:
-  CICD_OIDC_ISSUER          z. B. https://sso.example.de/realms/home
-  CICD_OIDC_CLIENT_ID       client in Keycloak (confidential or public)
-  CICD_OIDC_CLIENT_SECRET_FILE / CICD_OIDC_CLIENT_SECRET   client secret (file preferred; omit for public)
-  CICD_OIDC_ALLOWED         optional: comma-separated groups/roles, the user must have one of them
+Active when CONDUIT_OIDC_ISSUER and CONDUIT_OIDC_CLIENT_ID are set:
+  CONDUIT_OIDC_ISSUER          z. B. https://sso.example.de/realms/home
+  CONDUIT_OIDC_CLIENT_ID       client in Keycloak (confidential or public)
+  CONDUIT_OIDC_CLIENT_SECRET_FILE / CONDUIT_OIDC_CLIENT_SECRET   client secret (file preferred; omit for public)
+  CONDUIT_OIDC_ALLOWED         optional: comma-separated groups/roles, the user must have one of them
                             (Claims groups, realm_access.roles, resource_access.<client>.roles)
-  CICD_OIDC_LABEL           button text (default "Keycloak")
-  CICD_PUBLIC_URL           public base URL without BASE, e.g. https://example.com (otherwise from Host/X-Forwarded-Proto)
-  CICD_OIDC_PASSWORD_LOGIN=0  disable the local password login
+  CONDUIT_OIDC_LABEL           button text (default "Keycloak")
+  CONDUIT_PUBLIC_URL           public base URL without BASE, e.g. https://example.com (otherwise from Host/X-Forwarded-Proto)
+  CONDUIT_OIDC_PASSWORD_LOGIN=0  disable the local password login
 
 The ID token comes straight from the token endpoint over TLS; per OIDC Core 3.1.3.7 the client may then
 skip the signature check. iss, aud/azp, exp and nonce are checked.
@@ -27,12 +27,12 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-ISSUER = os.environ.get("CICD_OIDC_ISSUER", "").rstrip("/")
-CLIENT_ID = os.environ.get("CICD_OIDC_CLIENT_ID", "")
-LABEL = os.environ.get("CICD_OIDC_LABEL", "Keycloak")
-ALLOWED = {x.strip() for x in os.environ.get("CICD_OIDC_ALLOWED", "").split(",") if x.strip()}
-PUBLIC_URL = os.environ.get("CICD_PUBLIC_URL", "").rstrip("/")
-PASSWORD_LOGIN = os.environ.get("CICD_OIDC_PASSWORD_LOGIN", "1") != "0" or not (ISSUER and CLIENT_ID)
+ISSUER = os.environ.get("CONDUIT_OIDC_ISSUER", "").rstrip("/")
+CLIENT_ID = os.environ.get("CONDUIT_OIDC_CLIENT_ID", "")
+LABEL = os.environ.get("CONDUIT_OIDC_LABEL", "Keycloak")
+ALLOWED = {x.strip() for x in os.environ.get("CONDUIT_OIDC_ALLOWED", "").split(",") if x.strip()}
+PUBLIC_URL = os.environ.get("CONDUIT_PUBLIC_URL", "").rstrip("/")
+PASSWORD_LOGIN = os.environ.get("CONDUIT_OIDC_PASSWORD_LOGIN", "1") != "0" or not (ISSUER and CLIENT_ID)
 ENABLED = bool(ISSUER and CLIENT_ID)
 STATE_TTL = 600
 
@@ -42,10 +42,10 @@ _lock = threading.Lock()
 
 
 def client_secret() -> str:
-    f = os.environ.get("CICD_OIDC_CLIENT_SECRET_FILE")
+    f = os.environ.get("CONDUIT_OIDC_CLIENT_SECRET_FILE")
     if f:
         return Path(f).read_text().strip()
-    return os.environ.get("CICD_OIDC_CLIENT_SECRET", "")
+    return os.environ.get("CONDUIT_OIDC_CLIENT_SECRET", "")
 
 
 def _get_json(url, data=None, headers=None):

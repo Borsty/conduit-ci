@@ -7,8 +7,8 @@ that into termination, so idle agents cost nothing.
 
 Options (``--opt key=value``): ``ami`` (required), ``instance_type`` (default ``t3.large``), ``subnet``,
 ``security_group``, ``key_name``, ``instance_profile`` (role with ``ssm:GetParameter`` on ``token_param``),
-``token_param`` (default ``/cicd/agent-token``, SecureString), ``region``, ``spot`` (default ``1``),
-``sdk_dir`` (default ``/opt/cicd/sdk``), ``tag`` (default ``cicd-agent``), plus ``idle``/``parallel`` of every provider.
+``token_param`` (default ``/conduit/agent-token``, SecureString), ``region``, ``spot`` (default ``1``),
+``sdk_dir`` (default ``/opt/conduit/sdk``), ``tag`` (default ``conduit-agent``), plus ``idle``/``parallel`` of every provider.
 Status 2026-11-28: **not tested against AWS**; only the generated CLI calls are checked offline.
 """
 from __future__ import annotations
@@ -37,22 +37,22 @@ class Ec2Provider(Provider):
 
     @property
     def tag(self) -> str:
-        return self.options.get("tag", "cicd-agent")
+        return self.options.get("tag", "conduit-agent")
 
     def alive(self) -> int:
-        res = self._aws("describe-instances", "--filters", f"Name=tag:cicd,Values={self.tag}",
+        res = self._aws("describe-instances", "--filters", f"Name=tag:conduit,Values={self.tag}",
                         "Name=instance-state-name,Values=pending,running")
         return sum(len(r["Instances"]) for r in res.get("Reservations", []))
 
     def user_data(self) -> str:
         o = self.options
-        param, sdk = o.get("token_param", "/cicd/agent-token"), o.get("sdk_dir", "/opt/cicd/sdk")
+        param, sdk = o.get("token_param", "/conduit/agent-token"), o.get("sdk_dir", "/opt/conduit/sdk")
         region = f" --region {shlex.quote(o['region'])}" if o.get("region") else ""
         agent = " ".join(shlex.quote(a) for a in ["python3", *self.agent_command()[1:]])
         return "\n".join([
             "#!/bin/bash",
             "trap 'shutdown -h now' EXIT",   # always end the instance, also when the agent fails
-            f"export CICD_TOKEN=$(aws ssm get-parameter --with-decryption --name {shlex.quote(param)}{region} "
+            f"export CONDUIT_TOKEN=$(aws ssm get-parameter --with-decryption --name {shlex.quote(param)}{region} "
             "--query Parameter.Value --output text)",
             f"cd /tmp && PYTHONPATH={shlex.quote(sdk)} {agent}",
             ""])
@@ -62,7 +62,7 @@ class Ec2Provider(Provider):
         args = ["run-instances", "--image-id", o["ami"], "--instance-type", o.get("instance_type", "t3.large"),
                 "--count", str(count), "--user-data", self.user_data(),
                 "--instance-initiated-shutdown-behavior", "terminate",
-                "--tag-specifications", f"ResourceType=instance,Tags=[{{Key=cicd,Value={self.tag}}},"
+                "--tag-specifications", f"ResourceType=instance,Tags=[{{Key=conduit,Value={self.tag}}},"
                                         f"{{Key=Name,Value={self.tag}}}]"]
         if str(o.get("spot", "1")).lower() in ("1", "true", "yes"):
             args += ["--instance-market-options",

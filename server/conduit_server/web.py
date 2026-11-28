@@ -1,6 +1,6 @@
 """HTTP layer: a declarative router, the request object and the handler that ties them together.
 
-Routes live in ``conduit.api.*`` and are registered with ``@route(method, pattern, ...)``. A route function gets a
+Routes live in ``conduit_server.api.*`` and are registered with ``@route(method, pattern, ...)``. A route function gets a
 ``Request`` plus the named groups of its pattern and returns the response body (200, JSON), ``None`` (204), a
 ``Reply`` (any status and headers) or a ``Stream`` (Server-Sent Events).
 
@@ -105,10 +105,10 @@ class Request:
         return accounts.token_name(a[7:].strip()) if a.startswith("Bearer ") else None
 
     def authenticate(self) -> bool:
-        """Session cookie or API token. Cookie writes need the header X-CICD: 1 (CSRF protection)."""
+        """Session cookie or API token. Cookie writes need the header X-Conduit: 1 (CSRF protection)."""
         user = self.session_user()
         if user and accounts.role_of(user):
-            if self.method != "GET" and self.headers.get("X-CICD") != "1":
+            if self.method != "GET" and self.headers.get("X-Conduit") != "1":
                 return False
             self.kind, self.name, self.role = "user", user, accounts.role_of(user)
             return True
@@ -148,7 +148,7 @@ def dispatch(req: Request, path: str):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "cicd"
+    server_version = "conduit"
     sys_version = ""
     stream_slots = threading.BoundedSemaphore(MAX_STREAMS)
     mcp = None   # set by conduit.api (avoids an import cycle)
