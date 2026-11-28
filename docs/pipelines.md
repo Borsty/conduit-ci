@@ -140,7 +140,7 @@ See `examples/shop/` for a complete two-service setup.
 runs `nomad job plan` and `nomad job run` in a container and records the deployment. The **Deployments** page shows
 built images, deployments, and per cluster the live job status, rollout and allocations. The live data comes from an
 agent started with `--nomad` (the server itself does not talk to Nomad); the cluster's address and token are read
-from the secrets named on the cluster.
+from the secrets named on the cluster. Which Nomad ACL policy the token needs: [Deployment](deployment.md#nomad-with-acls).
 
 ## The kit
 

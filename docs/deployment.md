@@ -147,7 +147,30 @@ repository's https URL, branch `main`, file `deploy/conduit.pipeline.py` and **W
 the branch every `CONDUIT_POLL_INTERVAL` seconds (default 120, smart-HTTP ref lookup, no git binary or webhook needed)
 and queues a run for each new commit. The run builds `conduit-server:<commit>` on an agent that shares the Docker
 daemon with the Nomad client, rolls it out as above and fails unless the public `/api/health` reports the new version.
-It needs the secret `NOMAD_ADDR`; `host` defaults to the server the agent talks to.
+It needs the secrets `NOMAD_ADDR` and `NOMAD_TOKEN` (see below); `host` defaults to the server the agent talks to.
+
+### Nomad with ACLs
+
+Conduit never needs a management token. Create a policy and a token per purpose
+([`deploy/nomad/acl/`](../deploy/nomad/acl/)):
+
+```sh
+nomad acl policy apply -description "Conduit deploys" conduit-deploy deploy/nomad/acl/conduit-deploy.policy.hcl
+nomad acl token create -name conduit -policy conduit-deploy      # SecretID -> Conduit secret NOMAD_TOKEN
+```
+
+| Policy | Rules | For |
+|---|---|---|
+| `conduit-deploy` | `namespace "*"` write, `host_volume "*"` write | pipelines using `kit.nomad_deploy`, also covers the `--nomad` watcher |
+| `conduit-watch` | `namespace "*"` read | an agent that only reports live status |
+
+Store the token as secret `NOMAD_TOKEN` (globally or per workspace) and set it as the cluster's token secret on the
+Deployments page, so the watcher uses it too. Without `host_volume` write, jobs that mount a host volume (like
+`conduit-server.nomad.hcl`) are refused with *403 Permission denied*. For a cluster **without** ACLs pass
+`token_secret=None`: Nomad rejects any token that is not a UUID even then.
+
+Traefik's Nomad provider needs a read token as well (`--providers.nomad.endpoint.token=…`; if Traefik gets its static
+config from CLI flags, the matching environment variable is ignored).
 
 ### Health
 

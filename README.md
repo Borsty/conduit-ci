@@ -87,7 +87,7 @@ agents on demand (Docker containers, EC2 Spot instances or your own provider) th
 |---|---|
 | `server/` | `server.py` (CLI), package `conduit_server/` (store, vault, accounts, runs, views, web router, `api/` routes per area, MCP, OIDC), web UI (`static/`), Dockerfile |
 | `sdk/conduit/` | Python SDK and CLI (standard library only): DSL, runner, agent, agent provisioner (`provision/`), kit |
-| `deploy/` | Example config (`conduit.example.yaml`), Nomad jobs (`nomad/conduit.nomad.hcl` server + agent, `nomad/conduit-server.nomad.hcl` server only) and Conduit's own self-deploy pipeline (`conduit.pipeline.py`) |
+| `deploy/` | Example config (`conduit.example.yaml`), Nomad ACL policies (`nomad/acl/`), Nomad jobs (`nomad/conduit.nomad.hcl` server + agent, `nomad/conduit-server.nomad.hcl` server only) and Conduit's own self-deploy pipeline (`conduit.pipeline.py`) |
 | `examples/` | Example pipelines: basics, Spring Boot, Nomad demo, a two-service shop with a release pipeline |
 
 ## Security notes
@@ -95,6 +95,7 @@ agents on demand (Docker containers, EC2 Spot instances or your own provider) th
 - An agent with the Docker socket is **root on its host**. Run only pipelines you trust, ideally on a dedicated machine.
 - Users have a global role (admin, dev, viewer). Every API token can read every secret (no scopes yet).
 - Put the server behind HTTPS; cookies are `Secure` unless `insecure_cookie` is set.
+- Give Conduit a scoped Nomad token, never a management token ([policies](docs/deployment.md#nomad-with-acls)).
 
 ## Status
 
