@@ -90,6 +90,19 @@ python -m cicd run --report                     # Run erscheint in der UI, Secre
 python -m cicd agent                            # holt Jobs ab, die in der UI gestartet werden
 ```
 
+## Komplett in Docker (Server + Agent)
+
+```sh
+docker compose up -d --build
+docker compose exec -T server python server.py adduser admin   # Passwort über stdin
+# UI: http://localhost:8000/CICD/   (Port: CICD_PORT=…, Agent-Parallelität: CICD_PARALLEL=…)
+```
+
+- Beim ersten Start legt der Server den Master-Schlüssel und ein Agent-Token im Volume `keys` an (`CICD_CREATE_KEY=1`, `CICD_AGENT_TOKEN_FILE`); der Agent liest das Token über `CICD_TOKEN_FILE`. **Volume `keys` sichern**, ohne den Schlüssel sind die Secrets verloren.
+- Der Agent startet die Steps über den Docker-Socket des Hosts als Geschwister-Container. Seine Arbeitsverzeichnisse liegen unter `/var/lib/cicd-work`, auf Host und im Container unter demselben Pfad, damit die `-v <workspace>:/workspace`-Mounts auf dem Host auflösen.
+- Repos: Git-URLs, oder lokale Pfade unter `/repos/examples/…` (`./examples` ist read-only gemountet; weitere Verzeichnisse in `docker-compose.yml` ergänzen).
+- Wer den Socket mountet, gibt dem Agent Root auf dem Host: nur vertrauenswürdige Pipelines.
+
 ## Server
 
 ```bash

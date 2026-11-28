@@ -1,0 +1,39 @@
+# CI/CD komplett in Docker: Server + ein Build-Agent.
+#   docker compose up -d --build
+#   docker compose exec -T server python server.py adduser admin    # Passwort über stdin
+#   UI: http://localhost:8000/CICD/
+# Master-Schlüssel und Agent-Token legt der Server beim ersten Start selbst an (Volume "keys", sichern!).
+services:
+  server:
+    build: ./server
+    image: sjandt-cicd
+    ports: ["${CICD_PORT:-8000}:8000"]
+    environment:
+      CICD_MASTER_KEY_FILE: /keys/master.key
+      CICD_CREATE_KEY: "1"
+      CICD_AGENT_TOKEN_FILE: /keys/agent.token
+    volumes:
+      - data:/data
+      - keys:/keys
+    restart: unless-stopped
+
+  agent:
+    build: ./sdk
+    image: sjandt-cicd-agent
+    command: ["--server", "http://server:8000/CICD", "--parallel", "${CICD_PARALLEL:-2}"]
+    environment:
+      CICD_TOKEN_FILE: /keys/agent.token
+      # Arbeitsverzeichnisse liegen auf dem Host unter demselben Pfad wie im Container,
+      # damit die Bind-Mounts der Step-Container (-v <workspace>:/workspace) auf dem Host auflösen.
+      TMPDIR: /var/lib/cicd-work
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/lib/cicd-work:/var/lib/cicd-work
+      - keys:/keys:ro
+      - ./examples:/repos/examples:ro      # lokale Repos für Jobs (Repo-Pfad /repos/examples/...); sonst Git-URLs
+    depends_on: [server]
+    restart: unless-stopped
+
+volumes:
+  data:
+  keys:

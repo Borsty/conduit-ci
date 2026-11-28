@@ -92,13 +92,13 @@ def master_key() -> "AESGCM":
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
         path = Path(KEY_FILE) if KEY_FILE else DATA / "master.key"
         if not path.exists():
-            if KEY_FILE:
+            if KEY_FILE and os.environ.get("CICD_CREATE_KEY") != "1":
                 sys.exit(f"Master-Schlüssel fehlt: {path} (anlegen: python3 -c 'import secrets;print(secrets.token_hex(32))')")
-            DATA.mkdir(parents=True, exist_ok=True)
+            path.parent.mkdir(parents=True, exist_ok=True)
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             os.write(fd, (secrets.token_hex(32) + "\n").encode())
             os.close(fd)
-            print(f"WARNUNG: neuer Master-Schlüssel {path} neben der DB (nur für Entwicklung)", file=sys.stderr)
+            print(f"WARNUNG: neuer Master-Schlüssel {path}, sichern (ohne ihn sind die Secrets verloren)", file=sys.stderr)
         _aes = AESGCM(load_key(path))
     return _aes
 
@@ -234,6 +234,19 @@ def new_token(name: str) -> str:
         db().execute("INSERT INTO tokens VALUES (?,?,?,NULL)", (tok_hash(t), name, time.time()))
         db().commit()
     return t
+
+
+def bootstrap_agent_token():
+    """Docker Compose: legt beim ersten Start ein Agent-Token an und schreibt es in $CICD_AGENT_TOKEN_FILE
+    (gemeinsames Volume mit dem Agent-Container). Existiert die Datei, passiert nichts."""
+    path = os.environ.get("CICD_AGENT_TOKEN_FILE")
+    if not path or Path(path).exists():
+        return
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    os.write(fd, (new_token("agent-docker") + "\n").encode())
+    os.close(fd)
+    print(f"Agent-Token angelegt: {path} (Name agent-docker)", flush=True)
 
 
 def write(sql, args=()):
@@ -791,6 +804,7 @@ def main(argv):
     if cmd == "serve":
         master_key()
         migrate_secrets()
+        bootstrap_agent_token()
         port = int(os.environ.get("PORT", 8000))
         srv = ThreadingHTTPServer(("0.0.0.0", port), Handler)
         srv.daemon_threads = True

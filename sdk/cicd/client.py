@@ -19,6 +19,8 @@ class Client:
         cfg = json.loads(CONFIG.read_text()) if CONFIG.exists() else {}
         server = server or os.environ.get("CICD_SERVER") or cfg.get("server")
         token = token or os.environ.get("CICD_TOKEN") or cfg.get("token")
+        if not token and os.environ.get("CICD_TOKEN_FILE") and Path(os.environ["CICD_TOKEN_FILE"]).exists():
+            token = Path(os.environ["CICD_TOKEN_FILE"]).read_text().strip()   # Docker Compose: vom Server angelegt
         return cls(server, token) if server and token else None
 
     def _req(self, method, path, body=None):
