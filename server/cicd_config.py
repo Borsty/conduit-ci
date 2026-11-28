@@ -1,0 +1,91 @@
+"""Static configuration from YAML, overridden by environment variables.
+
+Order (highest first): environment variable > YAML file > built-in default.
+The file is read from $CICD_CONFIG, else /etc/cicd/cicd.yaml if it exists. Every YAML key maps to exactly one
+environment variable (table KEYS); the loader only fills variables that are not already set, so the rest of
+the server keeps reading os.environ. Unknown keys are an error (typos must not be silently ignored).
+Secrets do not belong in the file: use the *_file keys.
+"""
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+DEFAULT_PATH = "/etc/cicd/cicd.yaml"
+
+# YAML path -> (environment variable, default shown by `server.py config`)
+KEYS = {
+    "server.port": ("PORT", "8000"),
+    "server.base_path": ("CICD_BASE", "/CICD"),
+    "server.public_url": ("CICD_PUBLIC_URL", ""),
+    "server.data_dir": ("CICD_DATA", "./data"),
+    "server.insecure_cookie": ("CICD_INSECURE_COOKIE", "0"),
+    "security.master_key_file": ("CICD_MASTER_KEY_FILE", "<data_dir>/master.key"),
+    "security.create_master_key": ("CICD_CREATE_KEY", "0"),
+    "security.agent_token_file": ("CICD_AGENT_TOKEN_FILE", ""),
+    "oidc.issuer": ("CICD_OIDC_ISSUER", ""),
+    "oidc.client_id": ("CICD_OIDC_CLIENT_ID", ""),
+    "oidc.client_secret_file": ("CICD_OIDC_CLIENT_SECRET_FILE", ""),
+    "oidc.allowed": ("CICD_OIDC_ALLOWED", ""),
+    "oidc.label": ("CICD_OIDC_LABEL", "Keycloak"),
+    "oidc.password_login": ("CICD_OIDC_PASSWORD_LOGIN", "1"),
+}
+
+source: dict[str, str] = {}   # env name -> "env" | "file" (for `server.py config`)
+
+
+def _flatten(d, prefix=""):
+    for k, v in d.items():
+        key = f"{prefix}{k}"
+        if isinstance(v, dict):
+            yield from _flatten(v, key + ".")
+        else:
+            yield key, v
+
+
+def _str(v) -> str:
+    if isinstance(v, bool):
+        return "1" if v else "0"
+    if isinstance(v, (list, tuple)):
+        return ",".join(str(x) for x in v)
+    return "" if v is None else str(v)
+
+
+def load(path: str | None = None) -> str | None:
+    """Fills os.environ from the YAML file. Returns the path used, or None."""
+    for _, (env, _) in KEYS.items():
+        if env in os.environ:
+            source[env] = "env"
+    path = path or os.environ.get("CICD_CONFIG") or (DEFAULT_PATH if Path(DEFAULT_PATH).exists() else None)
+    if not path:
+        return None
+    try:
+        import yaml
+    except ImportError:
+        sys.exit(f"Config {path}: PyYAML missing (pip install pyyaml)")
+    try:
+        data = yaml.safe_load(Path(path).read_text()) or {}
+    except (OSError, yaml.YAMLError) as e:
+        sys.exit(f"Config {path}: {e}")
+    if not isinstance(data, dict):
+        sys.exit(f"Config {path}: top level must be a mapping")
+    unknown = [k for k, _ in _flatten(data) if k not in KEYS]
+    if unknown:
+        sys.exit(f"Config {path}: unknown keys {', '.join(unknown)} (allowed: {', '.join(KEYS)})")
+    for key, value in _flatten(data):
+        env = KEYS[key][0]
+        if env not in os.environ:
+            os.environ[env] = _str(value)
+            source[env] = "file"
+    return path
+
+
+def describe() -> str:
+    """Effective configuration (values of *_file keys are paths, never secrets)."""
+    lines = []
+    for key, (env, default) in KEYS.items():
+        val = os.environ.get(env)
+        lines.append(f"{key:28} {env:30} {val if val is not None else default!s:40} "
+                     f"[{source.get(env, 'default')}]")
+    return "\n".join(lines)

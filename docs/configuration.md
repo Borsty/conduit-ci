@@ -1,0 +1,128 @@
+# Configuration
+
+The server reads its settings from three places, highest priority first:
+
+1. **Environment variables** (`CICD_*`, `PORT`)
+2. **YAML file**: `$CICD_CONFIG`, otherwise `/etc/cicd/cicd.yaml` if it exists
+3. **Built-in defaults**
+
+So the YAML file holds the static, reviewable configuration, and the environment overrides single values per
+deployment (a port, a public URL, an OIDC issuer for staging). Show the effective result and where each value came from:
+
+```sh
+python server.py config
+docker compose exec server python server.py config
+```
+
+```
+server.port                  PORT                           8000                     [file]
+server.base_path             CICD_BASE                      /ci                      [env]
+oidc.allowed                 CICD_OIDC_ALLOWED              admins,devs              [env]
+…
+```
+
+Rules:
+
+- Unknown keys are an error and stop the server (typos are not silently ignored).
+- Booleans may be `true`/`false` in YAML; the environment uses `1`/`0`. Lists (`oidc.allowed`) are YAML lists or
+  comma-separated strings in the environment.
+- **No secrets in the file.** Use the `*_file` keys and mount the secret files (Docker secrets, Nomad `secrets/`,
+  Kubernetes secrets). The YAML file is meant to be committed.
+- The Docker image ships `/etc/cicd/cicd.yaml` with container defaults (`/data`, `/run/cicd/master.key`, port 8000).
+  Mounting your own file there or setting `CICD_CONFIG` replaces it as a whole.
+
+A fully commented template: [`deploy/cicd.example.yaml`](../deploy/cicd.example.yaml).
+
+## Options
+
+### `server`
+
+| Key | Env | Default | Meaning |
+|---|---|---|---|
+| `port` | `PORT` | `8000` | HTTP port. The image's `HEALTHCHECK` assumes 8000 and `/CICD`; change it too if you change these. |
+| `base_path` | `CICD_BASE` | `/CICD` | Path prefix of UI and API. Only prefixed setups are tested. |
+| `public_url` | `CICD_PUBLIC_URL` | derived | External URL **without** the base path, e.g. `https://ci.example.com`. Used for the OIDC redirect. If unset, built from `X-Forwarded-Proto` and `Host`. |
+| `data_dir` | `CICD_DATA` | `./data` (image: `/data`) | SQLite database. On NFS the server uses `journal_mode=DELETE`; run one instance only. |
+| `insecure_cookie` | `CICD_INSECURE_COOKIE` | `false` | `true` drops the `Secure` cookie flag. Only for plain-HTTP development. |
+
+### `security`
+
+| Key | Env | Default | Meaning |
+|---|---|---|---|
+| `master_key_file` | `CICD_MASTER_KEY_FILE` | `<data_dir>/master.key` (image: `/run/cicd/master.key`) | 64 hex chars (32 bytes) that encrypt all secrets. Keep it **apart** from the database and back it up separately. |
+| `create_master_key` | `CICD_CREATE_KEY` | `false` | `true`: generate the key file on first start if missing. With `false` and an explicit `master_key_file`, a missing key stops the server (no silent plain-text fallback). |
+| `agent_token_file` | `CICD_AGENT_TOKEN_FILE` | – | If set and the file does not exist, the server creates an API token named `agent-docker` and writes it there (mode 0600). Used to bootstrap a bundled agent. |
+
+Generate a key yourself: `python3 -c 'import secrets; print(secrets.token_hex(32))' > master.key && chmod 600 master.key`.
+Rotate: `python server.py rotate-key new.key`, then replace the file.
+
+### `oidc` (single sign-on, optional)
+
+Enabled when `issuer` and `client_id` are both set; the login page then shows an extra button ("Anmelden mit <label>"; the UI is German).
+
+| Key | Env | Default | Meaning |
+|---|---|---|---|
+| `issuer` | `CICD_OIDC_ISSUER` | – | Issuer URL, for Keycloak `https://<host>/realms/<realm>`. Discovery via `/.well-known/openid-configuration`. |
+| `client_id` | `CICD_OIDC_CLIENT_ID` | – | Client ID. |
+| `client_secret_file` | `CICD_OIDC_CLIENT_SECRET_FILE` | – | File containing the client secret. Alternatively the env var `CICD_OIDC_CLIENT_SECRET` (not available in YAML on purpose). Omit for a public client (PKCE is always used). |
+| `allowed` | `CICD_OIDC_ALLOWED` | – | Groups or roles; a user needs at least one. Empty = everyone who can log in to the realm. Checked against the `groups` claim, `realm_access.roles` and `resource_access.*.roles`. |
+| `label` | `CICD_OIDC_LABEL` | `Keycloak` | Text of the login button. |
+| `password_login` | `CICD_OIDC_PASSWORD_LOGIN` | `true` | `false` hides the password form and rejects `/api/login` (SSO only). Keep one local admin around for emergencies by leaving it on until SSO works. |
+
+SSO users appear as `sso:<preferred_username>` and have the same rights as local users. The prefix keeps a Keycloak
+account named `admin` from becoming the local `admin`.
+
+#### Keycloak setup
+
+1. Clients → *Create client*: type OpenID Connect, ID `cicd`, *Client authentication* on (confidential) or off (public),
+   *Standard flow* on, everything else off.
+2. *Valid redirect URIs*: `https://ci.example.com/CICD/api/oidc/callback` (your `public_url` + `base_path`).
+3. Credentials tab → copy the secret into the file named by `client_secret_file`.
+4. For group-based access: Client scopes → `cicd-dedicated` → *Add mapper* → *Group Membership*, claim name `groups`,
+   *Full group path* off, *Add to ID token* on. Then `allowed: [cicd-users]`. Realm or client roles work without a mapper.
+
+How it works: Authorization Code flow with PKCE (S256), `state` bound to the browser by a short-lived cookie, `nonce`
+checked. The ID token is taken directly from the token endpoint over TLS and checked for issuer, audience, `azp`,
+expiry and nonce (OIDC Core 3.1.3.7 allows skipping the signature check in this case). Pending logins live in memory
+for 10 minutes, so a restart during a login asks the user to try again.
+
+## Agent (SDK) settings
+
+The agent and CLI are configured by flags and environment, not by the YAML file:
+
+| Setting | Source |
+|---|---|
+| Server URL | `--server`, `CICD_SERVER`, or `~/.config/cicd/config.json` (written by `python -m cicd login`) |
+| Token | `--token`, `CICD_TOKEN`, the config file, or `CICD_TOKEN_FILE` (path to a file with the token) |
+| Work directory | `TMPDIR` (checkouts go to `$TMPDIR/cicd-*`) |
+| Parallel runs | `--parallel N` (default 3) |
+| Nomad status reporting | `--nomad [SECONDS]` |
+| Local secrets | `CICD_SECRET_<NAME>` overrides `ctx.secret("NAME")` |
+| Local approvals | `CICD_APPROVE=1` auto-approves `ctx.approve()` in runs without a server |
+
+## Examples
+
+Development, everything in `./data`, plain HTTP:
+
+```sh
+cd server && CICD_INSECURE_COOKIE=1 PORT=8811 python3 server.py serve
+```
+
+Production with a committed config and one override per environment:
+
+```yaml
+# /etc/cicd/cicd.yaml
+server:
+  public_url: https://ci.example.com
+security:
+  master_key_file: /run/secrets/cicd_master_key
+oidc:
+  issuer: https://sso.example.com/realms/main
+  client_id: cicd
+  client_secret_file: /run/secrets/cicd_oidc
+  allowed: [ci-users]
+```
+
+```sh
+CICD_OIDC_ISSUER=https://sso-staging.example.com/realms/main python server.py serve
+```

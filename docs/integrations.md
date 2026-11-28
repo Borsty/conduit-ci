@@ -1,0 +1,68 @@
+# Integrations
+
+## CLI
+
+`python -m cicd <command>` (set `PYTHONPATH` to `sdk/`):
+
+| Command | |
+|---|---|
+| `run [file] [-s STEP]… [-p K=V]… [--no-docker] [--report] [--offline]` | Run a pipeline locally |
+| `steps [file]` | List steps |
+| `login SERVER TOKEN` | Store server URL and token in `~/.config/cicd/config.json` (mode 0600) |
+| `agent [--parallel N] [--nomad [SEC]] [--once] [--no-docker]` | Work off queued runs |
+
+Server administration (`python server.py <command>`, inside the container `docker exec … python server.py …`):
+
+| Command | |
+|---|---|
+| `serve` | Start the server (default) |
+| `config` | Show the effective configuration and the source of each value |
+| `adduser NAME` | Create a user or reset the password (password on stdin, min. 12 characters) |
+| `token NAME` | Create an API token; printed once |
+| `setsecret NAME` | Store a secret (value on stdin) |
+| `rotate-key NEW_KEY_FILE` | Re-encrypt all secrets with a new master key |
+
+## API tokens
+
+Create tokens under **Agents & Tokens** in the UI or with `server.py token`. Only the SHA-256 hash is stored.
+Send them as `Authorization: Bearer cicd_…`. A token can claim runs, report events, read secrets, trigger pipelines
+and use the MCP endpoint. There are no scopes: treat every token like a secret with full pipeline access.
+
+The browser UI uses a session cookie (`HttpOnly`, `SameSite=Strict`); write requests additionally need the header
+`X-CICD: 1` (CSRF protection).
+
+## Agent protocol (overview)
+
+| Call | |
+|---|---|
+| `POST /api/agent/claim` | Returns the oldest queued run (`run`, `repo`, `ref`, `file`, `params`, `workspace`) or nothing |
+| `POST /api/runs/<id>/events` | Steps, log lines, widgets, status changes, artifacts, deployments |
+| `POST /api/trigger` | Start a job (used by `ctx.trigger`) |
+| `GET /api/clusters`, `POST /api/clusters/<name>/status` | Nomad live status (agents with `--nomad`) |
+
+Repositories are cloned with `git clone --depth 1 --branch <ref>`; an absolute path without `.git` is copied instead
+(handy for local experiments).
+
+## MCP server
+
+The server speaks the Model Context Protocol (Streamable HTTP, JSON responses) at `POST <base>/mcp`, authenticated
+with an API token. Example for Claude Code:
+
+```sh
+claude mcp add --transport http cicd https://ci.example.com/CICD/mcp \
+  --header "Authorization: Bearer <token>"
+```
+
+Tools: `list_workspaces`, `list_pipelines`, `list_runs`, `get_run`, `get_run_log`, `list_deployments`,
+`list_secrets` (names only), `trigger_pipeline`, `cancel_run` (queued runs only).
+
+Deliberately missing: reading secret values, granting approvals, creating or deleting anything.
+Requests with a foreign `Origin` header are rejected.
+
+## Build monitor
+
+`<base>/monitor.html` is a full-screen wall display of all pipelines marked with 📺 on their card: failed ones blink,
+running ones show the current step and progress against the typical duration; it refreshes every 5 seconds.
+For a screen without login, create a **monitor link** under *Agents & Tokens*
+(`monitor.html#key=mon_…`). That key can only read `/api/monitor` (status, steps, commit; no logs, no secrets).
+Creating a new link invalidates the old one.

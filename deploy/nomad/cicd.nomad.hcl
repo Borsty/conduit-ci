@@ -1,0 +1,155 @@
+# cicd on Nomad: server + build agent in one group (they share the keys directory and talk over localhost).
+#
+# Prerequisites (see docs/deployment.md#nomad):
+#   * Nomad client with the Docker driver and bind mounts allowed:
+#       plugin "docker" { config { volumes { enabled = true } } }
+#   * Images cicd-server and cicd-agent in a registry the client can pull from (or built locally on the client).
+#   * Host directories on the client (created by you, owned by root):
+#       /srv/cicd/data   database           /srv/cicd/keys   master key + agent token (back this up!)
+#       /var/lib/cicd-work  agent workspaces (same path inside and outside the container)
+#   * Optional OIDC client secret as Nomad Variable:
+#       nomad var put nomad/jobs/cicd oidc_client_secret=…
+#
+# Run:  nomad job run -var image_registry=registry.example.com/ deploy/nomad/cicd.nomad.hcl
+# Then: nomad alloc exec -task server <alloc> sh -c 'python server.py adduser admin'   (password on stdin)
+
+variable "image_registry" {
+  type        = string
+  default     = ""                       # e.g. "registry.example.com/" (trailing slash); empty = local images
+  description = "Registry prefix for the cicd-server and cicd-agent images"
+}
+
+variable "image_tag" {
+  type    = string
+  default = "latest"
+}
+
+variable "public_url" {
+  type    = string
+  default = "https://ci.example.com"
+}
+
+variable "oidc_issuer" {
+  type    = string
+  default = ""                           # empty = password login only
+}
+
+job "cicd" {
+  datacenters = ["*"]
+  type        = "service"
+
+  group "cicd" {
+    count = 1                            # exactly one: SQLite and the in-memory OIDC state are single-instance
+
+    network {
+      port "http" {
+        static = 8000
+        to     = 8000
+      }
+    }
+
+    service {
+      name     = "cicd"
+      port     = "http"
+      provider = "nomad"
+      tags     = ["traefik.enable=true", "traefik.http.routers.cicd.rule=PathPrefix(`/CICD`)"]
+
+      check {
+        type     = "http"
+        path     = "/CICD/api/health"
+        interval = "15s"
+        timeout  = "3s"
+      }
+    }
+
+    restart {
+      attempts = 5
+      interval = "10m"
+      delay    = "15s"
+      mode     = "delay"
+    }
+
+    task "server" {
+      driver = "docker"
+
+      config {
+        image   = "${var.image_registry}cicd-server:${var.image_tag}"
+        ports   = ["http"]
+        volumes = [
+          "/srv/cicd/data:/data",
+          "/srv/cicd/keys:/keys",
+        ]
+      }
+
+      # Static configuration; environment variables below override single keys.
+      template {
+        destination = "local/cicd.yaml"
+        data        = <<-YAML
+          server:
+            port: 8000
+            base_path: /CICD
+            public_url: ${var.public_url}
+            data_dir: /data
+          security:
+            master_key_file: /keys/master.key
+            create_master_key: true
+            agent_token_file: /keys/agent.token
+          oidc:
+            issuer: "${var.oidc_issuer}"
+            client_id: cicd
+            client_secret_file: /secrets/oidc_client_secret
+            allowed: [cicd-users]
+            password_login: true
+        YAML
+      }
+
+      # OIDC client secret from Nomad Variables (only rendered when the variable exists).
+      template {
+        destination = "secrets/oidc_client_secret"
+        perms       = "0400"
+        data        = <<-EOT
+          {{- with nomadVar "nomad/jobs/cicd" }}{{ .oidc_client_secret }}{{ end }}
+        EOT
+      }
+
+      env {
+        CICD_CONFIG = "${NOMAD_TASK_DIR}/cicd.yaml"
+      }
+
+      resources {
+        cpu    = 200
+        memory = 256
+      }
+    }
+
+    task "agent" {
+      driver = "docker"
+
+      lifecycle {
+        hook    = "poststart"                # start once the server runs (it creates the agent token)
+        sidecar = true
+      }
+
+      config {
+        image        = "${var.image_registry}cicd-agent:${var.image_tag}"
+        network_mode = "host"                 # reach the server on 127.0.0.1:8000
+        args         = ["--server", "http://127.0.0.1:8000/CICD", "--parallel", "2"]
+        volumes = [
+          "/var/run/docker.sock:/var/run/docker.sock",   # steps run as sibling containers: root on the host!
+          "/var/lib/cicd-work:/var/lib/cicd-work",        # same path inside/outside, see docs/deployment.md
+          "/srv/cicd/keys:/keys:ro",
+        ]
+      }
+
+      env {
+        CICD_TOKEN_FILE = "/keys/agent.token"
+        TMPDIR          = "/var/lib/cicd-work"
+      }
+
+      resources {
+        cpu    = 500
+        memory = 512
+      }
+    }
+  }
+}

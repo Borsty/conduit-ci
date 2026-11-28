@@ -1,0 +1,8 @@
+# Built-in defaults of the server image (/etc/cicd/cicd.yaml). Replace by mounting your own file there,
+# or set CICD_CONFIG; single keys can be overridden with environment variables.
+server:
+  port: 8000
+  base_path: /CICD
+  data_dir: /data
+security:
+  master_key_file: /run/cicd/master.key

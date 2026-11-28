@@ -1,0 +1,165 @@
+# Writing pipelines
+
+A pipeline is a Python file (by default `pipeline.py`) that creates a `Pipeline` and decorates step functions.
+The SDK is standard-library-only: `PYTHONPATH=path/to/cicd/sdk` is all you need (no install step).
+
+```python
+from cicd import Pipeline, kit
+
+p = Pipeline("shop-api", image="maven:3.9-eclipse-temurin-21", caches={"m2": "/root/.m2"}, parallel=4)
+
+@p.step()
+def build(ctx):
+    kit.maven(ctx, "verify")                       # runs mvn, publishes JUnit results as widgets
+
+@p.step(needs=[build], image="host")
+def image(ctx):
+    ctx.vars["img"] = ctx.docker_build(f"shop-api:{ctx.params.get('version', 'dev')}")
+
+@p.step(needs=[image], after=[build], allow_failure=True, when=lambda ctx: not ctx.local)
+def deploy_test(ctx):
+    kit.nomad_deploy(ctx, "deploy/test.nomad.hcl", vars={"image": ctx.vars["img"]}, cluster="test")
+```
+
+## Running
+
+```sh
+python -m cicd steps                          # show steps, images, dependencies
+python -m cicd run                            # everything, in Docker
+python -m cicd run -s test -s lint            # only these steps
+python -m cicd run -p version=1.2.3           # parameters → ctx.params
+python -m cicd run --no-docker --offline      # no Docker, no server (also no server secrets)
+python -m cicd login https://ci.example.com/CICD <token>   # once; token from "Agents & Tokens"
+python -m cicd run --report                   # the run appears in the UI, secrets come from the server
+python -m cicd agent                          # pick up runs started in the UI
+```
+
+## Steps
+
+`@p.step(name=None, *, needs=(), after=(), image=None, allow_failure=False, when=None)`
+
+| Argument | Meaning |
+|---|---|
+| `needs` | Dependencies. If one fails, this step is **skipped**. |
+| `after` | Ordering only: runs after these, even if they failed (cleanup, reports). |
+| `image` | Container image for this step; default is the pipeline's `image`. `"host"` runs on the agent itself. |
+| `allow_failure` | A failure is shown as such but does not fail the run. |
+| `when` | `callable(ctx) -> bool`; `False` skips the step. |
+
+Steps without a relation run in parallel, at most `Pipeline(parallel=N)` at once (`1` = sequential).
+Cycles and unknown dependencies are reported before anything runs.
+
+## Containers
+
+- One container per image and run: steps with the same image share it (state such as installed packages carries
+  over), steps with a different image get their own.
+- The pipeline's directory is mounted at `/workspace` (also `$CICD_WORKSPACE`).
+- `Pipeline(env={...})` sets environment variables in every step; `ctx.sh(cmd, env={...})` per command.
+- `Pipeline(caches={"m2": "/root/.m2"})` mounts the named volume `cicd-cache-m2` into every step container.
+  Caches survive runs on purpose.
+- `--no-docker` runs every step directly on the machine.
+
+## The context `ctx`
+
+| | |
+|---|---|
+| `ctx.sh(cmd, env=None, check=True, image=None)` | Run a shell command in the step's container. Returns the exit code; raises on failure if `check`. |
+| `ctx.log(text)` | Write a line to the step log. |
+| `ctx.secret(name)` | Secret value: `CICD_SECRET_<NAME>` from the environment first, then the server. Masked as `•••` in all logs. |
+| `ctx.vars` | Dict shared between steps of the run. Parallel steps must not write the same key. |
+| `ctx.params` | Run parameters (`-p k=v`, UI, `ctx.trigger`). |
+| `ctx.local` | `True` when the run does not report to a server. |
+| `ctx.workspace` | Path of the checkout on the agent. |
+| `ctx.service(...)` | Start a helper container, see below. |
+| `ctx.docker_build(tag, context=".", dockerfile=None, build_args=None)` | `docker build` on the agent; records an artifact. Returns the tag. |
+| `ctx.artifact(name, type="image", digest=None)` | Record a build artifact for the Deployments page. |
+| `ctx.deployed(job, cluster="default", image=None, ...)` | Record a deployment (done by `kit.nomad_deploy`). |
+| `ctx.trigger(*jobs, params=None, wait=True, timeout=3600)` | Start other pipelines on the server, wait for all, return `{job: status}`. |
+| `ctx.approve(message, timeout=86400)` | Wait for a human to approve in the UI; returns the approver, raises on rejection. Local runs need `CICD_APPROVE=1`. |
+
+## UI widgets
+
+Steps can put widgets in the side panel of the run view:
+
+```python
+ctx.ui.badge("Tests", "212/212", tone="ok")          # tone: info | ok | warn | err
+ctx.ui.metric("Coverage", 87.5, unit="%", tone="ok")
+ctx.ui.progress("Rollout", 0.6)
+ctx.ui.link("Report", "https://…")
+ctx.ui.table("Slowest tests", [{"test": "x", "ms": 812}])
+ctx.ui.markdown("**Changelog** …")
+ctx.ui.theme(accent="#c9854a", title="Shop API")
+```
+
+## Service containers
+
+```python
+@p.step(needs=[image], image="host")
+def services(ctx):
+    ctx.service("db", "postgres:17-alpine", env={"POSTGRES_PASSWORD": "test"}, wait_log="ready to accept")
+    ctx.service("app", ctx.vars["img"], port=8080, wait_http="/actuator/health")   # → http://app:8080
+```
+
+- Each run has its own Docker network `cicd-<id>`; steps and services join it and reach services by name.
+- `wait_http` polls from a throw-away `busybox` container inside the network; `wait_log` waits for text in the log.
+- At the end of the run the last 60 log lines of each service are attached (`svc:<name>`), then containers and
+  network are removed.
+- Without Docker (`--no-docker`) `port` is published on `127.0.0.1`.
+
+## Release flows
+
+A release pipeline starts the service pipelines and decides how a change reaches production:
+
+```python
+from cicd import Pipeline, kit
+
+p = Pipeline("shop-release", image="host")
+
+@p.step()
+def test(ctx):
+    ctx.trigger("shop-catalog", "shop-cart", params={"target": "test"})
+
+@p.step(needs=[test])
+def matrix(ctx):
+    kit.route(ctx)                 # reads ticket fields from ctx.params → ctx.vars["route"]
+
+@p.step(needs=[matrix], when=kit.not_manual)
+def prod(ctx):
+    kit.gate(ctx, "Prod deploy")   # button: waits for approval; dark/cd: continues
+    ctx.trigger("shop-catalog", params={"target": "prod"})
+```
+
+`kit.route` maps fields such as `issue_type`, `severity`, `points`, `flag`, `risk` and `tests` to one of
+*manual*, *button*, *dark* or *cd*, depending on the maturity `stage` (1–4). A change without fields stays manual.
+See `examples/shop/` for a complete two-service setup.
+
+## Deployments and Nomad
+
+`kit.nomad_deploy(ctx, jobfile, vars=None, cluster="default", addr_secret="NOMAD_ADDR", token_secret="NOMAD_TOKEN")`
+runs `nomad job plan` and `nomad job run` in a container and records the deployment. The **Deployments** page shows
+built images, deployments, and per cluster the live job status, rollout and allocations. The live data comes from an
+agent started with `--nomad` (the server itself does not talk to Nomad); the cluster's address and token are read
+from the secrets named on the cluster.
+
+## The kit
+
+| Function | |
+|---|---|
+| `kit.maven(ctx, goals="verify", args="")`, `kit.gradle(ctx, tasks="build")` | Build with caches; JUnit results as widgets |
+| `kit.junit(ctx, pattern)` | Parse JUnit XML into badge + table |
+| `kit.snyk(ctx, mode, threshold="high")` | Snyk `test` / `code` / `container` / `iac`, secret `SNYK_TOKEN`; fails at `threshold` |
+| `kit.apidog(ctx, scenario=…, environment=…)` | Apidog CLI run, secret `APIDOG_ACCESS_TOKEN`, JUnit report |
+| `kit.nomad_deploy(...)` | See above |
+| `kit.route`, `kit.gate`, `kit.not_manual` | Release decision matrix |
+
+Snyk, Apidog and the Spring Boot examples have been exercised against fakes and a demo Nomad, not against every real
+service configuration; check the output of your first runs.
+
+## Examples
+
+| Path | Shows |
+|---|---|
+| `examples/pipeline.py` | All basics: images, dependencies, widgets, secrets |
+| `examples/springboot-demo/` | Spring Boot app: Maven → image → Snyk → test deploy → Apidog → prod |
+| `examples/nomad-demo/` | nginx on Nomad with a rolling update |
+| `examples/shop/` | Two services plus a release pipeline with approvals and the decision matrix |

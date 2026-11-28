@@ -5,6 +5,7 @@
     python3 server.py token <name>          # Runner-/Agent-Token anlegen, wird einmal ausgegeben
     python3 server.py setsecret <NAME>      # Secret-Wert von stdin (z. B. für Skripte ohne UI-Login)
     python3 server.py rotate-key <neu.key>  # alle Secrets auf neuen Master-Schlüssel umschlüsseln
+    python3 server.py config                # wirksame Konfiguration (YAML + Umgebung) anzeigen
 
 Auth: Browser per Session-Cookie (Login), Runner/Agents per ``Authorization: Bearer <token>``.
 Läuft hinter nginx unter dem Pfad $CICD_BASE (Standard /CICD).
@@ -29,8 +30,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-import cicd_mcp as mcp_mod
-import cicd_oidc as oidc
+import cicd_config
+
+cicd_config.load()   # YAML before anything reads os.environ (env still wins)
+
+import cicd_mcp as mcp_mod  # noqa: E402
+import cicd_oidc as oidc  # noqa: E402
 
 BASE = os.environ.get("CICD_BASE", "/CICD").rstrip("/")
 DATA = Path(os.environ.get("CICD_DATA", Path(__file__).parent / "data"))
@@ -878,6 +883,8 @@ def main(argv):
         write("INSERT INTO secrets VALUES (?,?,?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value, "
               "updated=excluded.updated, updated_by=excluded.updated_by", (argv[2], enc(argv[2], v), time.time(), "cli"))
         print(f"Secret {argv[2]} gespeichert")
+    elif cmd == "config":
+        print(cicd_config.describe())
     elif cmd == "token" and len(argv) == 3:
         print(new_token(argv[2]))
     else:
