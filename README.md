@@ -103,4 +103,8 @@ The project is called **Conduit CI**. Technical identifiers keep the original sh
 
 ## Status
 
-Personal project, used on a home server. No license has been chosen yet; ask before reusing the code.
+Personal project, used on a home server.
+
+## License
+
+[Apache License 2.0](LICENSE). Copyright 2026 Sebastian Jandt.
