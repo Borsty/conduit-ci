@@ -42,6 +42,8 @@ MIGRATIONS = [
     ("users", "role", "TEXT DEFAULT 'admin'"),
     ("users", "sso", "INTEGER DEFAULT 0"),
     ("users", "last_login", "REAL"),
+    ("jobs", "poll", "INTEGER DEFAULT 0"),
+    ("jobs", "polled_sha", "TEXT"),
 ]
 
 _local = threading.local()

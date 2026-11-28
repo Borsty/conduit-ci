@@ -234,3 +234,6 @@ body:not([data-role="admin"]) :is([data-act="newtoken"], [data-act="deltoken"], 
 .rolesel { background: var(--panel2); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
 .pill { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--panel2); color: var(--mute); }
 .pill.src-env { color: #f2b45a; } .pill.src-file { color: #7c8cff; }
+
+label.check { display: flex; gap: .5em; align-items: center; }
+label.check input { width: auto; margin: 0; }

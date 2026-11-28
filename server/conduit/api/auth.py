@@ -2,19 +2,36 @@
 import hmac
 import time
 
-from .. import accounts, oidc
+from .. import accounts, oidc, vault
 from ..accounts import LoginThrottle
 from ..store import one
-from ..settings import BASE, SECURE_COOKIE
+from ..settings import BASE, SECURE_COOKIE, STATIC, VERSION
 from ..web import Reply, redirect, route
 
 throttle = LoginThrottle()
 OIDC_COOKIE = "cicd_oidc"
 
 
+STARTED = time.time()
+
+
 @route("GET", "/health", public=True)
 def health(req):
-    return {"ok": True}
+    """Liveness + readiness for Nomad/Docker checks: database answers, master key decrypts, UI is there. 503 if not."""
+    checks = {}
+    try:
+        one("SELECT COUNT(*) FROM jobs")
+        checks["database"] = "ok"
+    except Exception as e:
+        checks["database"] = type(e).__name__
+    try:
+        checks["master_key"] = "ok" if vault.decrypt("health", vault.encrypt("health", "x")) == "x" else "mismatch"
+    except BaseException as e:   # master_key() exits on a broken key
+        checks["master_key"] = type(e).__name__
+    checks["ui"] = "ok" if (STATIC / "index.html").exists() else "missing"
+    ok = all(v == "ok" for v in checks.values())
+    body = {"ok": ok, "version": VERSION, "uptime": int(time.time() - STARTED), "checks": checks}
+    return body if ok else Reply(503, body)
 
 
 @route("GET", "/auth-info", public=True)

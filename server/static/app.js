@@ -179,7 +179,8 @@ function jobForm(j = {}) {
   const folders = [...new Set((pipeData?.jobs || []).map(x => x.folder).filter(Boolean))].sort();
   return `<label>Workspace</label><select name="workspace">${wsOpts(j.workspace || WS)}</select><label>Ordner (optional, verschachtelt mit /)</label><input name="folder" list="dl-folders" value="${esc(j.folder || '')}" placeholder="team-a/backend">
     <datalist id="dl-folders">${folders.map(f => `<option value="${esc(f)}">`).join('')}</datalist>
-    <label>Tags (Komma-getrennt)</label><input name="tags" value="${esc((j.tags || []).join(', '))}" placeholder="java, nomad, demo">`;
+    <label>Tags (Komma-getrennt)</label><input name="tags" value="${esc((j.tags || []).join(', '))}" placeholder="java, nomad, demo">
+    <input type="hidden" name="poll" value="0"><label class="check"><input type="checkbox" name="poll" value="1"${j.poll ? ' checked' : ''}> Branch beobachten: bei neuem Commit automatisch starten (nur http(s)-Repos)</label>`;
 }
 function newJob() {
   drawer(`<h1>Job anlegen</h1><p class="sub">Ein Agent klont das Repository und führt die Pipeline-Datei aus.</p>

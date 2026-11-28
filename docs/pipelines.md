@@ -68,6 +68,7 @@ Cycles and unknown dependencies are reported before anything runs.
 | `ctx.secret(name)` | Secret value: `CICD_SECRET_<NAME>` from the environment first, then the server. Masked as `•••` in all logs. |
 | `ctx.vars` | Dict shared between steps of the run. Parallel steps must not write the same key. |
 | `ctx.params` | Run parameters (`-p k=v`, UI, `ctx.trigger`). |
+| `ctx.server` | URL of the server the run reports to (`None` locally). |
 | `ctx.local` | `True` when the run does not report to a server. |
 | `ctx.workspace` | Path of the checkout on the agent. |
 | `ctx.service(...)` | Start a helper container, see below. |

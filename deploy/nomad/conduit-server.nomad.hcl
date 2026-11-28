@@ -2,11 +2,12 @@
 # Traefik with the Nomad provider. Agents run elsewhere (python -m cicd agent / provision).
 #
 # Prerequisites:
-#   * Nomad client config:   host_volume "conduit" { path = "/opt/conduit" }
-#     with /opt/conduit/data (database) and /opt/conduit/keys/master.key (back both up!), owned by 99:100.
+#   * Nomad client config:   host_volume "conduit" { path = "/srv/conduit" }
+#     with /srv/conduit/data (database) and /srv/conduit/keys/master.key (back both up!), owned by 99:100.
 #   * Image conduit-server:<image_tag> on the client (or a registry via image_registry).
 #   * A Traefik with the Nomad provider (exposedByDefault=false) in front, e.g. behind an edge Traefik.
 #
+# Self-update: deploy/conduit.pipeline.py builds and rolls out this job from Git.
 # Run:  nomad job run -var host=ci.example.com -var image_tag=… deploy/nomad/conduit-server.nomad.hcl
 
 variable "image_registry" {
@@ -64,8 +65,12 @@ job "conduit" {
       }
     }
 
+    # canary: the new version runs next to the old one until healthy, then takes over; a canary that fails
+    # /api/health (database, master key, UI) is stopped and the job reverts to the last good version
     update {
       max_parallel     = 1
+      canary           = 1
+      auto_promote     = true
       health_check     = "checks"
       min_healthy_time = "5s"
       healthy_deadline = "2m"

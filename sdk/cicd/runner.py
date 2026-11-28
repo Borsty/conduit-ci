@@ -152,6 +152,7 @@ class Context:
         self.env = dict(run.pipeline.env)
         self.vars = run.vars      # freie Ablage, von Step zu Step weitergereicht
         self.local = run.server_run is None
+        self.server = run.client.server if run.client else None   # URL of the server this run reports to
         self.params = dict(run.params)   # Parameter des Runs (z. B. von ctx.trigger einer Release-Pipeline)
 
     def log(self, text):

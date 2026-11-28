@@ -13,6 +13,10 @@ from ..web import created, route
 JOB = "/jobs/(?P<jid>[a-f0-9]{12})"
 
 
+def _flag(v) -> int:   # JSON true/1 or the form's "1"/"0"
+    return int(v is True or str(v).lower() in ("1", "true", "on"))
+
+
 def _job(jid):
     j = one("SELECT * FROM jobs WHERE id=?", (jid,))
     if not j:
@@ -32,9 +36,9 @@ def create_job(req):
     if not NAME_RE.match(name) or not b.get("repo"):
         raise ValueError("Name (A-Z, 0-9, _.-) und Repository nötig")
     jid = uuid.uuid4().hex[:12]
-    write("INSERT INTO jobs (id,name,repo,ref,file,created,folder,tags,workspace) VALUES (?,?,?,?,?,?,?,?,?)",
+    write("INSERT INTO jobs (id,name,repo,ref,file,created,folder,tags,workspace,poll) VALUES (?,?,?,?,?,?,?,?,?,?)",
           (jid, name, str(b["repo"])[:500], str(b.get("ref") or "main")[:100], str(b.get("file") or "pipeline.py")[:200],
-           time.time(), clean_folder(b.get("folder")), json.dumps(clean_tags(b.get("tags"))), clean_ws(b.get("workspace"))))
+           time.time(), clean_folder(b.get("folder")), json.dumps(clean_tags(b.get("tags"))), clean_ws(b.get("workspace")), _flag(b.get("poll"))))
     return created({"id": jid})
 
 
@@ -59,7 +63,8 @@ def update_job(req, jid):
     if not repo.strip():
         raise ValueError("Repository nötig")
     ws = clean_ws(b.get("workspace", j["workspace"]))
-    write("UPDATE jobs SET folder=?, tags=?, repo=?, ref=?, file=?, workspace=? WHERE id=?",
+    write("UPDATE jobs SET folder=?, tags=?, repo=?, ref=?, file=?, workspace=?, poll=? WHERE id=?",
           (clean_folder(b.get("folder", j["folder"])), json.dumps(clean_tags(b.get("tags", json.loads(j["tags"] or "[]")))),
-           repo[:500], str(b.get("ref") or j["ref"])[:100], str(b.get("file") or j["file"])[:200], ws, jid))
+           repo[:500], str(b.get("ref") or j["ref"])[:100], str(b.get("file") or j["file"])[:200], ws,
+           _flag(b.get("poll", j["poll"])), jid))
     write("UPDATE runs SET workspace=? WHERE job=?", (ws, jid))

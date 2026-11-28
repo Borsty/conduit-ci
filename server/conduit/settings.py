@@ -11,6 +11,7 @@ BASE = os.environ.get("CICD_BASE", "/CICD").rstrip("/")
 PORT = int(os.environ.get("PORT", 8000))
 DATA = Path(os.environ.get("CICD_DATA", SERVER_DIR / "data"))
 STATIC = SERVER_DIR / "static"
+VERSION = os.environ.get("CONDUIT_VERSION", "dev")   # set by the image build (Git commit)
 SECURE_COOKIE = os.environ.get("CICD_INSECURE_COOKIE") != "1"
 SESSION_TTL = 12 * 3600
 MAX_BODY = 2 * 1024 * 1024

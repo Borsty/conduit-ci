@@ -14,7 +14,7 @@ import re
 import sys
 from http.server import ThreadingHTTPServer
 
-from conduit import accounts, config, store, vault
+from conduit import accounts, config, poller, store, vault
 from conduit.settings import BASE, DATA, PORT, ROLES
 import conduit.api  # noqa: F401  (registers the routes)
 from conduit.web import Handler
@@ -24,6 +24,7 @@ def serve():
     vault.master_key()
     vault.migrate_secrets()
     accounts.bootstrap_agent_token()
+    poller.start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     srv.daemon_threads = True
     print(f"cicd-Server auf :{PORT}{BASE}/ (Daten: {DATA})", flush=True)
