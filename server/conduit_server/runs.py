@@ -225,10 +225,48 @@ def reap_lost(timeout: float) -> list[str]:
                 (time.time() - timeout,))
     for r in lost:
         write("UPDATE runs SET cancel_req=COALESCE(cancel_req, 'server') WHERE id=?", (r["id"],))   # stop it if it returns
-        apply_events(r["id"], [
-            {"t": time.time(), "kind": "log", "step": "conduit", "text": f"✗ agent {r['agent'] or '?'} lost: no sign of life for {timeout:g} s"},
-            {"t": time.time(), "kind": "run_end", "status": "failed", "duration": 0}])
+        log = [f"✗ agent {r['agent'] or '?'} lost: no sign of life for {timeout:g} s"]
+        # deploys the server acknowledged: nobody knows whether they finished, an agent with --nomad checks
+        for d in rows("SELECT id, cluster, job, image FROM deployments WHERE run=?", (r["id"],)):
+            write("UPDATE deployments SET verify='pending' WHERE id=?", (d["id"],))
+            log.append(f"… deploy of {d['job']} ({d['image'] or 'image unknown'}) on {d['cluster']} was acknowledged: "
+                       "waiting for an agent with --nomad to verify it")
+        apply_events(r["id"], [{"t": time.time(), "kind": "log", "step": "conduit", "text": t} for t in log] +
+                     [{"t": time.time(), "kind": "run_end", "status": "failed", "duration": 0}])
     return [r["id"] for r in lost]
+
+
+def _verdict(d: dict, jobs: dict, timeout: float) -> tuple[str, str] | None:
+    """Checks one acknowledged deploy of a lost agent against a cluster report: (verify, note) or None (keep waiting)."""
+    j = jobs.get((d["namespace"] or "default", d["job"]))
+    dep = (j or {}).get("deployment") or {}
+    if d["image"] and j and d["image"] in (j.get("images") or []):
+        st = dep.get("status")
+        if st == "successful" or (not dep and (j.get("allocs") or {}).get("running")):
+            return "verified", f"Nomad runs {d['image']}" + (f", {dep.get('healthy')}/{dep.get('desired')} healthy" if dep else "")
+        if st in ("failed", "cancelled"):
+            return "failed", f"Nomad deployment {st}: {dep.get('description') or ''}".strip()
+    if time.time() - d["t"] > timeout:
+        why = ("no image recorded, cannot compare" if not d["image"] else
+               "job not found" if not j else f"Nomad does not run {d['image']} (yet)")
+        return "unverified", f"not verified within {timeout:g} s: {why}"
+    return None
+
+
+def verify_deploys(cluster: str, status: dict, reporter: str, timeout: float):
+    """Called with every cluster report of an agent with --nomad: settles deploys of runs whose agent was lost."""
+    pending = rows("SELECT * FROM deployments WHERE cluster=? AND verify='pending'", (cluster,))
+    if not pending or not status.get("ok"):
+        return
+    jobs = {(j.get("namespace") or "default", j.get("id")): j for j in status.get("jobs") or []}
+    for d in pending:
+        v = _verdict(d, jobs, timeout)
+        if not v:
+            continue
+        write("UPDATE deployments SET verify=?, verify_note=? WHERE id=?", (v[0], v[1][:300], d["id"]))
+        mark = {"verified": "✓", "failed": "✗"}.get(v[0], "?")
+        apply_events(d["run"], [{"t": time.time(), "kind": "log", "step": "conduit",
+                                 "text": f"{mark} agent lost, deploy of {d['job']} {v[0]} by {reporter}: {v[1]}"}])
 
 
 def start_reaper(timeout: float):

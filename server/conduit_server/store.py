@@ -34,6 +34,8 @@ CREATE TABLE IF NOT EXISTS approvals (run TEXT, step TEXT, status TEXT, message 
 
 # Columns added after the first release: (table, column, type). Existing users stay admin (roles since 2026-11-28).
 MIGRATIONS = [
+    ("deployments", "verify", "TEXT"),   # NULL: run finished normally; pending/verified/failed/unverified: agent lost
+    ("deployments", "verify_note", "TEXT"),
     ("runs", "seen", "REAL"),   # last sign of life from the agent working on the run
     ("runs", "cancel_req", "TEXT"),   # who asked to abort a running run
     ("jobs", "folder", "TEXT DEFAULT ''"),

@@ -2,9 +2,10 @@
 import json
 import time
 
-from .. import views
+from .. import runs, views
 from ..inputs import clean_ws
 from ..store import write
+from ..settings import VERIFY_TIMEOUT
 from ..web import route
 
 CLUSTER = "/clusters/(?P<name>[A-Za-z0-9_.-]{1,64})"
@@ -23,8 +24,11 @@ def clusters(req):
 
 @route("POST", CLUSTER + "/status", by="token")
 def report_status(req, name):
+    b = req.body()
     write("UPDATE clusters SET status=?, reported=?, reporter=? WHERE name=?",
-          (json.dumps(req.body(), ensure_ascii=False)[:MAX_STATUS], time.time(), req.name, name))
+          (json.dumps(b, ensure_ascii=False)[:MAX_STATUS], time.time(), req.name, name))
+    if isinstance(b, dict):
+        runs.verify_deploys(name, b, req.name, VERIFY_TIMEOUT)
 
 
 @route("PUT", CLUSTER, by="user")

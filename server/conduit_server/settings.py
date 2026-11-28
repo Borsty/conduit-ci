@@ -17,6 +17,7 @@ SESSION_TTL = 12 * 3600
 MAX_BODY = 2 * 1024 * 1024
 MAX_STREAMS = int(os.environ.get("CONDUIT_MAX_STREAMS", 64))   # each SSE stream holds one thread
 AGENT_TIMEOUT = int(os.environ.get("CONDUIT_AGENT_TIMEOUT", 120))   # s without a sign of life -> run failed (agent lost)
+VERIFY_TIMEOUT = int(os.environ.get("CONDUIT_VERIFY_TIMEOUT", 900))   # s to verify a deploy of a lost agent in Nomad
 PROXY_HOPS = max(1, int(os.environ.get("CONDUIT_TRUSTED_PROXIES", 1)))   # reverse proxies in front that append to X-Forwarded-For
 
 # Master key for secrets. Required in the container (on Unraid under appdata, NOT on the NFS share with the DB);

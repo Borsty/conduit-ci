@@ -466,6 +466,12 @@ function allocs(a = {}) {
     .filter(([k]) => a[k]).map(([k, t, c]) => `<span class="ac ${c}">${a[k]} ${t}</span>`);
   return parts.join(' ') || '<span class="sub">none</span>';
 }
+// deploy of a run whose agent was lost: checked in Nomad by an agent with --nomad
+const VT = { pending: ['allowed_failure', 'agent lost · verifying…'], verified: ['success', 'agent lost · verified'], failed: ['failed', 'agent lost · deploy failed'], unverified: ['allowed_failure', 'agent lost · unverified'] };
+function verifyTag(d) {
+  const v = VT[d.verify];
+  return v ? `<div><span class="st ${v[0]}" title="${esc(d.verify_note || '')}">${v[1]}</span></div>` : '';
+}
 function clusterCard(c, now) {
   const s = c.status, age = c.reported ? now - c.reported : null, stale = age == null || age > 60;
   const ci = Object.fromEntries(c.deploys.map(d => [`${d.namespace}/${d.job}`, d]));
@@ -484,7 +490,7 @@ function clusterCard(c, now) {
       <td>${dep ? `${nst(dep.status, ND[dep.status])} <span class="sub">${dep.healthy}/${dep.desired} healthy${dep.unhealthy ? `, ${dep.unhealthy} unhealthy` : ''}</span>${dep.description ? `<div class="sub">${esc(dep.description)}</div>` : ''}` : '<span class="sub">–</span>'}</td>
       <td>${allocs(j.allocs)}</td>
       <td class="mono">${(j.images || []).map(esc).join('<br>')}${d && d.image && j.images && !j.images.includes(d.image) ? `<div class="warn">CI: ${esc(d.image)}</div>` : ''}</td>
-      <td>${d ? `<a href="#/runs/${d.run}">${esc(d.pipeline)} #${d.number}</a> <span class="sub">${ago(d.t)}</span>` : '<span class="sub">–</span>'}</td></tr>`;
+      <td>${d ? `<a href="#/runs/${d.run}">${esc(d.pipeline)} #${d.number}</a> <span class="sub">${ago(d.t)}</span>${verifyTag(d)}` : '<span class="sub">–</span>'}</td></tr>`;
   }).join('');
   const nOther = jobs.filter(j => !j.tracked).length;
   return `<div class="card deploy${stale && c.reported ? ' stale' : ''}">${head}${hint}${jobs.length ? `<div class="tw"><table class="djobs"><thead><tr><th>Job</th><th>Status</th><th>Rollout</th><th>Allocations</th><th>Image</th><th>Last CI deploy</th></tr></thead><tbody>${rows}</tbody></table></div>

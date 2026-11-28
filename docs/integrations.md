@@ -65,6 +65,19 @@ aborts from the events answer. **Lost agents:** the agent posts at least every 3
 while cloning); an open stream does not count, because behind proxies a dead agent's stream can look open. A run without one for `CONDUIT_AGENT_TIMEOUT` (120 s) is marked failed ("agent lost"). It is not
 re-queued, because a step may already have deployed something.
 
+**Pause instead of invisible work:** an agent that cannot report for 30 s (`CONDUIT_PAUSE_AFTER`) freezes the run:
+`docker pause` on its containers, `SIGSTOP` on host commands, no new steps. Once the server answers again it either
+continues (`docker unpause`, `SIGCONT`) or, if the run was aborted or marked lost meanwhile, removes everything.
+Events of a run the server has already finished are not applied. After an hour offline
+(`CONDUIT_GIVE_UP_AFTER`) the agent aborts the run itself. `docker build` is not paused (BuildKit runs in the daemon).
+
+**Deploys are acknowledged:** `ctx.deployed` (and `nomad_deploy`) waits until the server has stored the deploy event
+and only then runs `nomad job run`; without an acknowledgement the step fails and nothing is deployed. If the agent is
+lost after the acknowledgement, the deployment is marked *pending* and the next report of an agent with `--nomad`
+settles it: *verified* when the job runs the image and its Nomad deployment is successful, *failed* when that
+deployment failed, *unverified* after `CONDUIT_VERIFY_TIMEOUT` (900 s). The verdict appears in the run log
+("agent lost, deploy of X verified by …") and on the Deployments page. Without a recorded image it cannot be verified.
+
 Repositories are cloned with `git clone --depth 1 --branch <ref>`; an absolute path without `.git` is copied instead
 (handy for local experiments).
 

@@ -45,6 +45,7 @@ A fully commented template: [`deploy/conduit.example.yaml`](../deploy/conduit.ex
 | `data_dir` | `CONDUIT_DATA` | `./data` (image: `/data`) | SQLite database. On NFS the server uses `journal_mode=DELETE`; run one instance only. |
 | `max_streams` | `CONDUIT_MAX_STREAMS` | `64` | Max. concurrent live streams (SSE): run views plus one per connected agent. |
 | `agent_timeout` | `CONDUIT_AGENT_TIMEOUT` | `120` | Seconds without a sign of life from its agent before a running run is marked failed. |
+| `verify_timeout` | `CONDUIT_VERIFY_TIMEOUT` | `900` | Seconds an agent with `--nomad` has to verify the deploy of a lost run before it counts as unverified. |
 | `trusted_proxies` | `CONDUIT_TRUSTED_PROXIES` | `1` | Reverse proxies in front of the server that append to `X-Forwarded-For` (e.g. `2` for an edge Traefik plus one on the Nomad node). The client IP for the login lockout is the N-th entry from the right. |
 | `insecure_cookie` | `CONDUIT_INSECURE_COOKIE` | `false` | `true` drops the `Secure` cookie flag. Only for plain-HTTP development. |
 

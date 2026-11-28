@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import re
+import signal
 import urllib.request
 import subprocess
 import sys
@@ -37,6 +38,8 @@ def load_pipeline(path: str) -> Pipeline:
     return found[0]
 
 
+PAUSE_AFTER = float(os.environ.get("CONDUIT_PAUSE_AFTER", 30))   # s without a successful report -> pause the run
+GIVE_UP_AFTER = float(os.environ.get("CONDUIT_GIVE_UP_AFTER", 3600))   # s offline -> abort the paused run locally
 ACTIVE: dict[str, "Reporter"] = {}   # run id -> reporter of runs in this process (the agent stream aborts them)
 
 
@@ -53,6 +56,10 @@ class Reporter:
         self._stop = threading.Event()
         self.cancel = threading.Event()   # set when someone aborts the run in the UI
         self._last_post = 0.0
+        self._ok_at = time.time()          # last successful report
+        self._emitted = self._acked = 0    # events queued for / accepted by the server (in order)
+        self.offline = threading.Event()   # set while the run is paused because the server is unreachable
+        self.on_offline = self.on_online = None   # callbacks of the Run (pause/resume containers)
         if client and run_id:
             ACTIVE[run_id] = self
             self.t = threading.Thread(target=self._pump, daemon=True)
@@ -79,6 +86,8 @@ class Reporter:
         if self.client and self.run_id:
             with self.lock:
                 self.buf.append(ev)
+                self._emitted += 1
+                return self._emitted
 
     def _print(self, ev):
         k = ev["kind"]
@@ -105,11 +114,45 @@ class Reporter:
         if batch or time.time() - self._last_post > 3:   # empty posts too, so an abort arrives during quiet steps
             self._last_post = time.time()
             try:
-                r = self.client.post(f"/api/runs/{self.run_id}/events", {"events": batch})
-                if isinstance(r, dict) and r.get("cancel"):
-                    self.cancel.set()
-            except Exception as e:  # server gone: the run continues locally
+                r = self.client.post(f"/api/runs/{self.run_id}/events", {"events": batch}, timeout=10)
+            except Exception as e:  # server gone: keep the events, pause the run after PAUSE_AFTER
+                with self.lock:
+                    self.buf[:0] = batch   # in order; the run is paused soon, so this stays small
                 print(f"[conduit] reporting to the server failed: {e}", file=sys.stderr)
+                self._check_offline()
+                return
+            self._ok_at = time.time()
+            with self.lock:
+                self._acked += len(batch)
+            if isinstance(r, dict) and r.get("cancel"):
+                self.cancel.set()   # before resuming: an aborted or reaped run is removed, not continued
+            if self.offline.is_set():
+                self.offline.clear()
+                print("[conduit] server reachable again" + (", run was aborted" if self.cancel.is_set() else ", resuming"),
+                      flush=True)
+                if self.on_online:
+                    self.on_online(self.cancel.is_set())
+
+    def wait_acked(self, n: int | None, timeout: float = 60) -> bool:
+        """True once the server has stored event number ``n`` (from emit); always True without a server."""
+        end = time.time() + timeout
+        while n and self._acked < n:
+            if time.time() > end or self.cancel.is_set():
+                return False
+            time.sleep(0.2)
+        return True
+
+    def _check_offline(self):
+        gone = time.time() - self._ok_at
+        if gone > PAUSE_AFTER and not self.offline.is_set():
+            self.offline.set()
+            print(f"[conduit] server unreachable for {gone:.0f} s, pausing the run", flush=True)
+            self.emit("log", step="conduit", text=f"⏸ server unreachable for {gone:.0f} s: run paused, no new steps")
+            if self.on_offline:
+                self.on_offline()
+        elif gone > GIVE_UP_AFTER and not self.cancel.is_set():
+            self.emit("log", step="conduit", text=f"✗ server unreachable for {gone:.0f} s: giving up")
+            self.cancel.set()
 
     def close(self):
         self._stop.set()
@@ -252,18 +295,23 @@ class Context:
         return rc
 
     def _stream(self, argv, env=None, cwd=None) -> int:
-        p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env or os.environ,
-                             cwd=cwd, text=True, errors="replace", bufsize=1)
-        for line in p.stdout:
-            self.reporter.emit("log", step=self.step, text=line.rstrip("\n"))
-        return p.wait()
+        agent = self.run.client is not None   # own process group so a pause/abort reaches the whole command;
+        p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env or os.environ,  # locally
+                             cwd=cwd, text=True, errors="replace", bufsize=1, start_new_session=agent)  # Ctrl-C must
+        self.run.procs.add(p)                                                                           # reach it
+        try:
+            for line in p.stdout:
+                self.reporter.emit("log", step=self.step, text=line.rstrip("\n"))
+            return p.wait()
+        finally:
+            self.run.procs.discard(p)
 
     # ---------- Docker helpers (run on the agent/machine, not in the step container) ----------
     def docker_build(self, tag: str, context: str = ".", dockerfile: str | None = None, build_args: dict | None = None) -> str:
         """Builds an image from the workspace (e.g. the Spring Boot module), to start it as a service afterwards."""
         if self.run.no_docker:
             raise StepFailed("docker_build needs Docker (run without --no-docker)")
-        argv = ["docker", "build", "-t", tag, "--label", "conduit.run=" + self.run.tag]
+        argv = ["docker", "build", "-t", tag, "--label", "conduit.build=" + self.run.tag]   # not conduit.run: containers inherit image labels, deployed ones must not look like step containers
         if dockerfile:
             argv += ["-f", os.path.join(self.workspace, dockerfile)]
         for k, v in (build_args or {}).items():
@@ -283,8 +331,12 @@ class Context:
     def deployed(self, job: str, cluster: str = "default", image: str | None = None, namespace: str = "default",
                  addr_secret: str = "NOMAD_ADDR", token_secret: str = "NOMAD_TOKEN"):   # token_secret "": no ACLs
         """Reports a deploy. The server creates the cluster; agents with ``--nomad`` then read its live state."""
-        self.reporter.emit("deploy", step=self.step, cluster=cluster, job=job, image=image, namespace=namespace,
-                           addr_secret=addr_secret, token_secret=token_secret)
+        n = self.reporter.emit("deploy", step=self.step, cluster=cluster, job=job, image=image, namespace=namespace,
+                               addr_secret=addr_secret, token_secret=token_secret)
+        # acknowledgement: the server knows about the deploy before it happens, so if this agent is lost
+        # afterwards, another agent can verify it in Nomad instead of anybody guessing
+        if not self.reporter.wait_acked(n):
+            raise StepFailed("the server did not acknowledge the deploy, not deploying")
 
     def service(self, name: str, image: str, env: dict | None = None, port: int | None = None,
                 wait_http: str | None = None, wait_log: str | None = None, timeout: int = 180,
@@ -326,11 +378,13 @@ class Run:
         self.pipeline, self.workspace = pipeline, os.path.abspath(workspace)
         self.client, self.no_docker, self.only = client, no_docker, only
         self.vars, self.containers, self.services = {}, {}, {}
+        self.procs: set = set()   # host processes of running steps (own process group, paused with SIGSTOP)
         self.server_run = server_run
         if client and not server_run:
             self.server_run = client.post("/api/runs", {"pipeline": pipeline.name, "steps": pipeline.describe(),
                                                         "meta": meta or {}})["id"]
         self.reporter = Reporter(client, self.server_run, quiet)
+        self.reporter.on_offline, self.reporter.on_online = self.pause, self.resume
         self.secrets = Secrets(client, self.server_run)
         self.params = dict(params or {})
         self.tag = "conduit-" + uuid.uuid4().hex[:8]
@@ -419,7 +473,30 @@ class Run:
         r = subprocess.run(["docker", "logs", "--tail", str(tail), cid], capture_output=True, text=True, errors="replace")
         return r.stdout + r.stderr
 
+    def _signal_procs(self, sig):
+        for p in list(self.procs):
+            if p.poll() is None:
+                try:
+                    os.killpg(p.pid, sig)
+                except (ProcessLookupError, PermissionError):
+                    pass
+
+    def pause(self):
+        """Server unreachable: freeze the run so nothing happens that nobody can see."""
+        for cid in [*self.services.values(), *self.containers.values()]:
+            subprocess.run(["docker", "pause", cid], capture_output=True)
+        self._signal_procs(signal.SIGSTOP)
+
+    def resume(self, aborted: bool):
+        if aborted:   # execute() sees the cancel flag and cleanup() removes everything
+            return
+        for cid in [*self.services.values(), *self.containers.values()]:
+            subprocess.run(["docker", "unpause", cid], capture_output=True)
+        self._signal_procs(signal.SIGCONT)
+        self.reporter.emit("log", step="conduit", text="▶ server reachable again: run resumed")
+
     def cleanup(self):
+        self._signal_procs(signal.SIGKILL)   # host commands of aborted steps (stopped ones die too)
         for name, cid in self.services.items():   # service logs at the end, helps with red tests
             logs = self.service_logs(name, 60).strip()
             if logs:
@@ -469,7 +546,7 @@ class Run:
                 while progressed:   # skipped steps can unblock others
                     progressed = False
                     for s in list(pending):
-                        if len(running) >= self.pipeline.parallel:
+                        if len(running) >= self.pipeline.parallel or self.reporter.offline.is_set():
                             break
                         if not all(d in state for d in s.needs + s.after):
                             continue
@@ -484,9 +561,12 @@ class Run:
                         image = "host" if self.no_docker else (s.image or self.pipeline.image or "host")
                         self.reporter.emit("step_start", step=s.name, image=image)
                         running[pool.submit(self._run_step, s, ctx)] = s.name
-                if not running:
+                if not running and pending and self.reporter.offline.is_set() and not self.reporter.cancel.is_set():
+                    time.sleep(1)   # paused before the next step could start
+                    continue
+                if not running and not self.reporter.cancel.is_set():
                     break   # cannot happen (order() checks for cycles), guards against an endless loop
-                done, _ = wait(running, timeout=1, return_when=FIRST_COMPLETED)
+                done, _ = wait(running, timeout=1, return_when=FIRST_COMPLETED) if running else (set(), set())
                 if self.reporter.cancel.is_set():
                     status = "cancelled"
                     self.reporter.emit("log", step="conduit", text="■ aborted by request, stopping containers")

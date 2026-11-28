@@ -23,12 +23,12 @@ class Client:
             token = Path(os.environ["CONDUIT_TOKEN_FILE"]).read_text().strip()   # Docker Compose: created by the server
         return cls(server, token) if server and token else None
 
-    def _req(self, method, path, body=None):
+    def _req(self, method, path, body=None, timeout=30):
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(self.server + path, data=data, method=method, headers={
             "Authorization": "Bearer " + self.token, "Content-Type": "application/json", "User-Agent": "conduit-runner/0.1"})
         try:
-            with urllib.request.urlopen(req, timeout=30) as r:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
                 raw = r.read()
                 return json.loads(raw) if raw else None
         except urllib.error.HTTPError as e:
@@ -60,8 +60,8 @@ class Client:
     def get(self, path):
         return self._req("GET", path)
 
-    def post(self, path, body):
-        return self._req("POST", path, body)
+    def post(self, path, body, timeout=30):
+        return self._req("POST", path, body, timeout)
 
 
 def save_config(server, token):
