@@ -378,7 +378,7 @@ class Handler(BaseHTTPRequestHandler):
             b = self.body()
             pl = str(b.get("pipeline", "unbenannt"))[:64]
             rid = uuid.uuid4().hex[:12]
-            steps = [{"name": s["name"], "needs": s.get("needs", []), "image": s.get("image"), "status": "pending"}
+            steps = [{"name": s["name"], "needs": s.get("needs", []), "after": s.get("after", []), "image": s.get("image"), "status": "pending"}
                      for s in b.get("steps", [])][:100]
             meta = {**{k: str(v)[:200] for k, v in (b.get("meta") or {}).items()}, "by": name}
             write("INSERT INTO runs (id,job,pipeline,status,source,steps,meta,created,number) VALUES (?,?,?,?,?,?,?,?,?)",
@@ -401,7 +401,7 @@ class Handler(BaseHTTPRequestHandler):
             if sub == "/events" and m == "POST":
                 b = self.body()
                 if b.get("steps"):   # Agent liefert die Steps nach dem Klonen nach
-                    steps = [{"name": s["name"], "needs": s.get("needs", []), "image": s.get("image"), "status": "pending"}
+                    steps = [{"name": s["name"], "needs": s.get("needs", []), "after": s.get("after", []), "image": s.get("image"), "status": "pending"}
                              for s in b["steps"]][:100]
                     r = db().execute("SELECT meta FROM runs WHERE id=?", (rid,)).fetchone()
                     meta = {**json.loads(r["meta"] or "{}"), **{k: str(v)[:200] for k, v in (b.get("meta") or {}).items()}}

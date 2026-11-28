@@ -37,6 +37,7 @@ def deploy(ctx):
 - Pro Image läuft während eines Runs **ein** Container; Steps mit demselben Image teilen ihn ("komplett"),
   Steps mit eigenem Image bekommen einen eigenen ("stepweise"). `image="host"` oder `--no-docker` = ohne Docker.
 - Der Projektordner (Ordner der `pipeline.py`) ist im Container `/workspace` (auch `$CICD_WORKSPACE`).
+- `@p.step(needs=[…])` = Abhängigkeit (schlägt sie fehl, wird der Step übersprungen), `after=[…]` = nur Reihenfolge (läuft trotzdem, z. B. Aufräumen). Steps ohne Beziehung laufen parallel, höchstens `Pipeline(parallel=4)` gleichzeitig (`1` = nacheinander).
 - `ctx.secret(name)`: zuerst Umgebungsvariable `CICD_SECRET_<NAME>`, sonst vom Server (Token). Werte werden im Log zu `•••`.
 - Secrets liegen auf dem Server mit AES-256-GCM verschlüsselt (Master-Schlüssel getrennt von der DB, siehe `CLAUDE.md`).
 - `ctx.ui.badge|metric|progress|link|table|markdown|theme`: erscheinen rechts in der Run-Ansicht; `theme(accent=, title=)` färbt sie um.

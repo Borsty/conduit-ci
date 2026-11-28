@@ -136,7 +136,7 @@ async function refreshRun() {
 }
 function levels(steps) {
   const lv = {}, by = Object.fromEntries(steps.map(s => [s.name, s]));
-  const L = n => lv[n] ??= Math.max(-1, ...(by[n]?.needs || []).filter(d => by[d]).map(L)) + 1;
+  const L = n => lv[n] ??= Math.max(-1, ...[...(by[n]?.needs || []), ...(by[n]?.after || [])].filter(d => by[d]).map(L)) + 1;
   steps.forEach(s => L(s.name));
   const cols = [];
   steps.forEach(s => (cols[lv[s.name]] ??= []).push(s));
@@ -150,7 +150,7 @@ function drawRun(run) {
   const stick = !logEl || logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 30;
   const runtime = run.started ? dur((run.finished || Date.now() / 1000) - run.started) : '–';
   const graph = levels(run.steps).map(col => `<div class="col">${col.map(s => `<div class="node ${esc(s.status)} ${RUN.step === s.name ? 'sel' : ''}" data-step="${esc(s.name)}">
-      <div class="n"><span>${esc(s.name)}</span>${st(s.status || 'pending')}</div><div class="img" title="${esc(s.image)}">${esc(s.image || '')} · ${s.duration != null ? dur(s.duration) : s.reason ? esc(s.reason) : '–'}</div><div class="bar"></div></div>`).join('')}</div>`).join('');
+      <div class="n"><span>${esc(s.name)}</span>${st(s.status || 'pending')}</div><div class="img" title="${esc(s.image)}${s.after?.length ? ' · nach: ' + esc(s.after.join(', ')) : ''}">${esc(s.image || '')} · ${s.duration != null ? dur(s.duration) : s.reason ? esc(s.reason) : '–'}</div><div class="bar"></div></div>`).join('')}</div>`).join('');
   const logs = RUN.events.filter(e => (e.kind === 'log' || e.kind === 'step_end') && (!RUN.step || e.step === RUN.step));
   let ln = 0;
   const lines = logs.map(e => {
@@ -266,7 +266,8 @@ p = Pipeline(<span class="sx-s">"app"</span>, image=<span class="sx-s">"python:3
     ctx.ui.link(<span class="sx-s">"Live"</span>, <span class="sx-s">"https://example.org"</span>)</pre></div>
   <div class="card"><h2>Bausteine</h2><table>
     <tr><td><code>Pipeline(name, image, env)</code></td><td>Standard-Image für alle Steps</td></tr>
-    <tr><td><code>@p.step(needs, image, when, allow_failure)</code></td><td>Step; gleiche Images teilen sich einen Container, <code>image="host"</code> läuft ohne Docker</td></tr>
+    <tr><td><code>@p.step(needs, after, image, when, allow_failure)</code></td><td>Step; <code>needs</code> = Abhängigkeit (bei Fehler übersprungen), <code>after</code> = nur Reihenfolge (läuft trotzdem). Unabhängige Steps laufen parallel; gleiche Images teilen sich einen Container, <code>image="host"</code> läuft ohne Docker</td></tr>
+    <tr><td><code>Pipeline(…, parallel=4)</code></td><td>Höchstzahl gleichzeitiger Steps, <code>1</code> = nacheinander</td></tr>
     <tr><td><code>ctx.sh(cmd, env, check)</code></td><td>Befehl im Container, Workspace unter <code>/workspace</code></td></tr>
     <tr><td><code>ctx.secret(name)</code></td><td><code>CICD_SECRET_NAME</code> oder vom Server; im Log maskiert</td></tr>
     <tr><td><code>ctx.vars</code></td><td>Werte zwischen Steps weiterreichen</td></tr>

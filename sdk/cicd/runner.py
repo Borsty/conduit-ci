@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 import uuid
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
 from .client import Client
@@ -247,9 +248,14 @@ class Run:
         self.reporter = Reporter(client, self.server_run, quiet)
         self.secrets = Secrets(client)
         self.tag = "cicd-" + uuid.uuid4().hex[:8]
+        self.lock = threading.RLock()
 
     def network(self):
         """Ein Docker-Netz pro Run: Step-Container und Services finden sich darin über ihre Namen."""
+        with self.lock:
+            return self._network()
+
+    def _network(self):
         if not getattr(self, "_net", None):
             out = subprocess.run(["docker", "network", "create", "--label", "cicd.run=" + self.tag, self.tag],
                                  capture_output=True, text=True)
@@ -259,6 +265,10 @@ class Run:
         return self._net
 
     def container(self, image):
+        with self.lock:   # parallele Steps mit gleichem Image teilen sich einen Container
+            return self._container(image)
+
+    def _container(self, image):
         if image not in self.containers:
             self.reporter.emit("log", step="docker", text=f"starte {image}")
             argv = ["docker", "run", "-d", "--rm", "--label", "cicd.run=" + self.tag, "--network", self.network(),
@@ -334,48 +344,70 @@ class Run:
         if getattr(self, "_net", None):
             subprocess.run(["docker", "network", "rm", self._net], capture_output=True)
 
+    def _skip_reason(self, s, state, ctx):
+        if self.only and s.name not in self.only:
+            return "nicht ausgewählt"
+        if any(state[d] not in ("success", "allowed_failure") for d in s.needs):
+            return "Abhängigkeit fehlgeschlagen"
+        if s.when and not s.when(ctx):
+            return "Bedingung nicht erfüllt"
+        return None
+
+    def _run_step(self, s, ctx) -> str:
+        st = time.time()
+        try:
+            s.fn(ctx)
+            res = "success"
+        except Exception as e:
+            ctx.log(f"✗ {type(e).__name__}: {e}" if not isinstance(e, StepFailed) else f"✗ {e}")
+            res = "allowed_failure" if s.allow_failure else "failed"
+        self.reporter.emit("step_end", step=s.name, status=res, duration=time.time() - st)
+        return res
+
     def execute(self) -> bool:
+        """Startet jeden Step, sobald alle ``needs`` und ``after`` fertig sind; bis zu ``parallel`` gleichzeitig."""
         t0, status, state = time.time(), "success", {}
         steps = self.pipeline.order()
         if self.only:
-            wanted = set(self.only)
-            missing = wanted - {s.name for s in steps}
+            missing = set(self.only) - {s.name for s in steps}
             if missing:
                 raise SystemExit(f"Unbekannte Steps: {', '.join(sorted(missing))}")
         self.reporter.emit("run_start", pipeline=self.pipeline.name, steps=self.pipeline.describe())
+        pool = ThreadPoolExecutor(max_workers=self.pipeline.parallel, thread_name_prefix="step")
+        pending, running = list(steps), {}
         try:
-            for s in steps:
-                image = s.image or self.pipeline.image or "host"
-                if self.no_docker:
-                    image = "host"
-                skip = None
-                if self.only and s.name not in self.only:
-                    skip = "nicht ausgewählt"
-                elif any(state.get(d) not in ("success", "allowed_failure", None) for d in s.needs):
-                    skip = "Abhängigkeit fehlgeschlagen"
-                ctx = Context(self, s)
-                if not skip and s.when and not s.when(ctx):
-                    skip = "Bedingung nicht erfüllt"
-                if skip:
-                    state[s.name] = "skipped"
-                    self.reporter.emit("step_end", step=s.name, status="skipped", reason=skip, duration=0)
-                    continue
-                self.reporter.emit("step_start", step=s.name, image=image)
-                st = time.time()
-                try:
-                    s.fn(ctx)
-                    res = "success"
-                except Exception as e:
-                    ctx.log(f"✗ {type(e).__name__}: {e}" if not isinstance(e, StepFailed) else f"✗ {e}")
-                    res = "allowed_failure" if s.allow_failure else "failed"
-                state[s.name] = res
-                if res == "failed":
-                    status = "failed"
-                self.reporter.emit("step_end", step=s.name, status=res, duration=time.time() - st)
+            while pending or running:
+                progressed = True
+                while progressed:   # Übersprungene Steps können weitere freigeben
+                    progressed = False
+                    for s in list(pending):
+                        if len(running) >= self.pipeline.parallel:
+                            break
+                        if not all(d in state for d in s.needs + s.after):
+                            continue
+                        pending.remove(s)
+                        progressed = True
+                        ctx = Context(self, s)
+                        skip = self._skip_reason(s, state, ctx)
+                        if skip:
+                            state[s.name] = "skipped"
+                            self.reporter.emit("step_end", step=s.name, status="skipped", reason=skip, duration=0)
+                            continue
+                        image = "host" if self.no_docker else (s.image or self.pipeline.image or "host")
+                        self.reporter.emit("step_start", step=s.name, image=image)
+                        running[pool.submit(self._run_step, s, ctx)] = s.name
+                if not running:
+                    break   # kann nicht passieren (order() prüft Zyklen), schützt vor Endlosschleife
+                done, _ = wait(running, return_when=FIRST_COMPLETED)
+                for f in done:
+                    state[running.pop(f)] = res = f.result()
+                    if res == "failed":
+                        status = "failed"
         except KeyboardInterrupt:
             status = "cancelled"
         finally:
-            self.cleanup()
+            pool.shutdown(wait=False, cancel_futures=True)
+            self.cleanup()   # entfernt die Container, laufende docker exec enden dadurch
             self.reporter.emit("run_end", status=status, duration=time.time() - t0)
             self.reporter.close()
         return status == "success"
