@@ -213,7 +213,7 @@ class Context:
         self.reporter.emit("artifact", step=self.step, type=type, name=name, digest=digest)
 
     def deployed(self, job: str, cluster: str = "default", image: str | None = None, namespace: str = "default",
-                 addr_secret: str = "NOMAD_ADDR", token_secret: str = "NOMAD_TOKEN"):
+                 addr_secret: str = "NOMAD_ADDR", token_secret: str = "NOMAD_TOKEN"):   # token_secret "": ohne ACLs
         """Meldet ein Deploy. Der Server legt den Cluster an; Agents mit ``--nomad`` lesen dann dessen Live-Zustand."""
         self.reporter.emit("deploy", step=self.step, cluster=cluster, job=job, image=image, namespace=namespace,
                            addr_secret=addr_secret, token_secret=token_secret)

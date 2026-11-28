@@ -333,7 +333,7 @@ function clusterCard(c, now) {
   const jobs = s?.jobs || [];
   const head = `<div class="row" style="gap:10px;flex-wrap:wrap"><h2 style="margin:0">⬡ ${esc(c.name)}</h2>
     ${!c.reported ? '<span class="st pending">noch kein Bericht</span>' : !s.ok ? `<span class="st failed">Abfrage fehlgeschlagen</span>` : stale ? `<span class="st allowed_failure">veraltet</span>` : '<span class="st running">live</span>'}
-    <span class="sub">${c.reported ? `Stand ${ago(c.reported)} · ${esc(c.reporter)}` : ''} · Secrets <code>${esc(c.addr_secret)}</code>/<code>${esc(c.token_secret)}</code></span><span class="sp"></span>
+    <span class="sub">${c.reported ? `Stand ${ago(c.reported)} · ${esc(c.reporter)}` : ''} · Secrets <code>${esc(c.addr_secret)}</code>${c.token_secret ? ` / <code>${esc(c.token_secret)}</code>` : ' · ohne ACL-Token'}</span><span class="sp"></span>
     <button class="btn sm ghost" data-act="editcluster" data-c="${esc(JSON.stringify({ name: c.name, addr_secret: c.addr_secret, token_secret: c.token_secret }))}">Bearbeiten</button>
     <button class="btn sm ghost danger" data-act="delcluster" data-id="${esc(c.name)}">Entfernen</button></div>`;
   const hint = !c.reported ? `<p class="sub">Ein Agent mit <code>python -m cicd agent --nomad</code> meldet den Zustand (er braucht Netzzugang zu Nomad und liest die beiden Secrets).</p>`
@@ -363,7 +363,7 @@ async function refreshDeploy() {
 function editCluster(c) {
   drawer(`<h1>${c ? 'Cluster bearbeiten' : 'Nomad-Cluster anlegen'}</h1><label>Name (wie <code>cluster=</code> in der Pipeline)</label><input name="name" required pattern="[A-Za-z0-9_.\-]+" value="${esc(c?.name || '')}" ${c ? 'readonly' : ''}>
     <label>Secret mit der Adresse (z. B. https://nomad.example:4646)</label><input name="addr_secret" required pattern="[A-Za-z0-9_]+" value="${esc(c?.addr_secret || 'NOMAD_ADDR')}">
-    <label>Secret mit dem ACL-Token (nur Lesen reicht)</label><input name="token_secret" required pattern="[A-Za-z0-9_]+" value="${esc(c?.token_secret || 'NOMAD_TOKEN')}">`,
+    <label>Secret mit dem ACL-Token (nur Lesen reicht; leer = Nomad ohne ACLs)</label><input name="token_secret" pattern="[A-Za-z0-9_]*" value="${esc(c ? c.token_secret : 'NOMAD_TOKEN')}">`,
     async d => { await api(`/clusters/${encodeURIComponent(d.name)}`, { method: 'PUT', body: d }); toast('gespeichert'); route(); });
 }
 

@@ -80,10 +80,7 @@ def report_once(client):
     for c in client.get("/api/clusters") or []:
         try:
             addr = client.get(f"/api/secrets/{c['addr_secret']}")["value"]
-            try:
-                token = client.get(f"/api/secrets/{c['token_secret']}")["value"]
-            except RuntimeError:
-                token = ""   # Nomad ohne ACLs
+            token = client.get(f"/api/secrets/{c['token_secret']}")["value"] if c.get("token_secret") else ""
             st = cluster_status(addr, token, c.get("jobs") or [])
         except Exception as e:   # Fehler gehört in die UI, nicht nur ins Agent-Log
             msg = str(e)

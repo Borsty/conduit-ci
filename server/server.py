@@ -3,6 +3,7 @@
     python3 server.py serve                 # Port 8000, Daten in $CICD_DATA (Standard ./data)
     python3 server.py adduser <name>        # Passwort von stdin
     python3 server.py token <name>          # Runner-/Agent-Token anlegen, wird einmal ausgegeben
+    python3 server.py setsecret <NAME>      # Secret-Wert von stdin (z. B. für Skripte ohne UI-Login)
     python3 server.py rotate-key <neu.key>  # alle Secrets auf neuen Master-Schlüssel umschlüsseln
 
 Auth: Browser per Session-Cookie (Login), Runner/Agents per ``Authorization: Bearer <token>``.
@@ -217,7 +218,7 @@ def apply_events(run_id: str, events: list[dict]):
             c = str(ev.get("cluster") or "default")[:64]
             deps.append((run_id, r["pipeline"], r["number"], str(step)[:64], c, str(ev.get("namespace") or "default")[:64],
                          str(ev.get("job", ""))[:200], str(ev.get("image") or "")[:300], t))
-            clus.append((c, str(ev.get("addr_secret") or "NOMAD_ADDR")[:64], str(ev.get("token_secret") or "NOMAD_TOKEN")[:64]))
+            clus.append((c, str(ev.get("addr_secret") or "NOMAD_ADDR")[:64], str(ev.get("token_secret", "NOMAD_TOKEN") or "")[:64]))   # "" = ohne ACLs
         rows.append((run_id, t, kind, str(step)[:64] if step else None, json.dumps(ev, ensure_ascii=False)[:20000]))
     with _lock:
         db().executemany("INSERT INTO events (run,t,kind,step,data) VALUES (?,?,?,?,?)", rows)
@@ -541,7 +542,7 @@ class Handler(BaseHTTPRequestHandler):
             b = self.body()
             write("INSERT INTO clusters (name,addr_secret,token_secret) VALUES (?,?,?) ON CONFLICT(name) DO UPDATE "
                   "SET addr_secret=excluded.addr_secret, token_secret=excluded.token_secret",
-                  (mc.group(1), str(b.get("addr_secret") or "NOMAD_ADDR")[:64], str(b.get("token_secret") or "NOMAD_TOKEN")[:64]))
+                  (mc.group(1), str(b.get("addr_secret") or "NOMAD_ADDR")[:64], str(b.get("token_secret") or "")[:64]))
             return self.send(204)
         if mc and not mc.group(2) and m == "DELETE" and user_only:
             write("DELETE FROM clusters WHERE name=?", (mc.group(1),))
@@ -618,6 +619,12 @@ def main(argv):
             sys.exit("Passwort: mindestens 12 Zeichen")
         write("INSERT OR REPLACE INTO users VALUES (?,?,?)", (argv[2], hash_pw(pw), time.time()))
         print(f"Nutzer {argv[2]} gespeichert")
+    elif cmd == "setsecret" and len(argv) == 3 and re.fullmatch(r"[A-Za-z0-9_]{1,64}", argv[2]):
+        master_key()   # Wert auf stdin, nicht in argv (ps, Shell-History)
+        v = sys.stdin.readline().rstrip("\n")
+        write("INSERT INTO secrets VALUES (?,?,?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value, "
+              "updated=excluded.updated, updated_by=excluded.updated_by", (argv[2], enc(argv[2], v), time.time(), "cli"))
+        print(f"Secret {argv[2]} gespeichert")
     elif cmd == "token" and len(argv) == 3:
         print(new_token(argv[2]))
     else:
