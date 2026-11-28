@@ -147,6 +147,17 @@ def dispatch(req: Request, path: str):
     return Reply(404 if req.is_user else 403, {"error": "unknown route or not allowed"})
 
 
+# Sent on every response, so the server is safe without a proxy that adds them. The UI has no inline scripts
+# (event delegation only); style attributes set from JS need style-src-attr.
+SECURITY_HEADERS = (
+    ("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; style-src-attr 'unsafe-inline'; "
+                                "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"),
+    ("X-Content-Type-Options", "nosniff"),
+    ("Referrer-Policy", "same-origin"),
+    ("Cross-Origin-Opener-Policy", "same-origin"),
+)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "conduit"
     sys_version = ""
@@ -206,6 +217,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", r.ctype + charset)
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
+        for k, v in SECURITY_HEADERS:
+            self.send_header(k, v)
         for k, v in r.headers:
             self.send_header(k, v)
         self.end_headers()
@@ -215,7 +228,7 @@ class Handler(BaseHTTPRequestHandler):
     def static(self, path) -> Reply:
         rel = path.lstrip("/") or "index.html"
         f = (STATIC / rel).resolve()
-        if not str(f).startswith(str(STATIC.resolve())) or not f.is_file():
+        if not f.is_relative_to(STATIC.resolve()) or not f.is_file():
             f = STATIC / "index.html"   # single-page app: unknown paths get the UI
         return Reply(200, f.read_bytes(), ctype=mimetypes.guess_type(f.name)[0] or "application/octet-stream")
 
