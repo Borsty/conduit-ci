@@ -31,13 +31,13 @@ def host(ctx) -> str:
 def build(ctx):
     commit = git_meta(ctx.workspace).get("commit") or time.strftime("%Y%m%d-%H%M%S")
     ctx.vars["tag"] = commit
-    ctx.docker_build(f"conduit-server:{commit}", context="server", build_args={"VERSION": commit})
+    ctx.docker_build(f"conduit-server:{commit}", context="../server", build_args={"VERSION": commit})
     ctx.ui.badge("Image", f"conduit-server:{commit}", tone="info")
 
 
 @p.step(needs=[build], image=kit.NOMAD_IMAGE)
 def deploy(ctx):
-    kit.nomad_deploy(ctx, "deploy/nomad/conduit-server.nomad.hcl", cluster=ctx.params.get("cluster", "default"),
+    kit.nomad_deploy(ctx, "nomad/conduit-server.nomad.hcl", cluster=ctx.params.get("cluster", "default"),
                      vars={"image_tag": ctx.vars["tag"], "host": host(ctx)},
                      addr_secret=ctx.params.get("addr_secret", "NOMAD_ADDR"), token_secret=None)
 
