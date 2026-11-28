@@ -1,0 +1,287 @@
+// cicd Web-UI: Vanilla-JS, Hash-Router, kein Build. Strenge CSP: keine Inline-Handler, alles per Delegation.
+'use strict';
+const $app = document.getElementById('app');
+const API = 'api';
+let me = null, timer = null;
+
+// ---------- Hilfen ----------
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ago = t => { if (!t) return '–'; const s = Date.now() / 1000 - t; if (s < 60) return 'gerade eben'; if (s < 3600) return `vor ${Math.floor(s / 60)} min`; if (s < 86400) return `vor ${Math.floor(s / 3600)} h`; return new Date(t * 1000).toLocaleDateString('de-DE'); };
+const dur = s => s == null ? '–' : s < 60 ? `${s.toFixed(1)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
+const ST = { success: 'erfolgreich', failed: 'fehlgeschlagen', running: 'läuft', starting: 'startet', queued: 'wartet', pending: 'offen', skipped: 'übersprungen', cancelled: 'abgebrochen', allowed_failure: 'Fehler erlaubt' };
+const st = s => `<span class="st ${esc(s)}">${esc(ST[s] || s)}</span>`;
+const COL = { success: 'var(--ok)', failed: 'var(--err)', running: 'var(--run)', starting: 'var(--run)', allowed_failure: 'var(--warn)' };
+
+async function api(path, opt = {}) {
+  const r = await fetch(`${API}${path}`, { ...opt, headers: { 'Content-Type': 'application/json', 'X-CICD': '1', ...(opt.headers || {}) }, body: opt.body ? JSON.stringify(opt.body) : undefined });
+  if (r.status === 401 && path !== '/login') { me = null; renderLogin(); throw new Error('nicht angemeldet'); }
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
+  return r.status === 204 ? null : r.json();
+}
+function toast(msg) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.append(t); setTimeout(() => t.remove(), 3200); }
+
+function drawer(html, onSubmit) {
+  const s = document.createElement('div'); s.className = 'scrim';
+  s.innerHTML = `<form class="drawer">${html}<div class="acts"><button class="btn pri" type="submit">Speichern</button><button class="btn ghost" type="button" data-close>Abbrechen</button></div></form>`;
+  const close = () => s.remove();
+  s.addEventListener('click', e => { if (e.target === s || e.target.closest('[data-close]')) close(); });
+  s.querySelector('form').addEventListener('submit', async e => { e.preventDefault(); try { if (await onSubmit(Object.fromEntries(new FormData(e.target)), s) !== false) close(); } catch (err) { toast(err.message); } });
+  document.body.append(s); s.querySelector('input,textarea')?.focus();
+  return s;
+}
+
+// ---------- Login ----------
+function renderLogin() {
+  clearInterval(timer);
+  $app.innerHTML = `<div class="login"><form class="card" id="lf">
+    <div class="brand"><img src="favicon.svg" alt="">cicd</div>
+    <div class="sub" style="text-align:center">Pipelines in Python, Builds in Docker</div>
+    <label>Benutzername</label><input name="user" autocomplete="username" required>
+    <label>Passwort</label><input name="password" type="password" autocomplete="current-password" required>
+    <button class="btn pri" style="width:100%;justify-content:center;margin-top:18px">Anmelden</button>
+    <div class="err" id="le"></div></form></div>`;
+  document.getElementById('lf').addEventListener('submit', async e => {
+    e.preventDefault();
+    try { await api('/login', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); boot(); }
+    catch (err) { document.getElementById('le').textContent = err.message; }
+  });
+}
+
+// ---------- Shell ----------
+const NAV = [['#/', 'Pipelines', 'M4 6h16M4 12h10M4 18h6'], ['#/runs', 'Runs', 'M5 4l14 8-14 8z'], ['#/secrets', 'Secrets', 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z'], ['#/agents', 'Agents & Tokens', 'M4 7h16v10H4zM8 21h8M12 17v4'], ['#/docs', 'Pipeline-Skript', 'M8 4H5v16h3M16 4h3v16h-3M10 9l-2 3 2 3M14 9l2 3-2 3']];
+function shell(active, inner) {
+  const ic = d => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
+  $app.innerHTML = `<div class="shell"><aside class="side"><div class="brand"><img src="favicon.svg" alt="">cicd</div>
+    <nav class="nav">${NAV.map(([h, t, d]) => `<a href="${h}" class="${active === h ? 'on' : ''}">${ic(d)}${t}</a>`).join('')}</nav>
+    <div class="foot"><span>${esc(me)}</span><button class="btn sm ghost" data-act="logout">Abmelden</button></div></aside>
+    <main id="main">${inner}</main></div>`;
+}
+document.addEventListener('click', async e => {
+  const a = e.target.closest('[data-act]'); if (!a) return;
+  const act = a.dataset.act, id = a.dataset.id;
+  try {
+    if (act === 'logout') { await api('/logout', { method: 'POST' }); me = null; renderLogin(); }
+    if (act === 'trigger') { const r = await api(`/jobs/${id}/trigger`, { method: 'POST' }); location.hash = `#/runs/${r.id}`; }
+    if (act === 'newjob') newJob();
+    if (act === 'deljob' && confirm('Job löschen? Runs bleiben erhalten.')) { await api(`/jobs/${id}`, { method: 'DELETE' }); route(); }
+    if (act === 'cancel') { await api(`/runs/${id}/cancel`, { method: 'POST' }); route(); }
+    if (act === 'newsecret') editSecret();
+    if (act === 'editsecret') editSecret(id);
+    if (act === 'delsecret' && confirm(`Secret ${id} löschen?`)) { await api(`/secrets/${id}`, { method: 'DELETE' }); route(); }
+    if (act === 'newtoken') newToken();
+    if (act === 'deltoken' && confirm(`Token ${id} widerrufen?`)) { await api(`/tokens/${id}`, { method: 'DELETE' }); route(); }
+  } catch (err) { toast(err.message); }
+});
+document.addEventListener('click', e => { const r = e.target.closest('tr[data-go], [data-go]:not(a)'); if (r && !e.target.closest('[data-act]')) location.hash = r.dataset.go; });
+
+// ---------- Pipelines ----------
+async function viewPipelines() {
+  shell('#/', '<div class="head"><h1>Pipelines</h1></div><div class="empty">lädt …</div>');
+  const [jobs, runs] = await Promise.all([api('/jobs'), api('/runs?limit=200')]);
+  const byPipe = {};
+  for (const r of runs) (byPipe[r.pipeline] ??= []).push(r);
+  const names = [...new Set([...jobs.map(j => j.name), ...Object.keys(byPipe)])].sort();
+  const card = n => {
+    const job = jobs.find(j => j.name === n), rs = byPipe[n] || [], last = rs[0];
+    const spark = rs.slice(0, 20).reverse().map(r => `<i style="--c:${COL[r.status] || 'var(--dim)'};height:${30 + Math.min(70, ((r.finished || 0) - (r.started || 0)) * 8)}%"></i>`).join('');
+    return `<div class="card pipe" data-go="${last ? `#/runs/${last.id}` : '#/'}">
+      <div class="top"><span class="name">${esc(n)}</span>${last ? st(last.status) : '<span class="st pending">noch nie</span>'}</div>
+      <div class="spark">${spark || '<span class="sub">noch keine Runs</span>'}</div>
+      <div class="meta"><span>${job ? `⎇ ${esc(job.ref)} · ${esc(job.file)}` : 'nur lokale Runs'}</span>${last ? `<span>#${last.number} ${ago(last.created)}</span><span>${esc(last.meta.commit || '')}</span>` : ''}</div>
+      ${job ? `<div style="display:flex;gap:8px"><button class="btn sm pri" data-act="trigger" data-id="${job.id}">▶ Starten</button><button class="btn sm ghost danger" data-act="deljob" data-id="${job.id}">Löschen</button></div>` : ''}
+    </div>`;
+  };
+  document.getElementById('main').innerHTML = `<div class="head"><h1>Pipelines</h1><span class="sub">${names.length} Pipelines · ${runs.length} Runs</span><span class="sp"></span><button class="btn pri" data-act="newjob">+ Job anlegen</button></div>
+    ${names.length ? `<div class="grid g2">${names.map(card).join('')}</div>` : `<div class="card empty">Noch nichts da. Lege einen Job an oder melde einen lokalen Run:<br><br><code>python -m cicd run --report</code></div>`}`;
+}
+function newJob() {
+  drawer(`<h1>Job anlegen</h1><p class="sub">Ein Agent klont das Repository und führt die Pipeline-Datei aus.</p>
+    <label>Name</label><input name="name" required pattern="[A-Za-z0-9_.\\-]+" placeholder="mein-projekt">
+    <label>Repository (Git-URL oder Pfad auf dem Agent)</label><input name="repo" required placeholder="https://github.com/me/app.git">
+    <label>Branch</label><input name="ref" value="main">
+    <label>Pipeline-Datei</label><input name="file" value="pipeline.py">`, async d => { await api('/jobs', { method: 'POST', body: d }); toast('Job angelegt'); route(); });
+}
+
+// ---------- Runs ----------
+async function viewRuns() {
+  shell('#/runs', '<div class="head"><h1>Runs</h1></div><div class="empty">lädt …</div>');
+  const runs = await api('/runs?limit=100');
+  document.getElementById('main').innerHTML = `<div class="head"><h1>Runs</h1><span class="sub">die letzten ${runs.length}</span></div>
+    <div class="card" style="padding:4px 8px">${runs.length ? `<table><thead><tr><th>Status</th><th>Pipeline</th><th>#</th><th>Quelle</th><th>Commit</th><th>Dauer</th><th>Gestartet</th></tr></thead><tbody>
+    ${runs.map(r => `<tr class="click" data-go="#/runs/${r.id}"><td>${st(r.status)}</td><td><b>${esc(r.pipeline)}</b></td><td>${r.number}</td>
+      <td>${esc(r.source)}${r.agent ? ` · <span class="sub">${esc(r.agent)}</span>` : r.meta.host ? ` · <span class="sub">${esc(r.meta.host)}</span>` : ''}</td>
+      <td class="mono">${esc(r.meta.commit || '')} <span class="sub">${esc((r.meta.message || '').slice(0, 50))}</span></td>
+      <td>${r.finished && r.started ? dur(r.finished - r.started) : '–'}</td><td>${ago(r.created)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Noch keine Runs.</div>'}</div>`;
+}
+
+const RUN = { id: null, after: 0, events: [], step: null };
+async function viewRun(id) {
+  if (RUN.id !== id) Object.assign(RUN, { id, after: 0, events: [], step: null });
+  shell('#/runs', '<div class="empty">lädt …</div>');
+  await refreshRun();
+  timer = setInterval(refreshRun, 1500);
+}
+async function refreshRun() {
+  const id = RUN.id;
+  const [run, evs] = await Promise.all([api(`/runs/${id}`), api(`/runs/${id}/events?after=${RUN.after}`)]);
+  if (RUN.id !== id) return;
+  RUN.events.push(...evs); if (evs.length) RUN.after = evs.at(-1).seq;
+  const done = ['success', 'failed', 'cancelled'].includes(run.status);
+  if (done && !evs.length && document.getElementById('log')) { clearInterval(timer); return; }
+  drawRun(run);
+  if (done) clearInterval(timer);
+}
+function levels(steps) {
+  const lv = {}, by = Object.fromEntries(steps.map(s => [s.name, s]));
+  const L = n => lv[n] ??= Math.max(-1, ...(by[n]?.needs || []).filter(d => by[d]).map(L)) + 1;
+  steps.forEach(s => L(s.name));
+  const cols = [];
+  steps.forEach(s => (cols[lv[s.name]] ??= []).push(s));
+  return cols;
+}
+function drawRun(run) {
+  const theme = RUN.events.filter(e => e.kind === 'ui' && e.widget.type === 'theme').map(e => e.widget).reduce((a, w) => ({ ...a, ...Object.fromEntries(Object.entries(w).filter(([, v]) => v)) }), {});
+  const main = document.getElementById('main');
+  if (theme.accent && CSS.supports('color', theme.accent)) main.style.setProperty('--acc', theme.accent); else main.style.removeProperty('--acc');
+  const logEl = document.getElementById('log');
+  const stick = !logEl || logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 30;
+  const runtime = run.started ? dur((run.finished || Date.now() / 1000) - run.started) : '–';
+  const graph = levels(run.steps).map(col => `<div class="col">${col.map(s => `<div class="node ${esc(s.status)} ${RUN.step === s.name ? 'sel' : ''}" data-step="${esc(s.name)}">
+      <div class="n"><span>${esc(s.name)}</span>${st(s.status || 'pending')}</div><div class="img" title="${esc(s.image)}">${esc(s.image || '')} · ${s.duration != null ? dur(s.duration) : s.reason ? esc(s.reason) : '–'}</div><div class="bar"></div></div>`).join('')}</div>`).join('');
+  const logs = RUN.events.filter(e => (e.kind === 'log' || e.kind === 'step_end') && (!RUN.step || e.step === RUN.step));
+  let ln = 0;
+  const lines = logs.map(e => {
+    if (e.kind === 'step_end') return `<div class="l"><span class="ln"></span><span class="sn">${esc(e.step)}</span><span class="ev">■ ${esc(ST[e.status] || e.status)}${e.duration ? ` in ${dur(e.duration)}` : ''}${e.reason ? ` (${esc(e.reason)})` : ''}</span></div>`;
+    const cls = e.cmd ? 'cmd' : e.text.startsWith('✗') ? 'bad' : '';
+    return `<div class="l"><span class="ln">${++ln}</span><span class="sn">${esc(e.step)}</span><span class="${cls}">${esc(e.text)}</span></div>`;
+  }).join('');
+  const widgets = RUN.events.filter(e => e.kind === 'ui' && e.widget.type !== 'theme' && (!RUN.step || e.widget.step === RUN.step)).map(e => widget(e.widget)).join('');
+  const m = run.meta;
+  main.innerHTML = `<div class="runhead"><div class="row"><a href="#/runs" class="sub">← Runs</a></div>
+    <div class="row" style="margin-top:8px"><h1>${esc(theme.title || run.pipeline)} <span class="sub">#${run.number}</span></h1>${st(run.status)}<span class="sp" style="flex:1"></span>
+    ${run.status === 'queued' ? `<button class="btn sm danger" data-act="cancel" data-id="${run.id}">Abbrechen</button>` : ''}
+    ${run.job ? `<button class="btn sm pri" data-act="trigger" data-id="${run.job}">↻ Erneut starten</button>` : ''}</div>
+    <div class="meta" style="margin-top:8px"><span>⏱ ${runtime}</span><span>${esc(run.source)}${run.agent ? ' · ' + esc(run.agent) : ''}</span>${m.host ? `<span>🖥 ${esc(m.host)}</span>` : ''}${m.branch ? `<span>⎇ ${esc(m.branch)}</span>` : ''}${m.commit ? `<span class="mono">${esc(m.commit)} ${esc(m.message || '')}</span>` : ''}<span>von ${esc(m.by || '?')}</span><span>${ago(run.created)}</span></div></div>
+    <div class="card" style="margin-bottom:16px"><h2>Ablauf</h2><div class="graph">${graph || '<span class="sub">Steps erscheinen, sobald ein Agent den Run übernimmt …</span>'}</div></div>
+    <div class="split"><div><div class="tabs"><button data-step="" class="${RUN.step ? '' : 'on'}">Alle Steps</button>${run.steps.map(s => `<button data-step="${esc(s.name)}" class="${RUN.step === s.name ? 'on' : ''}">${esc(s.name)}</button>`).join('')}</div>
+      <div class="log" id="log">${lines || '<div class="l"><span></span><span></span><span class="ev">noch keine Ausgabe</span></div>'}</div></div>
+      <div class="widgets"><h2>Ergebnisse</h2>${widgets || '<div class="sub">Die Pipeline kann hier mit <code>ctx.ui.*</code> Badges, Kennzahlen, Links, Tabellen und Text anzeigen.</div>'}</div></div>`;
+  const nl = document.getElementById('log');
+  if (stick) nl.scrollTop = nl.scrollHeight; else nl.scrollTop = logEl.scrollTop;
+}
+document.addEventListener('click', e => { const s = e.target.closest('[data-step]'); if (s && RUN.id && location.hash.startsWith('#/runs/')) { RUN.step = s.dataset.step === RUN.step ? null : (s.dataset.step || null); refreshRun(); } });
+
+function md(t) { // bewusst klein: escapen, dann **fett**, `code`, Zeilen
+  return esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>').split(/\n{2,}/).map(p => `<p>${p.replace(/\n/g, '<br>')}</p>`).join('');
+}
+function widget(w) {
+  const tone = esc(w.tone || 'info'), lb = `<div class="lb"><span>${esc(w.label)}</span><span>${esc(w.step)}</span></div>`;
+  switch (w.type) {
+    case 'badge': return `<div class="w ${tone}">${lb}<div class="val">${esc(w.value)}</div></div>`;
+    case 'metric': return `<div class="w ${tone}">${lb}<div class="val">${esc(w.value)} <small>${esc(w.unit)}</small></div></div>`;
+    case 'progress': return `<div class="w ${tone}">${lb}<div class="val">${Math.round(w.value * 100)} <small>%</small></div><div class="pb"><i style="width:${w.value * 100}%"></i></div></div>`;
+    case 'link': return /^https?:\/\//.test(w.value) ? `<div class="w">${lb}<a href="${esc(w.value)}" target="_blank" rel="noopener noreferrer">${esc(w.value)} ↗</a></div>` : '';
+    case 'markdown': return `<div class="w">${lb}<div class="md">${md(w.text)}</div></div>`;
+    case 'table': { const cols = [...new Set((w.rows || []).flatMap(r => Object.keys(r)))]; return `<div class="w">${lb}<table><tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr>${(w.rows || []).map(r => `<tr>${cols.map(c => `<td>${esc(r[c])}</td>`).join('')}</tr>`).join('')}</table></div>`; }
+    default: return '';
+  }
+}
+
+// ---------- Secrets ----------
+async function viewSecrets() {
+  shell('#/secrets', '<div class="empty">lädt …</div>');
+  const rows = await api('/secrets');
+  document.getElementById('main').innerHTML = `<div class="head"><h1>Secrets</h1><span class="sub">Werte sind hier nie lesbar, nur Runner mit Token holen sie ab: <code>ctx.secret("NAME")</code></span><span class="sp"></span><button class="btn pri" data-act="newsecret">+ Secret</button></div>
+    <div class="card" style="padding:4px 8px">${rows.length ? `<table><thead><tr><th>Name</th><th>Geändert</th><th>von</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td class="mono">${esc(r.name)}</td><td>${ago(r.updated)}</td><td>${esc(r.updated_by)}</td>
+      <td style="text-align:right"><button class="btn sm ghost" data-act="editsecret" data-id="${esc(r.name)}">Ersetzen</button> <button class="btn sm ghost danger" data-act="delsecret" data-id="${esc(r.name)}">Löschen</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Noch keine Secrets.</div>'}</div>`;
+}
+function editSecret(name) {
+  drawer(`<h1>${name ? 'Secret ersetzen' : 'Secret anlegen'}</h1><label>Name (A-Z, 0-9, _)</label><input name="name" required pattern="[A-Za-z0-9_]+" value="${esc(name || '')}" ${name ? 'readonly' : ''}>
+    <label>Wert</label><textarea name="value" rows="4" required autocomplete="off"></textarea>`, async d => { await api(`/secrets/${encodeURIComponent(d.name)}`, { method: 'PUT', body: { value: d.value } }); toast('gespeichert'); route(); });
+}
+
+// ---------- Agents & Tokens ----------
+async function viewAgents() {
+  shell('#/agents', '<div class="empty">lädt …</div>');
+  const rows = await api('/agents');
+  const origin = location.href.split('#')[0].replace(/\/$/, '');
+  document.getElementById('main').innerHTML = `<div class="head"><h1>Agents & Tokens</h1><span class="sp"></span><button class="btn pri" data-act="newtoken">+ Token</button></div>
+    <div class="grid" style="grid-template-columns:1fr 1fr"><div class="card" style="padding:4px 8px">${rows.length ? `<table><thead><tr><th>Token</th><th>Angelegt</th><th>Zuletzt benutzt</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.name)}</b></td><td>${ago(r.created)}</td><td>${ago(r.last_used)}</td><td style="text-align:right"><button class="btn sm ghost danger" data-act="deltoken" data-id="${esc(r.name)}">Widerrufen</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Keine Tokens.</div>'}</div>
+    <div class="card"><h2>Rechner anbinden</h2><p class="sub">Ein Token gilt für lokale Runs (Bericht + Secrets) und für Agents, die Jobs abholen.</p>
+<pre class="code"><span class="sx-c"># einmalig</span>
+pip install ./sdk            <span class="sx-c"># oder PYTHONPATH=…/cicd/sdk</span>
+python -m cicd login ${esc(origin)} &lt;token&gt;
+
+<span class="sx-c"># Pipeline lokal, Secrets vom Server</span>
+python -m cicd run pipeline.py
+<span class="sx-c"># … und in der UI anzeigen</span>
+python -m cicd run --report
+<span class="sx-c"># nur einzelne Steps</span>
+python -m cicd run -s test -s lint
+<span class="sx-c"># als Agent für Jobs aus der UI</span>
+python -m cicd agent</pre></div></div>`;
+}
+function newToken() {
+  drawer(`<h1>Token anlegen</h1><label>Name (z. B. laptop, agent-unraid)</label><input name="name" required pattern="[A-Za-z0-9_.\\-]+">`, async (d, s) => {
+    const r = await api('/tokens', { method: 'POST', body: d });
+    s.querySelector('form').innerHTML = `<h1>Token „${esc(r.name)}"</h1><p class="sub">Wird nur jetzt angezeigt. Wer ihn hat, kann alle Secrets lesen.</p><div class="secret">${esc(r.token)}</div><div class="acts"><button class="btn pri" type="button" data-close>Fertig</button></div>`;
+    s.addEventListener('click', e => { if (e.target.closest('[data-close]')) route(); });
+    return false;
+  });
+}
+
+// ---------- Doku ----------
+function viewDocs() {
+  shell('#/docs', `<div class="head"><h1>Pipeline-Skript</h1><span class="sub">Eine <code>pipeline.py</code> im Repository, reines Python</span></div>
+  <div class="grid g2"><div class="card"><h2>Beispiel</h2><pre class="code"><span class="sx-k">from</span> cicd <span class="sx-k">import</span> Pipeline
+
+p = Pipeline(<span class="sx-s">"app"</span>, image=<span class="sx-s">"python:3.13-slim"</span>)
+
+<span class="sx-f">@p.step</span>()
+<span class="sx-k">def</span> test(ctx):
+    ctx.sh(<span class="sx-s">"pip install -e . &amp;&amp; pytest -q"</span>)
+    ctx.ui.badge(<span class="sx-s">"Tests"</span>, <span class="sx-s">"grün"</span>, tone=<span class="sx-s">"ok"</span>)
+
+<span class="sx-f">@p.step</span>(image=<span class="sx-s">"node:22-alpine"</span>)
+<span class="sx-k">def</span> frontend(ctx):
+    ctx.sh(<span class="sx-s">"npm ci &amp;&amp; npm run build"</span>)
+
+<span class="sx-f">@p.step</span>(needs=[test, frontend],
+         when=<span class="sx-k">lambda</span> ctx: <span class="sx-k">not</span> ctx.local)
+<span class="sx-k">def</span> deploy(ctx):
+    tok = ctx.secret(<span class="sx-s">"DEPLOY_TOKEN"</span>)
+    ctx.sh(<span class="sx-s">"./deploy.sh"</span>, env={<span class="sx-s">"TOKEN"</span>: tok})
+    ctx.ui.link(<span class="sx-s">"Live"</span>, <span class="sx-s">"https://example.org"</span>)</pre></div>
+  <div class="card"><h2>Bausteine</h2><table>
+    <tr><td><code>Pipeline(name, image, env)</code></td><td>Standard-Image für alle Steps</td></tr>
+    <tr><td><code>@p.step(needs, image, when, allow_failure)</code></td><td>Step; gleiche Images teilen sich einen Container, <code>image="host"</code> läuft ohne Docker</td></tr>
+    <tr><td><code>ctx.sh(cmd, env, check)</code></td><td>Befehl im Container, Workspace unter <code>/workspace</code></td></tr>
+    <tr><td><code>ctx.secret(name)</code></td><td><code>CICD_SECRET_NAME</code> oder vom Server; im Log maskiert</td></tr>
+    <tr><td><code>ctx.vars</code></td><td>Werte zwischen Steps weiterreichen</td></tr>
+    <tr><td><code>ctx.local</code></td><td>True bei lokalen Runs ohne Server</td></tr>
+    <tr><td><code>ctx.ui.badge / metric / progress</code></td><td>Kennzahlen in der Run-Ansicht (<code>tone</code>: ok, warn, err, info)</td></tr>
+    <tr><td><code>ctx.ui.link / table / markdown</code></td><td>Links, Tabellen, Text</td></tr>
+    <tr><td><code>ctx.ui.theme(accent, title)</code></td><td>Akzentfarbe und Titel der Run-Seite</td></tr>
+  </table></div></div>`);
+}
+
+// ---------- Router ----------
+async function route() {
+  clearInterval(timer);
+  const h = location.hash || '#/';
+  try {
+    const m = h.match(/^#\/runs\/([a-f0-9]{12})$/);
+    if (m) return await viewRun(m[1]);
+    if (h === '#/runs') return await viewRuns();
+    if (h === '#/secrets') return await viewSecrets();
+    if (h === '#/agents') return await viewAgents();
+    if (h === '#/docs') return viewDocs();
+    return await viewPipelines();
+  } catch (e) { if (me) toast(e.message); }
+}
+async function boot() {
+  try { me = (await api('/whoami')).name; } catch { return; }
+  route();
+}
+window.addEventListener('hashchange', route);
+boot();

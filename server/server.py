@@ -1,0 +1,448 @@
+"""cicd-Server: Web-UI, API für Runner/Agents, Secrets. Nur Python-Standardbibliothek + SQLite.
+
+    python3 server.py serve                 # Port 8000, Daten in $CICD_DATA (Standard ./data)
+    python3 server.py adduser <name>        # Passwort von stdin
+    python3 server.py token <name>          # Runner-/Agent-Token anlegen, wird einmal ausgegeben
+
+Auth: Browser per Session-Cookie (Login), Runner/Agents per ``Authorization: Bearer <token>``.
+Läuft hinter nginx unter dem Pfad $CICD_BASE (Standard /CICD).
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import mimetypes
+import os
+import re
+import secrets
+import sqlite3
+import sys
+import threading
+import time
+import uuid
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+BASE = os.environ.get("CICD_BASE", "/CICD").rstrip("/")
+DATA = Path(os.environ.get("CICD_DATA", Path(__file__).parent / "data"))
+STATIC = Path(__file__).parent / "static"
+SESSION_TTL = 12 * 3600
+SECURE_COOKIE = os.environ.get("CICD_INSECURE_COOKIE") != "1"
+MAX_BODY = 2 * 1024 * 1024
+NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (name TEXT PRIMARY KEY, pw TEXT NOT NULL, created REAL);
+CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, user TEXT, expires REAL);
+CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, name TEXT, created REAL, last_used REAL);
+CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, name TEXT UNIQUE, repo TEXT, ref TEXT, file TEXT, created REAL);
+CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, job TEXT, pipeline TEXT, status TEXT, source TEXT,
+  steps TEXT, meta TEXT, created REAL, started REAL, finished REAL, agent TEXT, number INTEGER);
+CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, run TEXT, t REAL, kind TEXT, step TEXT, data TEXT);
+CREATE INDEX IF NOT EXISTS events_run ON events(run, seq);
+CREATE TABLE IF NOT EXISTS secrets (name TEXT PRIMARY KEY, value TEXT, updated REAL, updated_by TEXT);
+"""
+
+_local = threading.local()
+_lock = threading.Lock()  # SQLite-Schreibzugriffe serialisieren
+_login_fail: dict[str, list[float]] = {}
+
+
+def db() -> sqlite3.Connection:
+    c = getattr(_local, "c", None)
+    if c is None:
+        DATA.mkdir(parents=True, exist_ok=True)
+        c = sqlite3.connect(DATA / "cicd.db", timeout=10)
+        c.row_factory = sqlite3.Row
+        c.execute("PRAGMA journal_mode=DELETE")  # WAL ist auf NFS/FUSE unzuverlässig
+        _local.c = c
+    return c
+
+
+def init_db():
+    with _lock:
+        db().executescript(SCHEMA)
+        db().commit()
+
+
+def hash_pw(pw: str) -> str:
+    salt = secrets.token_bytes(16)
+    h = hashlib.scrypt(pw.encode(), salt=salt, n=2**14, r=8, p=1)
+    return f"scrypt${salt.hex()}${h.hex()}"
+
+
+def check_pw(pw: str, stored: str) -> bool:
+    try:
+        _, salt, h = stored.split("$")
+        return hmac.compare_digest(hashlib.scrypt(pw.encode(), salt=bytes.fromhex(salt), n=2**14, r=8, p=1).hex(), h)
+    except Exception:
+        return False
+
+
+def tok_hash(t: str) -> str:
+    return hashlib.sha256(t.encode()).hexdigest()
+
+
+def new_token(name: str) -> str:
+    t = "cicd_" + secrets.token_urlsafe(32)
+    with _lock:
+        db().execute("INSERT INTO tokens VALUES (?,?,?,NULL)", (tok_hash(t), name, time.time()))
+        db().commit()
+    return t
+
+
+def write(sql, args=()):
+    with _lock:
+        cur = db().execute(sql, args)
+        db().commit()
+        return cur
+
+
+def run_row(r) -> dict:
+    d = dict(r)
+    d["steps"] = json.loads(d["steps"] or "[]")
+    d["meta"] = json.loads(d["meta"] or "{}")
+    return d
+
+
+def apply_events(run_id: str, events: list[dict]):
+    """Speichert Ereignisse und führt Status von Run und Steps nach."""
+    r = db().execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
+    if not r:
+        raise KeyError(run_id)
+    steps = {s["name"]: s for s in json.loads(r["steps"] or "[]")}
+    status, started, finished = r["status"], r["started"], r["finished"]
+    rows = []
+    for ev in events[:5000]:
+        kind = str(ev.get("kind", ""))[:32]
+        t = float(ev.get("t", time.time()))
+        step = ev.get("step")
+        if kind == "run_start":
+            status, started = "running", started or t
+        elif kind == "step_start" and step in steps:
+            steps[step].update(status="running", started=t, image=ev.get("image"))
+        elif kind == "step_end" and step in steps:
+            steps[step].update(status=ev.get("status"), duration=ev.get("duration"), reason=ev.get("reason"))
+        elif kind == "run_end":
+            status, finished = ev.get("status", "failed"), t
+            for s in steps.values():
+                if s.get("status") in (None, "pending", "running"):
+                    s["status"] = "skipped" if s.get("status") != "running" else status
+        rows.append((run_id, t, kind, str(step)[:64] if step else None, json.dumps(ev, ensure_ascii=False)[:20000]))
+    with _lock:
+        db().executemany("INSERT INTO events (run,t,kind,step,data) VALUES (?,?,?,?,?)", rows)
+        db().execute("UPDATE runs SET status=?, started=?, finished=?, steps=? WHERE id=?",
+                     (status, started, finished, json.dumps(list(steps.values())), run_id))
+        db().commit()
+
+
+def next_number(pipeline):
+    r = db().execute("SELECT COALESCE(MAX(number),0)+1 FROM runs WHERE pipeline=?", (pipeline,)).fetchone()
+    return r[0]
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "cicd"
+    sys_version = ""
+
+    def log_message(self, fmt, *args):  # kein Zugriffsprotokoll (Datenschutz, wie sjandt-web)
+        pass
+
+    # ---------- Hilfen ----------
+    def send(self, code, body=None, ctype="application/json", headers=None):
+        raw = b"" if body is None else (body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode())
+        self.send_response(code)
+        self.send_header("Content-Type", ctype + ("; charset=utf-8" if ctype.startswith(("application/json", "text/")) else ""))
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(raw)
+
+    def err(self, code, msg):
+        self.send(code, {"error": msg})
+
+    def body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > MAX_BODY:
+            raise ValueError("Body zu groß")
+        raw = self.rfile.read(n) if n else b""
+        return json.loads(raw) if raw else {}
+
+    def ip(self):
+        # Traefik hängt die echte Client-IP rechts an X-Forwarded-For an; linke Einträge sind fälschbar
+        xff = [x.strip() for x in self.headers.get("X-Forwarded-For", "").split(",") if x.strip()]
+        return xff[-1] if xff else self.headers.get("X-Real-IP") or self.client_address[0]
+
+    def cookie_session(self):
+        m = re.search(r"(?:^|;\s*)cicd_session=([A-Za-z0-9_-]+)", self.headers.get("Cookie", ""))
+        if not m:
+            return None
+        r = db().execute("SELECT user, expires FROM sessions WHERE id=?", (m.group(1),)).fetchone()
+        return r["user"] if r and r["expires"] > time.time() else None
+
+    def bearer(self):
+        a = self.headers.get("Authorization", "")
+        if not a.startswith("Bearer "):
+            return None
+        h = tok_hash(a[7:].strip())
+        r = db().execute("SELECT name FROM tokens WHERE hash=?", (h,)).fetchone()
+        if r:
+            write("UPDATE tokens SET last_used=? WHERE hash=?", (time.time(), h))
+            return r["name"]
+        return None
+
+    def auth(self, allow_token=True):
+        """Nutzer (Cookie) oder Token. Schreibende Cookie-Requests brauchen X-CICD (CSRF-Schutz)."""
+        u = self.cookie_session()
+        if u:
+            if self.command != "GET" and self.headers.get("X-CICD") != "1":
+                return None
+            return ("user", u)
+        if allow_token:
+            t = self.bearer()
+            if t:
+                return ("token", t)
+        return None
+
+    # ---------- Routing ----------
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_GET(self):
+        self.route("GET")
+
+    def do_POST(self):
+        self.route("POST")
+
+    def do_PUT(self):
+        self.route("PUT")
+
+    def do_DELETE(self):
+        self.route("DELETE")
+
+    def route(self, method):
+        u = urlparse(self.path)
+        path = u.path
+        if path == BASE:
+            return self.send(302, None, headers={"Location": BASE + "/"})
+        if not path.startswith(BASE + "/"):
+            return self.err(404, "nicht gefunden")
+        path = path[len(BASE):]
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        try:
+            if path.startswith("/api/"):
+                return self.api(method, path[4:], q)
+            if method in ("GET", "HEAD"):
+                return self.static(path)
+            return self.err(405, "Methode nicht erlaubt")
+        except (ValueError, json.JSONDecodeError) as e:
+            return self.err(400, str(e))
+        except KeyError as e:
+            return self.err(404, f"nicht gefunden: {e}")
+
+    def static(self, path):
+        rel = path.lstrip("/") or "index.html"
+        f = (STATIC / rel).resolve()
+        if not str(f).startswith(str(STATIC.resolve())) or not f.is_file():
+            f = STATIC / "index.html"
+        ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+        self.send(200, f.read_bytes(), ctype)
+
+    def api(self, m, p, q):
+        if p == "/health":
+            return self.send(200, {"ok": True})
+        if p == "/login" and m == "POST":
+            return self.login()
+        if p == "/logout" and m == "POST":
+            return self.logout()
+
+        who = self.auth()
+        if not who:
+            return self.err(401, "nicht angemeldet")
+        kind, name = who
+        user_only = kind == "user"
+
+        if p == "/whoami":
+            return self.send(200, {"kind": kind, "name": name})
+
+        # --- Runs ---
+        if p == "/runs" and m == "GET":
+            sql, args = "SELECT * FROM runs", []
+            if q.get("pipeline"):
+                sql, args = sql + " WHERE pipeline=?", [q["pipeline"]]
+            rows = db().execute(sql + " ORDER BY created DESC LIMIT ?", (*args, min(int(q.get("limit", 50)), 200))).fetchall()
+            return self.send(200, [run_row(r) for r in rows])
+        if p == "/runs" and m == "POST":   # lokaler Runner meldet einen Run an
+            b = self.body()
+            pl = str(b.get("pipeline", "unbenannt"))[:64]
+            rid = uuid.uuid4().hex[:12]
+            steps = [{"name": s["name"], "needs": s.get("needs", []), "image": s.get("image"), "status": "pending"}
+                     for s in b.get("steps", [])][:100]
+            meta = {**{k: str(v)[:200] for k, v in (b.get("meta") or {}).items()}, "by": name}
+            write("INSERT INTO runs (id,job,pipeline,status,source,steps,meta,created,number) VALUES (?,?,?,?,?,?,?,?,?)",
+                  (rid, None, pl, "queued", "lokal" if kind == "token" else "ui", json.dumps(steps), json.dumps(meta),
+                   time.time(), next_number(pl)))
+            return self.send(201, {"id": rid})
+        mt = re.fullmatch(r"/runs/([a-f0-9]{12})(/events|/cancel)?", p)
+        if mt:
+            rid, sub = mt.groups()
+            if sub is None and m == "GET":
+                r = db().execute("SELECT * FROM runs WHERE id=?", (rid,)).fetchone()
+                if not r:
+                    raise KeyError(rid)
+                return self.send(200, run_row(r))
+            if sub == "/events" and m == "GET":
+                after = int(q.get("after", 0))
+                rows = db().execute("SELECT seq, data FROM events WHERE run=? AND seq>? ORDER BY seq LIMIT 2000",
+                                    (rid, after)).fetchall()
+                return self.send(200, [{"seq": r["seq"], **json.loads(r["data"])} for r in rows])
+            if sub == "/events" and m == "POST":
+                b = self.body()
+                if b.get("steps"):   # Agent liefert die Steps nach dem Klonen nach
+                    steps = [{"name": s["name"], "needs": s.get("needs", []), "image": s.get("image"), "status": "pending"}
+                             for s in b["steps"]][:100]
+                    r = db().execute("SELECT meta FROM runs WHERE id=?", (rid,)).fetchone()
+                    meta = {**json.loads(r["meta"] or "{}"), **{k: str(v)[:200] for k, v in (b.get("meta") or {}).items()}}
+                    write("UPDATE runs SET steps=?, meta=? WHERE id=?", (json.dumps(steps), json.dumps(meta), rid))
+                apply_events(rid, b.get("events", []))
+                return self.send(204)
+            if sub == "/cancel" and m == "POST" and user_only:
+                write("UPDATE runs SET status='cancelled', finished=? WHERE id=? AND status='queued'", (time.time(), rid))
+                return self.send(204)
+
+        # --- Jobs (vom Server ausgelöste Pipelines) ---
+        if p == "/jobs" and m == "GET":
+            jobs = [dict(r) for r in db().execute("SELECT * FROM jobs ORDER BY name")]
+            for j in jobs:
+                last = db().execute("SELECT * FROM runs WHERE job=? ORDER BY created DESC LIMIT 1", (j["id"],)).fetchone()
+                j["last"] = run_row(last) if last else None
+            return self.send(200, jobs)
+        if p == "/jobs" and m == "POST" and user_only:
+            b = self.body()
+            jname = str(b.get("name", "")).strip()
+            if not NAME_RE.match(jname) or not b.get("repo"):
+                raise ValueError("Name (A-Z, 0-9, _.-) und Repository nötig")
+            jid = uuid.uuid4().hex[:12]
+            write("INSERT INTO jobs VALUES (?,?,?,?,?,?)", (jid, jname, str(b["repo"])[:500], str(b.get("ref") or "main")[:100],
+                                                            str(b.get("file") or "pipeline.py")[:200], time.time()))
+            return self.send(201, {"id": jid})
+        mj = re.fullmatch(r"/jobs/([a-f0-9]{12})(/trigger)?", p)
+        if mj and user_only:
+            jid, sub = mj.groups()
+            j = db().execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone()
+            if not j:
+                raise KeyError(jid)
+            if sub and m == "POST":
+                rid = uuid.uuid4().hex[:12]
+                write("INSERT INTO runs (id,job,pipeline,status,source,steps,meta,created,number) VALUES (?,?,?,?,?,?,?,?,?)",
+                      (rid, jid, j["name"], "queued", "ui", "[]", json.dumps({"by": name, "ref": j["ref"]}), time.time(),
+                       next_number(j["name"])))
+                return self.send(201, {"id": rid})
+            if not sub and m == "DELETE":
+                write("DELETE FROM jobs WHERE id=?", (jid,))
+                return self.send(204)
+
+        # --- Agent ---
+        if p == "/agent/claim" and m == "POST" and kind == "token":
+            host = str(self.body().get("host", ""))[:64]
+            with _lock:
+                r = db().execute("SELECT r.id, j.repo, j.ref, j.file FROM runs r JOIN jobs j ON j.id=r.job "
+                                 "WHERE r.status='queued' ORDER BY r.created LIMIT 1").fetchone()
+                if not r:
+                    db().commit()
+                    return self.send(200, None)
+                db().execute("UPDATE runs SET status='starting', agent=? WHERE id=?", (f"{name}@{host}", r["id"]))
+                db().commit()
+            return self.send(200, {"run": r["id"], "repo": r["repo"], "ref": r["ref"], "file": r["file"]})
+        if p == "/agents" and m == "GET":
+            rows = db().execute("SELECT name, created, last_used FROM tokens ORDER BY name").fetchall()
+            return self.send(200, [dict(r) for r in rows])
+        if p == "/tokens" and m == "POST" and user_only:
+            tname = str(self.body().get("name", "")).strip()
+            if not NAME_RE.match(tname):
+                raise ValueError("Name: A-Z, 0-9, _.-")
+            return self.send(201, {"name": tname, "token": new_token(tname)})
+        mtk = re.fullmatch(r"/tokens/([A-Za-z0-9_.-]{1,64})", p)
+        if mtk and m == "DELETE" and user_only:
+            write("DELETE FROM tokens WHERE name=?", (mtk.group(1),))
+            return self.send(204)
+
+        # --- Secrets ---
+        if p == "/secrets" and m == "GET":
+            rows = db().execute("SELECT name, updated, updated_by FROM secrets ORDER BY name").fetchall()
+            return self.send(200, [dict(r) for r in rows])
+        ms = re.fullmatch(r"/secrets/([A-Za-z0-9_]{1,64})", p)
+        if ms:
+            sname = ms.group(1)
+            if m == "GET" and kind == "token":   # Klartext nur für Runner, nie für die UI
+                r = db().execute("SELECT value FROM secrets WHERE name=?", (sname,)).fetchone()
+                if not r:
+                    raise KeyError(sname)
+                return self.send(200, {"name": sname, "value": r["value"]})
+            if m == "PUT" and user_only:
+                v = self.body().get("value")
+                if not isinstance(v, str) or not v:
+                    raise ValueError("value fehlt")
+                write("INSERT INTO secrets VALUES (?,?,?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value, "
+                      "updated=excluded.updated, updated_by=excluded.updated_by", (sname, v, time.time(), name))
+                return self.send(204)
+            if m == "DELETE" and user_only:
+                write("DELETE FROM secrets WHERE name=?", (sname,))
+                return self.send(204)
+
+        return self.err(404 if user_only else 403, "unbekannte Route oder nicht erlaubt")
+
+    def login(self):
+        ip, now = self.ip(), time.time()
+        fails = [t for t in _login_fail.get(ip, []) if now - t < 600]
+        if len(fails) >= 10:
+            return self.err(429, "zu viele Fehlversuche, später erneut")
+        b = self.body()
+        r = db().execute("SELECT pw FROM users WHERE name=?", (str(b.get("user", "")),)).fetchone()
+        if not r or not check_pw(str(b.get("password", "")), r["pw"]):
+            _login_fail[ip] = fails + [now]
+            time.sleep(0.5)
+            return self.err(401, "Benutzername oder Passwort falsch")
+        _login_fail.pop(ip, None)
+        sid = secrets.token_urlsafe(32)
+        write("DELETE FROM sessions WHERE expires<?", (now,))
+        write("INSERT INTO sessions VALUES (?,?,?)", (sid, b["user"], now + SESSION_TTL))
+        flags = f"Path={BASE}/; HttpOnly; SameSite=Strict; Max-Age={SESSION_TTL}" + ("; Secure" if SECURE_COOKIE else "")
+        self.send(200, {"user": b["user"]}, headers={"Set-Cookie": f"cicd_session={sid}; {flags}"})
+
+    def logout(self):
+        m = re.search(r"cicd_session=([A-Za-z0-9_-]+)", self.headers.get("Cookie", ""))
+        if m:
+            write("DELETE FROM sessions WHERE id=?", (m.group(1),))
+        self.send(204, headers={"Set-Cookie": f"cicd_session=; Path={BASE}/; Max-Age=0"})
+
+
+def main(argv):
+    init_db()
+    cmd = argv[1] if len(argv) > 1 else "serve"
+    if cmd == "serve":
+        port = int(os.environ.get("PORT", 8000))
+        srv = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+        srv.daemon_threads = True
+        print(f"cicd-Server auf :{port}{BASE}/ (Daten: {DATA})", flush=True)
+        srv.serve_forever()
+    elif cmd == "adduser" and len(argv) == 3:
+        pw = sys.stdin.readline().rstrip("\n")
+        if len(pw) < 12:
+            sys.exit("Passwort: mindestens 12 Zeichen")
+        write("INSERT OR REPLACE INTO users VALUES (?,?,?)", (argv[2], hash_pw(pw), time.time()))
+        print(f"Nutzer {argv[2]} gespeichert")
+    elif cmd == "token" and len(argv) == 3:
+        print(new_token(argv[2]))
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv)

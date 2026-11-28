@@ -1,0 +1,46 @@
+"""Kleiner HTTP-Client (nur stdlib) für Runner und Agent. Auth: ``Authorization: Bearer <token>``."""
+from __future__ import annotations
+
+import json
+import os
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "cicd" / "config.json"
+
+
+class Client:
+    def __init__(self, server: str, token: str):
+        self.server, self.token = server.rstrip("/"), token
+
+    @classmethod
+    def from_env(cls, server=None, token=None):
+        cfg = json.loads(CONFIG.read_text()) if CONFIG.exists() else {}
+        server = server or os.environ.get("CICD_SERVER") or cfg.get("server")
+        token = token or os.environ.get("CICD_TOKEN") or cfg.get("token")
+        return cls(server, token) if server and token else None
+
+    def _req(self, method, path, body=None):
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(self.server + path, data=data, method=method, headers={
+            "Authorization": "Bearer " + self.token, "Content-Type": "application/json", "User-Agent": "cicd-runner/0.1"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                raw = r.read()
+                return json.loads(raw) if raw else None
+        except urllib.error.HTTPError as e:
+            msg = e.read().decode(errors="replace")[:300]
+            raise RuntimeError(f"{method} {path}: HTTP {e.code} {msg}") from None
+
+    def get(self, path):
+        return self._req("GET", path)
+
+    def post(self, path, body):
+        return self._req("POST", path, body)
+
+
+def save_config(server, token):
+    CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    CONFIG.write_text(json.dumps({"server": server, "token": token}))
+    CONFIG.chmod(0o600)
