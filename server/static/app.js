@@ -64,6 +64,9 @@ document.addEventListener('click', async e => {
     if (act === 'logout') { await api('/logout', { method: 'POST' }); me = null; renderLogin(); }
     if (act === 'trigger') { const r = await api(`/jobs/${id}/trigger`, { method: 'POST' }); location.hash = `#/runs/${r.id}`; }
     if (act === 'newjob') newJob();
+    if (act === 'editjob') editJob(id);
+    if (act === 'groupby') { view.group = id; localStorage.setItem('cicd.group', id); drawPipelines(); }
+    if (act === 'tagfilter') { view.tag = view.tag === id ? '' : id; drawPipelines(); }
     if (act === 'deljob' && confirm('Job löschen? Runs bleiben erhalten.')) { await api(`/jobs/${id}`, { method: 'DELETE' }); route(); }
     if (act === 'cancel') { await api(`/runs/${id}/cancel`, { method: 'POST' }); route(); }
     if (act === 'newcluster') editCluster();
@@ -81,32 +84,91 @@ document.addEventListener('click', async e => {
 });
 document.addEventListener('click', e => { const r = e.target.closest('tr[data-go], [data-go]:not(a)'); if (r && !e.target.closest('[data-act]')) location.hash = r.dataset.go; });
 
-// ---------- Pipelines ----------
+// ---------- Pipelines (Ordner, Tags, Gruppierung) ----------
+const view = { group: localStorage.getItem('cicd.group') || 'folder', tag: '', q: '' };
+const NOFOLDER = '(ohne Ordner)';
+let pipeData = null;
 async function viewPipelines() {
   shell('#/', '<div class="head"><h1>Pipelines</h1></div><div class="empty">lädt …</div>');
   const [jobs, runs, flags] = await Promise.all([api('/jobs'), api('/runs?limit=200'), api('/monitor/flags')]);
+  pipeData = { jobs, runs, flags };
+  drawPipelines();
+}
+function drawPipelines() {
+  const { jobs, runs, flags } = pipeData;
   const byPipe = {};
   for (const r of runs) (byPipe[r.pipeline] ??= []).push(r);
-  const names = [...new Set([...jobs.map(j => j.name), ...Object.keys(byPipe)])].sort();
-  const card = n => {
-    const job = jobs.find(j => j.name === n), rs = byPipe[n] || [], last = rs[0];
+  const items = [...new Set([...jobs.map(j => j.name), ...Object.keys(byPipe)])].sort().map(n => {
+    const job = jobs.find(j => j.name === n);
+    return { n, job, folder: job?.folder || '', tags: job?.tags || [], rs: byPipe[n] || [] };
+  });
+  const allTags = [...new Set(items.flatMap(i => i.tags))].sort();
+  const q = view.q.toLowerCase();
+  const shown = items.filter(i => (!view.tag || i.tags.includes(view.tag)) && (!q || (i.n + ' ' + i.folder).toLowerCase().includes(q)));
+  const tagChip = (t, on) => `<button class="tag${on ? ' on' : ''}" data-act="tagfilter" data-id="${esc(t)}">#${esc(t)}</button>`;
+  const card = i => {
+    const { n, job, rs } = i, last = rs[0];
     const spark = rs.slice(0, 20).reverse().map(r => `<i style="--c:${COL[r.status] || 'var(--dim)'};height:${30 + Math.min(70, ((r.finished || 0) - (r.started || 0)) * 8)}%"></i>`).join('');
     return `<div class="card pipe" data-go="${last ? `#/runs/${last.id}` : '#/'}">
       <div class="top"><span class="name">${esc(n)}</span><button class="btn sm ghost mon${flags.includes(n) ? ' on' : ''}" data-act="monflag" data-id="${esc(n)}" data-on="${flags.includes(n) ? 0 : 1}" title="${flags.includes(n) ? 'Wird auf dem Build-Monitor gezeigt (klicken: ausblenden)' : 'Auf dem Build-Monitor zeigen'}" aria-label="Build-Monitor">📺</button>${last ? st(last.status) : '<span class="st pending">noch nie</span>'}</div>
       <div class="spark">${spark || '<span class="sub">noch keine Runs</span>'}</div>
+      ${i.tags.length || (i.folder && view.group !== 'folder') ? `<div class="tags">${i.folder && view.group !== 'folder' ? `<span class="fold">📁 ${esc(i.folder)}</span>` : ''}${i.tags.map(t => tagChip(t, t === view.tag)).join('')}</div>` : ''}
       <div class="meta"><span>${job ? `⎇ ${esc(job.ref)} · ${esc(job.file)}` : 'nur lokale Runs'}</span>${last ? `<span>#${last.number} ${ago(last.created)}</span><span>${esc(last.meta.commit || '')}</span>` : ''}</div>
-      ${job ? `<div style="display:flex;gap:8px"><button class="btn sm pri" data-act="trigger" data-id="${job.id}">▶ Starten</button><button class="btn sm ghost danger" data-act="deljob" data-id="${job.id}">Löschen</button></div>` : ''}
+      ${job ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm pri" data-act="trigger" data-id="${job.id}">▶ Starten</button><button class="btn sm ghost" data-act="editjob" data-id="${job.id}">Bearbeiten</button><button class="btn sm ghost danger" data-act="deljob" data-id="${job.id}">Löschen</button></div>` : ''}
     </div>`;
   };
-  document.getElementById('main').innerHTML = `<div class="head"><h1>Pipelines</h1><span class="sub">${names.length} Pipelines · ${runs.length} Runs</span><span class="sp"></span><button class="btn pri" data-act="newjob">+ Job anlegen</button></div>
-    ${names.length ? `<div class="grid g2">${names.map(card).join('')}</div>` : `<div class="card empty">Noch nichts da. Lege einen Job an oder melde einen lokalen Run:<br><br><code>python -m cicd run --report</code></div>`}`;
+  const summary = list => { const c = {}; for (const i of list) { const s = i.rs[0]?.status; if (s) c[s] = (c[s] || 0) + 1; } return Object.entries(c).map(([s, k]) => `<span class="dot" style="--c:${COL[s] || 'var(--dim)'}" title="${esc(ST[s] || s)}">${k}</span>`).join(''); };
+  const grid = list => `<div class="grid g2">${list.map(card).join('')}</div>`;
+  const section = (key, title, list, inner, depth = 0) => {
+    const closed = localStorage.getItem('cicd.closed.' + key) === '1';
+    return `<details class="grp" data-key="${esc(key)}" ${closed ? '' : 'open'} style="--d:${depth}"><summary><span class="gt">${title}</span><span class="sub">${list.length}</span>${summary(list)}</summary>${inner}</details>`;
+  };
+  let body;
+  if (view.group === 'folder') {
+    const tree = { kids: {}, items: [] };   // Ordnerbaum aus Pfaden
+    for (const i of shown) { let node = tree; for (const seg of i.folder ? i.folder.split('/') : []) node = node.kids[seg] ??= { kids: {}, items: [] }; node.items.push(i); }
+    const all = node => [...node.items, ...Object.values(node.kids).flatMap(all)];
+    const render = (node, path, depth) => Object.keys(node.kids).sort().map(k => {
+      const p = path ? `${path}/${k}` : k, c = node.kids[k];
+      return section('f:' + p, `📁 ${esc(k)}`, all(c), render(c, p, depth + 1) + (c.items.length ? grid(c.items) : ''), depth);
+    }).join('');
+    body = render(tree, '', 0) + (tree.items.length ? (Object.keys(tree.kids).length ? section('f:', NOFOLDER, tree.items, grid(tree.items)) : grid(tree.items)) : '');
+  } else if (view.group === 'tag') {
+    const tags = view.tag ? [view.tag] : [...new Set(shown.flatMap(i => i.tags))].sort();
+    body = tags.map(t => { const l = shown.filter(i => i.tags.includes(t)); return section('t:' + t, `#${esc(t)}`, l, grid(l)); }).join('');
+    const none = shown.filter(i => !i.tags.length);
+    if (none.length) body += section('t:', '(ohne Tag)', none, grid(none));
+  } else body = grid(shown);
+  const seg = (v, t) => `<button class="${view.group === v ? 'on' : ''}" data-act="groupby" data-id="${v}">${t}</button>`;
+  document.getElementById('main').innerHTML = `<div class="head"><h1>Pipelines</h1><span class="sub">${items.length} Pipelines · ${runs.length} Runs</span><span class="sp"></span><button class="btn pri" data-act="newjob">+ Job anlegen</button></div>
+    ${items.length ? `<div class="filters"><div class="seg" role="group" aria-label="Gruppieren">${seg('folder', 'Ordner')}${seg('tag', 'Tags')}${seg('none', 'Liste')}</div>
+      <input type="search" id="pq" placeholder="Suchen …" value="${esc(view.q)}" aria-label="Pipelines suchen">
+      ${allTags.length ? `<div class="tags">${allTags.map(t => tagChip(t, t === view.tag)).join('')}${view.tag ? `<button class="tag clr" data-act="tagfilter" data-id="">× Filter</button>` : ''}</div>` : ''}</div>
+      ${shown.length ? body : '<div class="card empty">Nichts gefunden.</div>'}`
+      : `<div class="card empty">Noch nichts da. Lege einen Job an oder melde einen lokalen Run:<br><br><code>python -m cicd run --report</code></div>`}`;
+  const pq = document.getElementById('pq');
+  if (pq) pq.addEventListener('input', () => { view.q = pq.value; const pos = pq.selectionStart; drawPipelines(); const n = document.getElementById('pq'); n.focus(); n.setSelectionRange(pos, pos); });
+  document.querySelectorAll('details.grp').forEach(d => d.addEventListener('toggle', () => localStorage.setItem('cicd.closed.' + d.dataset.key, d.open ? '0' : '1')));
+}
+function jobForm(j = {}) {
+  const folders = [...new Set((pipeData?.jobs || []).map(x => x.folder).filter(Boolean))].sort();
+  return `<label>Ordner (optional, verschachtelt mit /)</label><input name="folder" list="dl-folders" value="${esc(j.folder || '')}" placeholder="team-a/backend">
+    <datalist id="dl-folders">${folders.map(f => `<option value="${esc(f)}">`).join('')}</datalist>
+    <label>Tags (Komma-getrennt)</label><input name="tags" value="${esc((j.tags || []).join(', '))}" placeholder="java, nomad, demo">`;
 }
 function newJob() {
   drawer(`<h1>Job anlegen</h1><p class="sub">Ein Agent klont das Repository und führt die Pipeline-Datei aus.</p>
     <label>Name</label><input name="name" required pattern="[A-Za-z0-9_.\\-]+" placeholder="mein-projekt">
     <label>Repository (Git-URL oder Pfad auf dem Agent)</label><input name="repo" required placeholder="https://github.com/me/app.git">
     <label>Branch</label><input name="ref" value="main">
-    <label>Pipeline-Datei</label><input name="file" value="pipeline.py">`, async d => { await api('/jobs', { method: 'POST', body: d }); toast('Job angelegt'); route(); });
+    <label>Pipeline-Datei</label><input name="file" value="pipeline.py">${jobForm()}`, async d => { await api('/jobs', { method: 'POST', body: d }); toast('Job angelegt'); route(); });
+}
+function editJob(id) {
+  const j = pipeData.jobs.find(x => x.id === id);
+  drawer(`<h1>${esc(j.name)}</h1><p class="sub">Der Name bleibt, seine Runs hängen daran.</p>${jobForm(j)}
+    <label>Repository</label><input name="repo" required value="${esc(j.repo)}">
+    <label>Branch</label><input name="ref" value="${esc(j.ref)}">
+    <label>Pipeline-Datei</label><input name="file" value="${esc(j.file)}">`, async d => { await api(`/jobs/${id}`, { method: 'PATCH', body: d }); toast('Gespeichert'); route(); });
 }
 
 // ---------- Runs ----------

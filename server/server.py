@@ -145,7 +145,31 @@ def rotate_key(new_path):
 def init_db():
     with _lock:
         db().executescript(SCHEMA)
+        cols = {r[1] for r in db().execute("PRAGMA table_info(jobs)")}
+        for col, typ in (("folder", "TEXT DEFAULT ''"), ("tags", "TEXT DEFAULT '[]'")):   # Migration ab 2026-11-28
+            if col not in cols:
+                db().execute(f"ALTER TABLE jobs ADD COLUMN {col} {typ}")
         db().commit()
+
+
+def clean_folder(v) -> str:
+    """Ordnerpfad ``team/backend``: Segmente wie Namen, ohne leere, höchstens 5 Ebenen."""
+    parts = [x.strip() for x in str(v or "").strip("/").split("/") if x.strip()]
+    if len(parts) > 5 or not all(NAME_RE.match(x) and x.strip(".") for x in parts):
+        raise ValueError("Ordner: Segmente aus A-Z, 0-9, _.- getrennt durch /, höchstens 5 Ebenen")
+    return "/".join(parts)
+
+
+def clean_tags(v) -> list[str]:
+    """Tags als Liste oder Komma-Text; klein, eindeutig, je höchstens 32 Zeichen, höchstens 20."""
+    items = v if isinstance(v, list) else str(v or "").split(",")
+    out = []
+    for t in (str(x).strip().lower() for x in items):
+        if t and t not in out:
+            if not re.fullmatch(r"[a-z0-9_.:-]{1,32}", t):
+                raise ValueError(f"Tag {t!r}: nur a-z, 0-9, _.:- (max. 32 Zeichen)")
+            out.append(t)
+    return out[:20]
 
 
 def hash_pw(pw: str) -> str:
@@ -354,6 +378,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         self.route("DELETE")
 
+    def do_PATCH(self):
+        self.route("PATCH")
+
     def route(self, method):
         u = urlparse(self.path)
         path = u.path
@@ -451,6 +478,7 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/jobs" and m == "GET":
             jobs = [dict(r) for r in db().execute("SELECT * FROM jobs ORDER BY name")]
             for j in jobs:
+                j["folder"], j["tags"] = j.get("folder") or "", json.loads(j.get("tags") or "[]")
                 last = db().execute("SELECT * FROM runs WHERE job=? ORDER BY created DESC LIMIT 1", (j["id"],)).fetchone()
                 j["last"] = run_row(last) if last else None
             return self.send(200, jobs)
@@ -460,8 +488,9 @@ class Handler(BaseHTTPRequestHandler):
             if not NAME_RE.match(jname) or not b.get("repo"):
                 raise ValueError("Name (A-Z, 0-9, _.-) und Repository nötig")
             jid = uuid.uuid4().hex[:12]
-            write("INSERT INTO jobs VALUES (?,?,?,?,?,?)", (jid, jname, str(b["repo"])[:500], str(b.get("ref") or "main")[:100],
-                                                            str(b.get("file") or "pipeline.py")[:200], time.time()))
+            write("INSERT INTO jobs (id,name,repo,ref,file,created,folder,tags) VALUES (?,?,?,?,?,?,?,?)",
+                  (jid, jname, str(b["repo"])[:500], str(b.get("ref") or "main")[:100], str(b.get("file") or "pipeline.py")[:200],
+                   time.time(), clean_folder(b.get("folder")), json.dumps(clean_tags(b.get("tags")))))
             return self.send(201, {"id": jid})
         mj = re.fullmatch(r"/jobs/([a-f0-9]{12})(/trigger)?", p)
         if mj and user_only:
@@ -477,6 +506,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(201, {"id": rid})
             if not sub and m == "DELETE":
                 write("DELETE FROM jobs WHERE id=?", (jid,))
+                return self.send(204)
+            if not sub and m == "PATCH":   # Ordner, Tags, Quelle ändern (Name bleibt: Runs hängen daran)
+                b = self.body()
+                if not str(b.get("repo", j["repo"])).strip():
+                    raise ValueError("Repository nötig")
+                write("UPDATE jobs SET folder=?, tags=?, repo=?, ref=?, file=? WHERE id=?",
+                      (clean_folder(b.get("folder", j["folder"])), json.dumps(clean_tags(b.get("tags", json.loads(j["tags"] or "[]")))),
+                       str(b.get("repo", j["repo"]))[:500], str(b.get("ref") or j["ref"])[:100], str(b.get("file") or j["file"])[:200], jid))
                 return self.send(204)
 
         # --- Agent ---
