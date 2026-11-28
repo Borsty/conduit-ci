@@ -52,4 +52,4 @@ def snyk_image(ctx):
 
 @p.step(needs=[apidog, snyk_deps, snyk_code, snyk_image], image=kit.NOMAD_IMAGE, when=lambda ctx: not ctx.local)
 def deploy(ctx):
-    kit.nomad_deploy(ctx, "deploy/demo-service.nomad.hcl", vars={"image": ctx.vars["image"]})
+    kit.nomad_deploy(ctx, "deploy/demo-service.nomad.hcl", vars={"image": ctx.vars["image"]}, cluster="prod")

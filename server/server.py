@@ -51,6 +51,12 @@ CREATE INDEX IF NOT EXISTS events_run ON events(run, seq);
 CREATE TABLE IF NOT EXISTS secrets (name TEXT PRIMARY KEY, value TEXT, updated REAL, updated_by TEXT);
 CREATE TABLE IF NOT EXISTS monitor (pipeline TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS artifacts (id INTEGER PRIMARY KEY AUTOINCREMENT, run TEXT, pipeline TEXT, number INTEGER,
+  step TEXT, kind TEXT, name TEXT, digest TEXT, t REAL);
+CREATE TABLE IF NOT EXISTS deployments (id INTEGER PRIMARY KEY AUTOINCREMENT, run TEXT, pipeline TEXT, number INTEGER,
+  step TEXT, cluster TEXT, namespace TEXT, job TEXT, image TEXT, t REAL);
+CREATE TABLE IF NOT EXISTS clusters (name TEXT PRIMARY KEY, addr_secret TEXT, token_secret TEXT,
+  status TEXT, reported REAL, reporter TEXT);
 """
 
 _local = threading.local()
@@ -188,7 +194,7 @@ def apply_events(run_id: str, events: list[dict]):
         raise KeyError(run_id)
     steps = {s["name"]: s for s in json.loads(r["steps"] or "[]")}
     status, started, finished = r["status"], r["started"], r["finished"]
-    rows = []
+    rows, arts, deps, clus = [], [], [], []
     for ev in events[:5000]:
         kind = str(ev.get("kind", ""))[:32]
         t = float(ev.get("t", time.time()))
@@ -204,9 +210,23 @@ def apply_events(run_id: str, events: list[dict]):
             for s in steps.values():
                 if s.get("status") in (None, "pending", "running"):
                     s["status"] = "skipped" if s.get("status") != "running" else status
+        elif kind == "artifact":
+            arts.append((run_id, r["pipeline"], r["number"], str(step)[:64], str(ev.get("type", "image"))[:16],
+                         str(ev.get("name", ""))[:300], str(ev.get("digest") or "")[:100], t))
+        elif kind == "deploy":
+            c = str(ev.get("cluster") or "default")[:64]
+            deps.append((run_id, r["pipeline"], r["number"], str(step)[:64], c, str(ev.get("namespace") or "default")[:64],
+                         str(ev.get("job", ""))[:200], str(ev.get("image") or "")[:300], t))
+            clus.append((c, str(ev.get("addr_secret") or "NOMAD_ADDR")[:64], str(ev.get("token_secret") or "NOMAD_TOKEN")[:64]))
         rows.append((run_id, t, kind, str(step)[:64] if step else None, json.dumps(ev, ensure_ascii=False)[:20000]))
     with _lock:
         db().executemany("INSERT INTO events (run,t,kind,step,data) VALUES (?,?,?,?,?)", rows)
+        db().executemany("INSERT INTO artifacts (run,pipeline,number,step,kind,name,digest,t) VALUES (?,?,?,?,?,?,?,?)", arts)
+        db().executemany("INSERT INTO deployments (run,pipeline,number,step,cluster,namespace,job,image,t) "
+                         "VALUES (?,?,?,?,?,?,?,?,?)", deps)
+        # Cluster werden beim ersten Deploy angelegt; Secret-Namen folgen dem letzten Deploy
+        db().executemany("INSERT INTO clusters (name,addr_secret,token_secret) VALUES (?,?,?) ON CONFLICT(name) DO UPDATE "
+                         "SET addr_secret=excluded.addr_secret, token_secret=excluded.token_secret", clus)
         db().execute("UPDATE runs SET status=?, started=?, finished=?, steps=? WHERE id=?",
                      (status, started, finished, json.dumps(list(steps.values())), run_id))
         db().commit()
@@ -225,6 +245,20 @@ def monitor_data() -> dict:
         out.append({"pipeline": pl, "last": last, "history": [r["status"] for r in rows],
                     "typical": durs[len(durs) // 2] if durs else None})
     return {"now": time.time(), "pipelines": out}
+
+
+def deploy_view() -> dict:
+    """Gebaute Images (letzte 50) und pro Nomad-Cluster: zuletzt gemeldeter Live-Zustand + letzte CI-Deploys je Job."""
+    arts = [dict(r) for r in db().execute("SELECT * FROM artifacts ORDER BY t DESC LIMIT 50")]
+    clusters = []
+    for c in db().execute("SELECT * FROM clusters ORDER BY name"):
+        last = {}
+        for d in db().execute("SELECT * FROM deployments WHERE cluster=? ORDER BY t DESC LIMIT 200", (c["name"],)):
+            last.setdefault(f'{d["namespace"]}/{d["job"]}', dict(d))
+        clusters.append({"name": c["name"], "addr_secret": c["addr_secret"], "token_secret": c["token_secret"],
+                         "reported": c["reported"], "reporter": c["reporter"],
+                         "status": json.loads(c["status"]) if c["status"] else None, "deploys": list(last.values())})
+    return {"now": time.time(), "artifacts": arts, "clusters": clusters}
 
 
 def next_number(pipeline):
@@ -485,6 +519,33 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(201, {"key": key})
         if p == "/monitor/key" and m == "DELETE" and user_only:
             write("DELETE FROM settings WHERE k='monitor_key'")
+            return self.send(204)
+
+        # --- Deployments / Nomad-Cluster ---
+        if p == "/deployments" and m == "GET":
+            return self.send(200, deploy_view())
+        if p == "/clusters" and m == "GET" and kind == "token":   # Auftrag für Agents mit --nomad
+            out = []
+            for c in db().execute("SELECT name, addr_secret, token_secret FROM clusters ORDER BY name"):
+                jobs = sorted({(d["namespace"], d["job"]) for d in db().execute(
+                    "SELECT DISTINCT namespace, job FROM deployments WHERE cluster=?", (c["name"],))})
+                out.append({**dict(c), "jobs": [{"namespace": n, "job": j} for n, j in jobs]})
+            return self.send(200, out)
+        mc = re.fullmatch(r"/clusters/([A-Za-z0-9_.-]{1,64})(/status)?", p)
+        if mc and mc.group(2) and m == "POST" and kind == "token":
+            st = self.body()
+            write("UPDATE clusters SET status=?, reported=?, reporter=? WHERE name=?",
+                  (json.dumps(st, ensure_ascii=False)[:500000], time.time(), name, mc.group(1)))
+            return self.send(204)
+        if mc and not mc.group(2) and m == "PUT" and user_only:   # Cluster von Hand anlegen/ändern
+            b = self.body()
+            write("INSERT INTO clusters (name,addr_secret,token_secret) VALUES (?,?,?) ON CONFLICT(name) DO UPDATE "
+                  "SET addr_secret=excluded.addr_secret, token_secret=excluded.token_secret",
+                  (mc.group(1), str(b.get("addr_secret") or "NOMAD_ADDR")[:64], str(b.get("token_secret") or "NOMAD_TOKEN")[:64]))
+            return self.send(204)
+        if mc and not mc.group(2) and m == "DELETE" and user_only:
+            write("DELETE FROM clusters WHERE name=?", (mc.group(1),))
+            write("DELETE FROM deployments WHERE cluster=?", (mc.group(1),))
             return self.send(204)
 
         # --- Secrets ---

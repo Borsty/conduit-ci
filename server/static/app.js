@@ -48,8 +48,8 @@ function renderLogin() {
 }
 
 // ---------- Shell ----------
-const NAV = [['#/', 'Pipelines', 'M4 6h16M4 12h10M4 18h6'], ['#/runs', 'Runs', 'M5 4l14 8-14 8z'], ['#/secrets', 'Secrets', 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z'], ['#/agents', 'Agents & Tokens', 'M4 7h16v10H4zM8 21h8M12 17v4'], ['#/docs', 'Pipeline-Skript', 'M8 4H5v16h3M16 4h3v16h-3M10 9l-2 3 2 3M14 9l2 3-2 3']];
-const SHORT = { '#/agents': 'Agents', '#/docs': 'Skript' };   // Beschriftung der Handy-Tableiste
+const NAV = [['#/', 'Pipelines', 'M4 6h16M4 12h10M4 18h6'], ['#/runs', 'Runs', 'M5 4l14 8-14 8z'], ['#/deploy', 'Deployments', 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5'], ['#/secrets', 'Secrets', 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z'], ['#/agents', 'Agents & Tokens', 'M4 7h16v10H4zM8 21h8M12 17v4'], ['#/docs', 'Pipeline-Skript', 'M8 4H5v16h3M16 4h3v16h-3M10 9l-2 3 2 3M14 9l2 3-2 3']];
+const SHORT = { '#/deploy': 'Deploy', '#/agents': 'Agents', '#/docs': 'Skript' };   // Beschriftung der Handy-Tableiste
 function shell(active, inner) {
   const ic = d => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
   $app.innerHTML = `<div class="shell"><aside class="side"><div class="brand"><img src="favicon.svg" alt="">cicd</div>
@@ -66,6 +66,9 @@ document.addEventListener('click', async e => {
     if (act === 'newjob') newJob();
     if (act === 'deljob' && confirm('Job löschen? Runs bleiben erhalten.')) { await api(`/jobs/${id}`, { method: 'DELETE' }); route(); }
     if (act === 'cancel') { await api(`/runs/${id}/cancel`, { method: 'POST' }); route(); }
+    if (act === 'newcluster') editCluster();
+    if (act === 'editcluster') editCluster(JSON.parse(a.dataset.c));
+    if (act === 'delcluster' && confirm(`Cluster ${id} entfernen? Seine Deploy-Historie hier geht mit.`)) { await api(`/clusters/${id}`, { method: 'DELETE' }); route(); }
     if (act === 'newsecret') editSecret();
     if (act === 'editsecret') editSecret(id);
     if (act === 'delsecret' && confirm(`Secret ${id} löschen?`)) { await api(`/secrets/${id}`, { method: 'DELETE' }); route(); }
@@ -225,7 +228,9 @@ python -m cicd run --report
 <span class="sx-c"># nur einzelne Steps</span>
 python -m cicd run -s test -s lint
 <span class="sx-c"># als Agent für Jobs aus der UI</span>
-python -m cicd agent</pre></div></div>`;
+python -m cicd agent
+<span class="sx-c"># … und nebenher Nomad-Zustand melden (Seite Deployments)</span>
+python -m cicd agent --nomad</pre></div></div>`;
 }
 async function monitorKey() {
   if (!confirm('Neuen Monitor-Link erzeugen? Ein alter Link wird damit ungültig.')) return;
@@ -268,6 +273,7 @@ p = Pipeline(<span class="sx-s">"app"</span>, image=<span class="sx-s">"python:3
   <div class="card"><h2>Bausteine</h2><table>
     <tr><td><code>Pipeline(name, image, env)</code></td><td>Standard-Image für alle Steps</td></tr>
     <tr><td><code>@p.step(needs, after, image, when, allow_failure)</code></td><td>Step; <code>needs</code> = Abhängigkeit (bei Fehler übersprungen), <code>after</code> = nur Reihenfolge (läuft trotzdem). Unabhängige Steps laufen parallel; gleiche Images teilen sich einen Container, <code>image="host"</code> läuft ohne Docker</td></tr>
+    <tr><td><code>kit.nomad_deploy(ctx, jobfile, cluster="prod")</code></td><td>Plan + Run auf Nomad; meldet das Deploy für die Seite <i>Deployments</i> (Job-ID aus <code>job "…"</code>, Image aus <code>vars["image"]</code>). <code>ctx.docker_build</code> meldet gebaute Images selbst, sonst <code>ctx.artifact(name)</code></td></tr>
     <tr><td><code>kit.snyk(ctx, mode, threshold)</code></td><td>Snyk-Scan: <code>test</code> (Abhängigkeiten, Image <code>kit.SNYK_MAVEN_IMAGE</code> o. ä.), <code>code</code>, <code>container</code>, <code>iac</code>; Secret <code>SNYK_TOKEN</code>, Funde als Widgets, Fehlschlag ab <code>threshold</code></td></tr>
     <tr><td><code>Pipeline(…, parallel=4)</code></td><td>Höchstzahl gleichzeitiger Steps, <code>1</code> = nacheinander</td></tr>
     <tr><td><code>ctx.sh(cmd, env, check)</code></td><td>Befehl im Container, Workspace unter <code>/workspace</code></td></tr>
@@ -305,6 +311,62 @@ p = Pipeline(<span class="sx-s">"kunden-api"</span>, image=kit.MAVEN_IMAGE, cach
   <p class="sub">Außerdem <code>kit.gradle(ctx, "build")</code> und <code>kit.junit(ctx, "**/TEST-*.xml")</code>. Vollständiges Beispiel mit Nomad-Job: <code>examples/springboot/</code>.</p></div></div>`);
 }
 
+// ---------- Deployments (gebaute Images, Nomad-Cluster live) ----------
+// Nomad-Zustände → Farbklassen von .st
+const NJ = { running: 'success', pending: 'queued', dead: 'skipped', fehlt: 'failed' };
+const ND = { successful: 'success', running: 'running', failed: 'failed', cancelled: 'cancelled', paused: 'allowed_failure', blocked: 'allowed_failure', pending: 'queued' };
+const nst = (label, cls) => `<span class="st ${esc(cls || 'pending')}">${esc(label || '–')}</span>`;
+const short = d => d ? esc(d.replace(/^sha256:/, '').slice(0, 12)) : '';
+async function viewDeploy() {
+  shell('#/deploy', '<div class="empty">lädt …</div>');
+  await refreshDeploy();
+  timer = setInterval(() => refreshDeploy().catch(() => {}), 5000);
+}
+function allocs(a = {}) {
+  const parts = [['running', 'laufen', 'ok'], ['starting', 'starten', 'run'], ['queued', 'wartend', 'mute'], ['failed', 'Fehler', 'err'], ['lost', 'verloren', 'err']]
+    .filter(([k]) => a[k]).map(([k, t, c]) => `<span class="ac ${c}">${a[k]} ${t}</span>`);
+  return parts.join(' ') || '<span class="sub">keine</span>';
+}
+function clusterCard(c, now) {
+  const s = c.status, age = c.reported ? now - c.reported : null, stale = age == null || age > 60;
+  const ci = Object.fromEntries(c.deploys.map(d => [`${d.namespace}/${d.job}`, d]));
+  const jobs = s?.jobs || [];
+  const head = `<div class="row" style="gap:10px;flex-wrap:wrap"><h2 style="margin:0">⬡ ${esc(c.name)}</h2>
+    ${!c.reported ? '<span class="st pending">noch kein Bericht</span>' : !s.ok ? `<span class="st failed">Abfrage fehlgeschlagen</span>` : stale ? `<span class="st allowed_failure">veraltet</span>` : '<span class="st running">live</span>'}
+    <span class="sub">${c.reported ? `Stand ${ago(c.reported)} · ${esc(c.reporter)}` : ''} · Secrets <code>${esc(c.addr_secret)}</code>/<code>${esc(c.token_secret)}</code></span><span class="sp"></span>
+    <button class="btn sm ghost" data-act="editcluster" data-c="${esc(JSON.stringify({ name: c.name, addr_secret: c.addr_secret, token_secret: c.token_secret }))}">Bearbeiten</button>
+    <button class="btn sm ghost danger" data-act="delcluster" data-id="${esc(c.name)}">Entfernen</button></div>`;
+  const hint = !c.reported ? `<p class="sub">Ein Agent mit <code>python -m cicd agent --nomad</code> meldet den Zustand (er braucht Netzzugang zu Nomad und liest die beiden Secrets).</p>`
+    : s && !s.ok ? `<p class="err" style="margin:8px 0 0">${esc(s.error)}</p>` : '';
+  const rows = jobs.map(j => {
+    const d = ci[`${j.namespace}/${j.id}`], dep = j.deployment;
+    return `<tr class="${j.tracked ? '' : 'other'}"><td><b>${esc(j.id)}</b>${j.namespace !== 'default' ? ` <span class="sub">${esc(j.namespace)}</span>` : ''}${j.type && j.type !== 'service' ? ` <span class="sub">${esc(j.type)}</span>` : ''}</td>
+      <td>${nst(j.stop ? 'gestoppt' : j.status, j.stop ? 'cancelled' : NJ[j.status])}${j.version != null ? ` <span class="sub">v${j.version}</span>` : ''}${j.error ? ` <span class="err">${esc(j.error)}</span>` : ''}</td>
+      <td>${dep ? `${nst(dep.status, ND[dep.status])} <span class="sub">${dep.healthy}/${dep.desired} gesund${dep.unhealthy ? `, ${dep.unhealthy} krank` : ''}</span>${dep.description ? `<div class="sub">${esc(dep.description)}</div>` : ''}` : '<span class="sub">–</span>'}</td>
+      <td>${allocs(j.allocs)}</td>
+      <td class="mono">${(j.images || []).map(esc).join('<br>')}${d && d.image && j.images && !j.images.includes(d.image) ? `<div class="warn">CI: ${esc(d.image)}</div>` : ''}</td>
+      <td>${d ? `<a href="#/runs/${d.run}">${esc(d.pipeline)} #${d.number}</a> <span class="sub">${ago(d.t)}</span>` : '<span class="sub">–</span>'}</td></tr>`;
+  }).join('');
+  const nOther = jobs.filter(j => !j.tracked).length;
+  return `<div class="card deploy${stale && c.reported ? ' stale' : ''}">${head}${hint}${jobs.length ? `<div class="tw"><table class="djobs"><thead><tr><th>Job</th><th>Status</th><th>Rollout</th><th>Allocations</th><th>Image</th><th>Letzter CI-Deploy</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${nOther ? `<p class="sub" style="margin:6px 0 0">${nOther} weitere Jobs im Cluster (grau), nicht über cicd deployt.</p>` : ''}` : c.deploys.length && !c.reported ? `<table class="djobs"><tbody>${c.deploys.map(d => `<tr><td><b>${esc(d.job)}</b></td><td class="mono">${esc(d.image || '')}</td><td><a href="#/runs/${d.run}">${esc(d.pipeline)} #${d.number}</a> <span class="sub">${ago(d.t)}</span></td></tr>`).join('')}</tbody></table>` : ''}</div>`;
+}
+async function refreshDeploy() {
+  const v = await api('/deployments'), main = document.getElementById('main');
+  if (!main || location.hash !== '#/deploy') return;
+  main.innerHTML = `<div class="head"><h1>Deployments</h1><span class="sub">Nomad-Cluster live (alle 5 s), gebaute Images</span><span class="sp"></span><button class="btn" data-act="newcluster">+ Cluster</button></div>
+    <div class="stack">${v.clusters.map(c => clusterCard(c, v.now)).join('') || `<div class="card empty">Noch kein Cluster. Er entsteht beim ersten <code>kit.nomad_deploy(ctx, …, cluster="prod")</code> oder über „+ Cluster“.</div>`}
+    <div class="card"><h2>Gebaute Container</h2>${v.artifacts.length ? `<div class="tw"><table class="arts"><thead><tr><th>Image</th><th>Digest</th><th>Run</th><th>Step</th><th>Gebaut</th></tr></thead><tbody>
+      ${v.artifacts.map(a => `<tr><td class="mono"><b>${esc(a.name)}</b></td><td class="mono sub">${short(a.digest)}</td><td><a href="#/runs/${a.run}">${esc(a.pipeline)} #${a.number}</a></td><td>${esc(a.step)}</td><td>${ago(a.t)}</td></tr>`).join('')}</tbody></table></div>`
+      : '<div class="empty">Noch nichts gebaut. <code>ctx.docker_build(…)</code> meldet Images selbst, anderes mit <code>ctx.artifact(name)</code>.</div>'}</div></div>`;
+}
+function editCluster(c) {
+  drawer(`<h1>${c ? 'Cluster bearbeiten' : 'Nomad-Cluster anlegen'}</h1><label>Name (wie <code>cluster=</code> in der Pipeline)</label><input name="name" required pattern="[A-Za-z0-9_.\-]+" value="${esc(c?.name || '')}" ${c ? 'readonly' : ''}>
+    <label>Secret mit der Adresse (z. B. https://nomad.example:4646)</label><input name="addr_secret" required pattern="[A-Za-z0-9_]+" value="${esc(c?.addr_secret || 'NOMAD_ADDR')}">
+    <label>Secret mit dem ACL-Token (nur Lesen reicht)</label><input name="token_secret" required pattern="[A-Za-z0-9_]+" value="${esc(c?.token_secret || 'NOMAD_TOKEN')}">`,
+    async d => { await api(`/clusters/${encodeURIComponent(d.name)}`, { method: 'PUT', body: d }); toast('gespeichert'); route(); });
+}
+
 // ---------- Router ----------
 async function route() {
   clearInterval(timer);
@@ -313,6 +375,7 @@ async function route() {
     const m = h.match(/^#\/runs\/([a-f0-9]{12})$/);
     if (m) return await viewRun(m[1]);
     if (h === '#/runs') return await viewRuns();
+    if (h === '#/deploy') return await viewDeploy();
     if (h === '#/secrets') return await viewSecrets();
     if (h === '#/agents') return await viewAgents();
     if (h === '#/docs') return viewDocs();

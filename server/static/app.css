@@ -178,3 +178,20 @@ pre.code { background: #0a0c10; border: 1px solid var(--line); border-radius: 10
   .drawer { padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); }
   pre.code { font-size: 11.5px; }
 }
+
+/* Deployments */
+.stack { display: grid; gap: 16px; }
+.card.deploy.stale { opacity: .8; }
+.tw { overflow-x: auto; margin-top: 10px; }
+table.djobs td, table.arts td { vertical-align: top; }
+table.djobs tr.other { opacity: .55; }
+.ac { font-size: 12px; font-weight: 600; white-space: nowrap; }
+.ac.ok { color: var(--ok); } .ac.run { color: var(--run); } .ac.err { color: var(--err); } .ac.mute { color: var(--mute); }
+.warn { color: var(--warn); font-size: 12px; }
+@media (max-width: 700px) {
+  table.djobs tr > :nth-child(4), table.djobs tr > :nth-child(5) { display: none; }   /* Allocations, Image */
+  table.arts tr > :nth-child(2), table.arts tr > :nth-child(4) { display: none; }
+}
+.card.deploy > .row { display: flex; align-items: center; }
+.card.deploy .sp { flex: 1; }
+.card.deploy .err { color: var(--err); font-size: 13px; }

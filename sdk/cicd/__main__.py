@@ -35,6 +35,8 @@ def main(argv=None):
     ag.add_argument("--server"), ag.add_argument("--token")
     ag.add_argument("--once", action="store_true")
     ag.add_argument("--no-docker", action="store_true")
+    ag.add_argument("--nomad", type=float, nargs="?", const=10, metavar="SEK",
+                    help="nebenher Live-Zustand der Nomad-Cluster melden (alle SEK Sekunden, Standard 10)")
 
     a = ap.parse_args(argv)
 
@@ -66,6 +68,10 @@ def main(argv=None):
         if not client:
             sys.exit("Kein Server/Token (cicd login oder CICD_SERVER/CICD_TOKEN)")
         print(f"[cicd] Agent wartet auf Jobs von {client.server}")
+        if a.nomad:
+            from . import nomad_watch
+            nomad_watch.start(client, a.nomad)
+            print(f"[cicd] meldet Nomad-Zustand alle {a.nomad:g} s")
         while True:
             job = client.post("/api/agent/claim", {"host": os.uname().nodename})
             if job:

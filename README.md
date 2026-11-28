@@ -59,6 +59,10 @@ def services(ctx):
 - `wait_http` prüft im Run-Netz per Wegwerf-Container `busybox:1.36` (`wget`), `wait_log` sucht Text im Container-Log.
 - Am Ende des Runs: Service-Logs (letzte 60 Zeilen) ins Log (`svc:<name>`), dann Container und Netz entfernen.
 - `ctx.docker_build(tag, context=".", dockerfile=None)` baut aus dem Workspace (läuft auf dem Agent, nicht im Container).
+- `kit.nomad_deploy(ctx, jobfile, cluster="prod")` meldet das Deploy; `ctx.docker_build` meldet gebaute Images
+  (sonst `ctx.artifact(name)`). Die Seite **Deployments** zeigt beides, dazu pro Nomad-Cluster den Live-Zustand
+  (Job-Status, Rollout, Allocations, laufendes Image). Den Zustand liefert ein Agent mit `python -m cicd agent --nomad`
+  (Server selbst hat kein Netz nach draußen); Adresse/Token aus den Secrets des Clusters (Standard `NOMAD_ADDR`/`NOMAD_TOKEN`).
 - `kit.snyk(ctx, mode, threshold="high")`: Snyk-CLI (`test` Abhängigkeiten, `code` SAST, `container` Image, `iac`), Secret `SNYK_TOKEN`,
   Funde als Widgets (Kennzahl, Schwere, Tabelle), Step schlägt ab `threshold` fehl, `monitor=True` meldet den Stand an Snyk.
   Images: `kit.SNYK_MAVEN_IMAGE`, `SNYK_GRADLE_IMAGE`, `SNYK_NODE_IMAGE` (Abhängigkeiten), `SNYK_IMAGE` (code/container/iac).

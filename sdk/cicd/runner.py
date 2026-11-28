@@ -204,7 +204,19 @@ class Context:
         self.reporter.emit("log", step=self.step, text="$ " + " ".join(argv), cmd=True)
         if self._stream(argv):
             raise StepFailed(f"docker build {tag} fehlgeschlagen")
+        r = subprocess.run(["docker", "image", "inspect", "-f", "{{.Id}}", tag], capture_output=True, text=True)
+        self.artifact(tag, digest=r.stdout.strip() if r.returncode == 0 else None)
         return tag
+
+    def artifact(self, name: str, type: str = "image", digest: str | None = None):
+        """Meldet ein Build-Ergebnis (Image, Datei …) für die Seite „Deployments“. docker_build macht das selbst."""
+        self.reporter.emit("artifact", step=self.step, type=type, name=name, digest=digest)
+
+    def deployed(self, job: str, cluster: str = "default", image: str | None = None, namespace: str = "default",
+                 addr_secret: str = "NOMAD_ADDR", token_secret: str = "NOMAD_TOKEN"):
+        """Meldet ein Deploy. Der Server legt den Cluster an; Agents mit ``--nomad`` lesen dann dessen Live-Zustand."""
+        self.reporter.emit("deploy", step=self.step, cluster=cluster, job=job, image=image, namespace=namespace,
+                           addr_secret=addr_secret, token_secret=token_secret)
 
     def service(self, name: str, image: str, env: dict | None = None, port: int | None = None,
                 wait_http: str | None = None, wait_log: str | None = None, timeout: int = 180,
