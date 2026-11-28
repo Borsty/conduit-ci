@@ -39,7 +39,7 @@ def build(ctx):
 def deploy(ctx):
     kit.nomad_deploy(ctx, "nomad/conduit-server.nomad.hcl", cluster=ctx.params.get("cluster", "default"),
                      vars={"image_tag": ctx.vars["tag"], "host": host(ctx)},
-                     addr_secret=ctx.params.get("addr_secret", "NOMAD_ADDR"), token_secret=None)
+                     addr_secret=ctx.params.get("addr_secret", "NOMAD_ADDR"), token_secret="NOMAD_TOKEN")
 
 
 @p.step(needs=[deploy])
