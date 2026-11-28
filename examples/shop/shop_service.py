@@ -10,7 +10,7 @@ import time
 from cicd import Pipeline, kit
 from cicd.pipeline import StepFailed
 
-NOMAD = dict(cluster="shop", addr_secret="NOMAD_ADDR", token_secret=None)
+NOMAD = dict(cluster="shop", addr_secret="NOMAD_ADDR_DEMO", token_secret=None)
 HOST = "http://172.17.0.1"   # docker0 auf Claude-Bridge, feste Ports der Nomad-Jobs
 
 
@@ -26,7 +26,7 @@ def make(svc: str, test_port: int) -> Pipeline:
 
     @p.step(when=lambda ctx: target(ctx) != "prod")
     def build(ctx):
-        ctx.sh("python -m py_compile app.py && python app.py --selftest")
+        ctx.sh("python -B app.py --selftest")
         ctx.vars["image"] = ctx.docker_build(f"shop-{svc}:{version(ctx)}", build_args={"VERSION": version(ctx)})
 
     @p.step(needs=[build], image=kit.NOMAD_IMAGE)
