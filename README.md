@@ -72,7 +72,7 @@ without the key, stored secrets cannot be decrypted.
 ## Architecture
 
 ```
- browser ──▶ ┌────────────┐ ◀── poll /api/agent/claim ── ┌─────────┐ ── docker run ──▶ step containers
+ browser ──▶ ┌────────────┐ ◀── SSE + claim (poll) ───── ┌─────────┐ ── docker run ──▶ step containers
              │   server   │ ─── job, secrets ──────────▶ │  agent  │                   service containers
  laptop  ──▶ │ UI · API   │ ◀── events, logs, status ─── │ (SDK)   │ ── HTTP ──▶ Nomad (live status)
  (--report)  │ SQLite     │                              └─────────┘
@@ -85,9 +85,9 @@ agents on demand (Docker containers, EC2 Spot instances or your own provider) th
 
 | Directory | Contents |
 |---|---|
-| `server/` | `server.py` (CLI), package `conduit/` (store, vault, accounts, runs, views, web router, `api/` routes per area, MCP, OIDC), web UI (`static/`), Dockerfile |
+| `server/` | `server.py` (CLI), package `conduit_server/` (store, vault, accounts, runs, views, web router, `api/` routes per area, MCP, OIDC), web UI (`static/`), Dockerfile |
 | `sdk/conduit/` | Python SDK and CLI (standard library only): DSL, runner, agent, agent provisioner (`provision/`), kit |
-| `deploy/` | Example config (`conduit.example.yaml`) and Nomad job (`nomad/conduit.nomad.hcl`) |
+| `deploy/` | Example config (`conduit.example.yaml`), Nomad jobs (`nomad/conduit.nomad.hcl` server + agent, `nomad/conduit-server.nomad.hcl` server only) and Conduit's own self-deploy pipeline (`conduit.pipeline.py`) |
 | `examples/` | Example pipelines: basics, Spring Boot, Nomad demo, a two-service shop with a release pipeline |
 
 ## Security notes
