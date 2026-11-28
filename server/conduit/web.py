@@ -22,7 +22,7 @@ from typing import Callable, Iterator
 from urllib.parse import parse_qs, unquote, urlparse
 
 from . import accounts
-from .settings import BASE, MAX_BODY, MAX_STREAMS, STATIC
+from .settings import BASE, MAX_BODY, MAX_STREAMS, PROXY_HOPS, STATIC
 
 RANK = {"viewer": 0, "dev": 1, "token": 1, "admin": 2}
 
@@ -90,9 +90,12 @@ class Request:
         return m.group(1) if m else None
 
     def ip(self) -> str:
-        # Traefik appends the real client IP on the right of X-Forwarded-For; entries to the left can be forged
+        # Each trusted proxy appends the address it saw on the right of X-Forwarded-For; entries further left can be
+        # forged by the client. With N proxies the client is the N-th entry from the right.
         xff = [x.strip() for x in self.headers.get("X-Forwarded-For", "").split(",") if x.strip()]
-        return xff[-1] if xff else self.headers.get("X-Real-IP") or self.handler.client_address[0]
+        if len(xff) >= PROXY_HOPS:
+            return xff[-PROXY_HOPS]
+        return xff[0] if xff else self.headers.get("X-Real-IP") or self.handler.client_address[0]
 
     def session_user(self) -> str | None:
         return accounts.session_user(self.cookie(accounts.SESSION_COOKIE))

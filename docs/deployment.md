@@ -125,6 +125,17 @@ Pin the job to the host that holds `/srv/conduit` (a `constraint` on `${node.uni
 client, or replace the bind mounts with a CSI volume for the data. More agents: copy the `agent` task into a separate
 group or job with `count = N`, give each a token (`server.py token …`) via a Nomad Variable instead of the shared file.
 
+### Server only
+
+[`deploy/nomad/conduit-server.nomad.hcl`](../deploy/nomad/conduit-server.nomad.hcl) runs just the server, for setups
+where the agents live elsewhere (a build VM, `python -m cicd provision`). It needs a Nomad host volume `conduit`
+holding `data/` and `keys/master.key` (owned by 99:100), registers service `conduit` with a router for `-var host=…`,
+and sets `CICD_TRUSTED_PROXIES` (default 2: an edge proxy in front of the Traefik that reads the Nomad catalog).
+
+```sh
+nomad job run -var host=ci.example.com -var image_tag=1.0 deploy/nomad/conduit-server.nomad.hcl
+```
+
 ## Reverse proxy
 
 The server is designed to sit behind a TLS-terminating proxy under a path prefix (`/CICD` by default).

@@ -44,6 +44,7 @@ A fully commented template: [`deploy/cicd.example.yaml`](../deploy/cicd.example.
 | `public_url` | `CICD_PUBLIC_URL` | derived | External URL **without** the base path, e.g. `https://ci.example.com`. Used for the OIDC redirect. If unset, built from `X-Forwarded-Proto` and `Host`. |
 | `data_dir` | `CICD_DATA` | `./data` (image: `/data`) | SQLite database. On NFS the server uses `journal_mode=DELETE`; run one instance only. |
 | `max_streams` | `CICD_MAX_STREAMS` | `64` | Max. concurrent live streams (SSE) of the run view. |
+| `trusted_proxies` | `CICD_TRUSTED_PROXIES` | `1` | Reverse proxies in front of the server that append to `X-Forwarded-For` (e.g. `2` for an edge Traefik plus one on the Nomad node). The client IP for the login lockout is the N-th entry from the right. |
 | `insecure_cookie` | `CICD_INSECURE_COOKIE` | `false` | `true` drops the `Secure` cookie flag. Only for plain-HTTP development. |
 
 ### `security`

@@ -15,6 +15,7 @@ SECURE_COOKIE = os.environ.get("CICD_INSECURE_COOKIE") != "1"
 SESSION_TTL = 12 * 3600
 MAX_BODY = 2 * 1024 * 1024
 MAX_STREAMS = int(os.environ.get("CICD_MAX_STREAMS", 64))   # each SSE stream holds one thread
+PROXY_HOPS = max(1, int(os.environ.get("CICD_TRUSTED_PROXIES", 1)))   # reverse proxies in front that append to X-Forwarded-For
 
 # Master key for secrets. Required in the container (on Unraid under appdata, NOT on the NFS share with the DB);
 # without the variable (local development) data/master.key is created.

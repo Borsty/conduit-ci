@@ -32,6 +32,7 @@ KEYS = {
     "oidc.password_login": ("CICD_OIDC_PASSWORD_LOGIN", "1"),
     "oidc.default_role": ("CICD_OIDC_DEFAULT_ROLE", "viewer"),
     "server.max_streams": ("CICD_MAX_STREAMS", "64"),
+    "server.trusted_proxies": ("CICD_TRUSTED_PROXIES", "1"),
 }
 
 source: dict[str, str] = {}   # env name -> "env" | "file" (for `server.py config`)
