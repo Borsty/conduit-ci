@@ -18,6 +18,19 @@ job "nomad-demo" {
     network {
       port "http" { to = 80 }
     }
+    # Nomad's own service discovery (no Consul): the Traefik on Claude-Bridge finds the allocations through it.
+    service {
+      provider = "nomad"
+      name     = "nomad-demo"
+      port     = "http"
+      tags     = ["traefik.enable=true", "traefik.http.routers.nomad-demo.rule=Host(`nomad-demo.sjandt.de`)"]
+      check {
+        type     = "http"
+        path     = "/"
+        interval = "10s"
+        timeout  = "2s"
+      }
+    }
     task "nginx" {
       driver = "docker"
       config {
