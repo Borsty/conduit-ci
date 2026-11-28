@@ -8,7 +8,7 @@ eine Web-UI zeigt Runs, Logs und was die Pipeline selbst anzeigen will. Läuft u
 | Ordner | Was |
 |---|---|
 | `sdk/cicd/` | Python-Paket (nur stdlib): DSL (`Pipeline`, `@p.step`), Runner, CLI `python -m cicd` |
-| `server/` | Server (nur stdlib + SQLite) mit Login, API für Runner/Agents, Secrets, Web-UI in `static/` |
+| `server/` | Server (stdlib + SQLite, `cryptography` für Secrets) mit Login, API für Runner/Agents, Secrets, Web-UI in `static/` |
 | `examples/pipeline.py` | Beispiel mit allen Bausteinen |
 | `sdk/cicd/kit.py` | Bausteine für Java: `maven`, `gradle`, `junit`, `nomad_deploy`, `apidog` |
 | `examples/springboot/` | Spring Boot bauen → als Service starten (+ Postgres) → Apidog → Nomad; mit Beispiel-Nomad-Job |
@@ -38,6 +38,7 @@ def deploy(ctx):
   Steps mit eigenem Image bekommen einen eigenen ("stepweise"). `image="host"` oder `--no-docker` = ohne Docker.
 - Der Projektordner (Ordner der `pipeline.py`) ist im Container `/workspace` (auch `$CICD_WORKSPACE`).
 - `ctx.secret(name)`: zuerst Umgebungsvariable `CICD_SECRET_<NAME>`, sonst vom Server (Token). Werte werden im Log zu `•••`.
+- Secrets liegen auf dem Server mit AES-256-GCM verschlüsselt (Master-Schlüssel getrennt von der DB, siehe `CLAUDE.md`).
 - `ctx.ui.badge|metric|progress|link|table|markdown|theme`: erscheinen rechts in der Run-Ansicht; `theme(accent=, title=)` färbt sie um.
 - `ctx.vars` reicht Werte zwischen Steps weiter, `ctx.local` ist `True` bei Runs ohne Server-Bericht.
 

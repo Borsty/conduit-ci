@@ -3,12 +3,14 @@
     python3 server.py serve                 # Port 8000, Daten in $CICD_DATA (Standard ./data)
     python3 server.py adduser <name>        # Passwort von stdin
     python3 server.py token <name>          # Runner-/Agent-Token anlegen, wird einmal ausgegeben
+    python3 server.py rotate-key <neu.key>  # alle Secrets auf neuen Master-Schlüssel umschlüsseln
 
 Auth: Browser per Session-Cookie (Login), Runner/Agents per ``Authorization: Bearer <token>``.
 Läuft hinter nginx unter dem Pfad $CICD_BASE (Standard /CICD).
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
@@ -33,6 +35,9 @@ SESSION_TTL = 12 * 3600
 SECURE_COOKIE = os.environ.get("CICD_INSECURE_COOKIE") != "1"
 MAX_BODY = 2 * 1024 * 1024
 NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+# Master-Schlüssel für Secrets. Im Container Pflicht (liegt auf Unraid unter appdata, NICHT auf dem NFS-Share mit der DB);
+# ohne Variable (lokale Entwicklung) wird data/master.key angelegt.
+KEY_FILE = os.environ.get("CICD_MASTER_KEY_FILE")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (name TEXT PRIMARY KEY, pw TEXT NOT NULL, created REAL);
@@ -62,6 +67,72 @@ def db() -> sqlite3.Connection:
         c.execute("PRAGMA journal_mode=DELETE")  # WAL ist auf NFS/FUSE unzuverlässig
         _local.c = c
     return c
+
+
+# ---------- Secrets-Verschlüsselung (AES-256-GCM, Paket "cryptography") ----------
+_aes = None
+
+
+def master_key() -> "AESGCM":
+    """Lädt den 32-Byte-Schlüssel (64 Hex-Zeichen). Fehlt er, startet der Server nicht (kein stiller Klartext)."""
+    global _aes
+    if _aes is None:
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        path = Path(KEY_FILE) if KEY_FILE else DATA / "master.key"
+        if not path.exists():
+            if KEY_FILE:
+                sys.exit(f"Master-Schlüssel fehlt: {path} (anlegen: python3 -c 'import secrets;print(secrets.token_hex(32))')")
+            DATA.mkdir(parents=True, exist_ok=True)
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            os.write(fd, (secrets.token_hex(32) + "\n").encode())
+            os.close(fd)
+            print(f"WARNUNG: neuer Master-Schlüssel {path} neben der DB (nur für Entwicklung)", file=sys.stderr)
+        _aes = AESGCM(load_key(path))
+    return _aes
+
+
+def load_key(path) -> bytes:
+    raw = bytes.fromhex(Path(path).read_text().strip())
+    if len(raw) != 32:
+        sys.exit(f"Master-Schlüssel {path}: 64 Hex-Zeichen (32 Byte) erwartet")
+    return raw
+
+
+def enc(name: str, value: str, aes=None) -> str:
+    nonce = secrets.token_bytes(12)   # Name als AAD: Chiffrat lässt sich nicht unter anderem Namen unterschieben
+    return "v1:" + base64.b64encode(nonce + (aes or master_key()).encrypt(nonce, value.encode(), name.encode())).decode()
+
+
+def dec(name: str, stored: str, aes=None) -> str:
+    if not stored.startswith("v1:"):
+        raise ValueError(f"Secret {name}: unverschlüsselt in der DB")
+    raw = base64.b64decode(stored[3:])
+    return (aes or master_key()).decrypt(raw[:12], raw[12:], name.encode()).decode()
+
+
+def migrate_secrets():
+    """Alte Klartext-Secrets verschlüsseln; prüfen, dass alle vorhandenen mit diesem Schlüssel lesbar sind."""
+    from cryptography.exceptions import InvalidTag
+    for r in db().execute("SELECT name, value FROM secrets").fetchall():
+        if r["value"].startswith("v1:"):
+            try:
+                dec(r["name"], r["value"])
+            except InvalidTag:
+                sys.exit(f"Secret {r['name']} passt nicht zum Master-Schlüssel (falscher Schlüssel?) – Abbruch")
+        else:
+            write("UPDATE secrets SET value=? WHERE name=?", (enc(r["name"], r["value"]), r["name"]))
+            print(f"Secret {r['name']} verschlüsselt", flush=True)
+
+
+def rotate_key(new_path):
+    new = __import__("cryptography.hazmat.primitives.ciphers.aead", fromlist=["AESGCM"]).AESGCM(load_key(new_path))
+    rows = db().execute("SELECT name, value FROM secrets").fetchall()
+    plain = {r["name"]: dec(r["name"], r["value"]) for r in rows}   # erst alles entschlüsseln, dann schreiben
+    with _lock:
+        for n, v in plain.items():
+            db().execute("UPDATE secrets SET value=? WHERE name=?", (enc(n, v, new), n))
+        db().commit()
+    print(f"{len(plain)} Secrets mit neuem Schlüssel verschlüsselt. Jetzt {new_path} als Master-Schlüssel einsetzen.")
 
 
 def init_db():
@@ -427,13 +498,13 @@ class Handler(BaseHTTPRequestHandler):
                 r = db().execute("SELECT value FROM secrets WHERE name=?", (sname,)).fetchone()
                 if not r:
                     raise KeyError(sname)
-                return self.send(200, {"name": sname, "value": r["value"]})
+                return self.send(200, {"name": sname, "value": dec(sname, r["value"])})
             if m == "PUT" and user_only:
                 v = self.body().get("value")
                 if not isinstance(v, str) or not v:
                     raise ValueError("value fehlt")
                 write("INSERT INTO secrets VALUES (?,?,?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value, "
-                      "updated=excluded.updated, updated_by=excluded.updated_by", (sname, v, time.time(), name))
+                      "updated=excluded.updated, updated_by=excluded.updated_by", (sname, enc(sname, v), time.time(), name))
                 return self.send(204)
             if m == "DELETE" and user_only:
                 write("DELETE FROM secrets WHERE name=?", (sname,))
@@ -470,11 +541,16 @@ def main(argv):
     init_db()
     cmd = argv[1] if len(argv) > 1 else "serve"
     if cmd == "serve":
+        master_key()
+        migrate_secrets()
         port = int(os.environ.get("PORT", 8000))
         srv = ThreadingHTTPServer(("0.0.0.0", port), Handler)
         srv.daemon_threads = True
         print(f"cicd-Server auf :{port}{BASE}/ (Daten: {DATA})", flush=True)
         srv.serve_forever()
+    elif cmd == "rotate-key" and len(argv) == 3:
+        master_key()
+        rotate_key(argv[2])
     elif cmd == "adduser" and len(argv) == 3:
         pw = sys.stdin.readline().rstrip("\n")
         if len(pw) < 12:
