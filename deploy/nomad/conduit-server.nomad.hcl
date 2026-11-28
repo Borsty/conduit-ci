@@ -55,6 +55,11 @@ job "conduit" {
       tags = [
         "traefik.enable=true",
         "traefik.http.routers.conduit.rule=Host(`${var.host}`)",
+        # Traefik's Nomad provider ignores Nomad's check results, so Traefik checks each backend itself
+        # and only sends traffic to allocations whose /api/health answers 200
+        "traefik.http.services.conduit.loadbalancer.healthcheck.path=/CICD/api/health",
+        "traefik.http.services.conduit.loadbalancer.healthcheck.interval=5s",
+        "traefik.http.services.conduit.loadbalancer.healthcheck.timeout=3s",
       ]
       # no traefik.enable: a canary gets traffic only once it is healthy and promoted
       canary_tags = ["canary"]
