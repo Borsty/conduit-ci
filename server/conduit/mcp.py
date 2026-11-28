@@ -8,7 +8,16 @@ from __future__ import annotations
 
 import json
 import re
-import time
+from urllib.parse import urlparse
+
+from . import views
+from .inputs import clean_params, clean_ws
+from .runs import cancel_queued, new_run
+from .settings import BASE
+from .store import db, run_row
+from .web import Reply
+
+MAX_MESSAGE = 1_000_000
 
 PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
 RUN_RE = re.compile(r"[a-f0-9]{12}")
@@ -45,8 +54,25 @@ TOOLS = [
 
 
 class Mcp:
-    def __init__(self, S):
-        self.S = S   # server-Modul (db, write, run_row, new_run, deploy_view …)
+    # ---------- HTTP ----------
+    def http(self, req) -> Reply:
+        """POST only, Bearer token only, no cookie (so no CSRF path). GET/DELETE get 405: no SSE stream."""
+        if req.method != "POST":
+            return Reply(405, {"error": "nur POST"}, [("Allow", "POST")])
+        origin = req.headers.get("Origin")
+        if origin and urlparse(origin).netloc != req.headers.get("Host", ""):   # DNS rebinding protection
+            return Reply(403, {"error": "fremder Origin"})
+        who = req.bearer()
+        if not who:
+            return Reply(401, {"error": "Bearer-Token nötig (Seite Agents & Tokens)"},
+                         [("WWW-Authenticate", 'Bearer realm="cicd"')])
+        try:
+            n = min(int(req.headers.get("Content-Length") or 0), MAX_MESSAGE)
+            msg = json.loads(req.handler.rfile.read(n) or b"null")
+        except (ValueError, json.JSONDecodeError):
+            return Reply(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "kein JSON"}})
+        out = self.handle(msg, who)
+        return Reply(202) if out is None else Reply(200, out)
 
     # ---------- JSON-RPC ----------
     def handle(self, msg, who: str):
@@ -105,16 +131,16 @@ class Mcp:
     # ---------- Hilfen ----------
     def _ws(self, a):
         w = str(a.get("workspace") or "")
-        return self.S.clean_ws(w) if w else ""
+        return clean_ws(w) if w else ""
 
     def _run(self, a):
         rid = str(a.get("run", ""))
         if not RUN_RE.fullmatch(rid):
             raise ValueError("run: 12 Hex-Zeichen")
-        r = self.S.db().execute("SELECT * FROM runs WHERE id=?", (rid,)).fetchone()
+        r = db().execute("SELECT * FROM runs WHERE id=?", (rid,)).fetchone()
         if not r:
             raise KeyError(f"Run {rid} gibt es nicht")
-        return self.S.run_row(r)
+        return run_row(r)
 
     @staticmethod
     def _short(r):
@@ -126,7 +152,7 @@ class Mcp:
 
     # ---------- Tools ----------
     def t_list_workspaces(self, a, who):
-        db, out = self.S.db, []
+        out = []
         for w in db().execute("SELECT * FROM workspaces ORDER BY name='default' DESC, name"):
             jobs = []
             for j in db().execute("SELECT id, name FROM jobs WHERE workspace=? ORDER BY name", (w["name"],)):
@@ -139,11 +165,11 @@ class Mcp:
 
     def t_list_pipelines(self, a, who):
         ws, out = self._ws(a), []
-        for j in self.S.db().execute("SELECT * FROM jobs WHERE ?='' OR workspace=? ORDER BY name", (ws, ws)):
-            last = self.S.db().execute("SELECT * FROM runs WHERE job=? ORDER BY created DESC LIMIT 1", (j["id"],)).fetchone()
+        for j in db().execute("SELECT * FROM jobs WHERE ?='' OR workspace=? ORDER BY name", (ws, ws)):
+            last = db().execute("SELECT * FROM runs WHERE job=? ORDER BY created DESC LIMIT 1", (j["id"],)).fetchone()
             out.append({"name": j["name"], "workspace": j["workspace"], "repo": j["repo"], "ref": j["ref"], "file": j["file"],
                         "folder": j["folder"] or "", "tags": json.loads(j["tags"] or "[]"),
-                        "last_run": self._short(self.S.run_row(last)) if last else None})
+                        "last_run": self._short(run_row(last)) if last else None})
         return {"pipelines": out}
 
     def t_list_runs(self, a, who):
@@ -153,15 +179,14 @@ class Mcp:
                 conds.append(f"{col}=?")
                 args.append(str(v))
         sql = "SELECT * FROM runs" + (" WHERE " + " AND ".join(conds) if conds else "") + " ORDER BY created DESC LIMIT ?"
-        rows = self.S.db().execute(sql, (*args, max(1, min(int(a.get("limit") or 20), 100)))).fetchall()
-        return {"runs": [self._short(self.S.run_row(r)) for r in rows]}
+        rows = db().execute(sql, (*args, max(1, min(int(a.get("limit") or 20), 100)))).fetchall()
+        return {"runs": [self._short(run_row(r)) for r in rows]}
 
     def t_get_run(self, a, who):
         r = self._run(a)
-        db = self.S.db
         widgets = [json.loads(e["data"]) for e in db().execute(
             "SELECT data FROM events WHERE run=? AND kind='ui' ORDER BY seq LIMIT 200", (r["id"],))]
-        children = [self._short(self.S.run_row(c)) for c in db().execute(
+        children = [self._short(run_row(c)) for c in db().execute(
             "SELECT * FROM runs WHERE json_extract(meta,'$.parent')=? ORDER BY created", (r["id"],))]
         approvals = [dict(x) for x in db().execute("SELECT step, status, message, asked, decided, by FROM approvals WHERE run=?",
                                                    (r["id"],))]
@@ -169,13 +194,13 @@ class Mcp:
                 "steps": [{k: s.get(k) for k in ("name", "status", "duration", "needs", "after", "image", "reason") if s.get(k) is not None}
                           for s in r["steps"]],
                 "approvals": approvals, "children": children, "results": widgets,
-                "web": f"{self.S.BASE}/#/runs/{r['id']}"}
+                "web": f"{BASE}/#/runs/{r['id']}"}
 
     def t_get_run_log(self, a, who):
         r = self._run(a)
         tail = max(1, min(int(a.get("tail") or 200), 2000))
         step = a.get("step")
-        rows = self.S.db().execute(
+        rows = db().execute(
             "SELECT data FROM (SELECT seq, data FROM events WHERE run=? AND kind IN ('log','step_end') "
             + ("AND step=? " if step else "") + "ORDER BY seq DESC LIMIT ?) ORDER BY seq",
             (r["id"], step, tail) if step else (r["id"], tail)).fetchall()
@@ -189,12 +214,12 @@ class Mcp:
         return {"run": r["id"], "status": r["status"], "step": step, "lines": len(lines), "log": "\n".join(lines)}
 
     def t_list_deployments(self, a, who):
-        return self.S.deploy_view(self._ws(a))
+        return views.deployments(self._ws(a))
 
     def t_list_secrets(self, a, who):
         ws = self._ws(a)
         out = []
-        for s in self.S.db().execute("SELECT name, updated, updated_by FROM secrets ORDER BY name"):
+        for s in db().execute("SELECT name, updated, updated_by FROM secrets ORDER BY name"):
             scope, _, n = s["name"].rpartition("/")
             if ws and scope not in ("", ws):
                 continue
@@ -202,18 +227,18 @@ class Mcp:
         return {"secrets": out, "note": "Werte sind über MCP nie lesbar."}
 
     def t_trigger_pipeline(self, a, who):
-        j = self.S.db().execute("SELECT * FROM jobs WHERE name=?", (str(a.get("pipeline", "")),)).fetchone()
+        j = db().execute("SELECT * FROM jobs WHERE name=?", (str(a.get("pipeline", "")),)).fetchone()
         if not j:
             raise KeyError(f"Pipeline {a.get('pipeline')!r} gibt es nicht (list_pipelines)")
-        params = {str(k)[:64]: str(v)[:500] for k, v in (a.get("params") or {}).items()}
+        params = clean_params(a.get("params"))
         meta = {"by": f"{who} (MCP)", "ref": j["ref"]} | ({"params": params} if params else {})
-        rid = self.S.new_run(j["id"], j["name"], "mcp", meta, j["workspace"] or "default")
-        return {"run": rid, "pipeline": j["name"], "status": "queued", "web": f"{self.S.BASE}/#/runs/{rid}",
+        rid = new_run(j["id"], j["name"], "mcp", meta, j["workspace"] or "default")
+        return {"run": rid, "pipeline": j["name"], "status": "queued", "web": f"{BASE}/#/runs/{rid}",
                 "hint": "Fortschritt mit get_run abfragen."}
 
     def t_cancel_run(self, a, who):
         r = self._run(a)
-        cur = self.S.write("UPDATE runs SET status='cancelled', finished=? WHERE id=? AND status='queued'", (time.time(), r["id"]))
+        cur = cancel_queued(r["id"])
         if not cur.rowcount:
             raise ValueError(f"Run ist {r['status']}, abbrechen geht nur in der Warteschlange")
         return {"run": r["id"], "status": "cancelled"}

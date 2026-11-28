@@ -1,0 +1,83 @@
+"""Runs: list, report, trigger, events, live stream, approvals, cancel."""
+import json
+import re
+
+from .. import runs, views
+from ..inputs import clean_meta, clean_params, clean_steps
+from ..store import get_run, one
+from ..web import Stream, created, route
+
+RUN = "/runs/(?P<rid>[a-f0-9]{12})"
+
+
+@route("GET", "/runs")
+def list_runs(req):
+    q = req.q
+    return views.runs(q.get("pipeline"), q.get("ws"), q.get("parent"), int(q.get("limit", 50)))
+
+
+@route("POST", "/runs")   # a local runner (--report) announces a run
+def report_run(req):
+    b = req.body()
+    pl = str(b.get("pipeline", "unbenannt"))[:64]
+    meta = {**clean_meta(b.get("meta")), "by": req.name}
+    rid = runs.new_run(None, pl, "lokal" if req.kind == "token" else "ui", meta, runs.ws_of_pipeline(pl),
+                       json.dumps(clean_steps(b.get("steps"))))
+    return created({"id": rid})
+
+
+@route("POST", "/trigger")   # release pipelines: ctx.trigger("service", params=…)
+def trigger(req):
+    b = req.body()
+    j = one("SELECT * FROM jobs WHERE name=?", (str(b.get("job", "")),))
+    if not j:
+        raise KeyError(b.get("job"))
+    meta = {"by": req.name, "ref": j["ref"], "params": clean_params(b.get("params"))}
+    if re.fullmatch(r"[a-f0-9]{12}", str(b.get("parent", ""))):
+        meta["parent"] = b["parent"]
+    source = "release" if meta.get("parent") else req.kind
+    return created({"id": runs.new_run(j["id"], j["name"], source, meta, j["workspace"])})
+
+
+@route("GET", RUN)
+def show_run(req, rid):
+    return get_run(rid)
+
+
+@route("GET", RUN + "/stream")
+def stream_run(req, rid):
+    get_run(rid)   # 404 now; the generator is lazy and would fail after the headers
+    return Stream(runs.stream_frames(rid, int(req.headers.get("Last-Event-ID") or req.q.get("after") or 0)))
+
+
+@route("GET", RUN + "/events")
+def list_events(req, rid):
+    return runs.events_after(rid, int(req.q.get("after", 0)))
+
+
+@route("POST", RUN + "/events")
+def post_events(req, rid):
+    b = req.body()
+    if b.get("steps"):   # the agent reports the steps after cloning
+        runs.set_steps(rid, clean_steps(b["steps"]), clean_meta(b.get("meta")))
+    runs.apply_events(rid, b.get("events", []))
+
+
+@route("GET", RUN + "/approvals")
+def list_approvals(req, rid):
+    return runs.approvals(rid)
+
+
+@route("GET", RUN + "/approvals/(?P<step>[A-Za-z0-9_.-]{1,64})")
+def show_approval(req, rid, step):
+    return runs.approval(rid, step)
+
+
+@route("POST", RUN + "/approvals/(?P<step>[A-Za-z0-9_.-]{1,64})", by="user")   # only humans approve, tokens never
+def decide_approval(req, rid, step):
+    runs.decide(rid, step, bool(req.body().get("ok")), req.name)
+
+
+@route("POST", RUN + "/cancel", by="user")
+def cancel_run(req, rid):
+    runs.cancel_queued(rid)

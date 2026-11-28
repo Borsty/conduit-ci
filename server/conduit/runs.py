@@ -1,0 +1,212 @@
+"""Runs: creation, the agent queue, event ingestion, approvals and the live stream (SSE frames)."""
+from __future__ import annotations
+
+import json
+import time
+import uuid
+from typing import Iterator
+
+from .store import db, get_run, one, rows, run_row, transaction, wait_for_change, write
+
+DONE = ("success", "failed", "cancelled")
+EVENT_PAGE = 2000
+MAX_EVENTS = 5000
+KEEPALIVE = 15
+
+
+def ws_of_pipeline(pl: str) -> str:
+    r = one("SELECT workspace FROM jobs WHERE name=?", (pl,))
+    return r["workspace"] if r and r["workspace"] else "default"
+
+
+def new_run(job, pipeline, source, meta, ws, steps="[]") -> str:
+    rid = uuid.uuid4().hex[:12]
+    with transaction() as c:
+        number = c.execute("SELECT COALESCE(MAX(number),0)+1 FROM runs WHERE pipeline=?", (pipeline,)).fetchone()[0]
+        c.execute("INSERT INTO runs (id,job,pipeline,status,source,steps,meta,created,number,workspace) "
+                  "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                  (rid, job, pipeline, "queued", source, steps, json.dumps(meta), time.time(), number, ws))
+    return rid
+
+
+def cancel_queued(rid: str):
+    """Only queued runs; a running one belongs to its agent."""
+    return write("UPDATE runs SET status='cancelled', finished=? WHERE id=? AND status='queued'", (time.time(), rid))
+
+
+def claim_next(agent: str) -> dict | None:
+    """Hands the oldest queued run to an agent."""
+    with transaction() as c:
+        r = c.execute("SELECT r.id, r.meta, r.workspace, j.repo, j.ref, j.file FROM runs r JOIN jobs j ON j.id=r.job "
+                      "WHERE r.status='queued' ORDER BY r.created LIMIT 1").fetchone()
+        if r:
+            c.execute("UPDATE runs SET status='starting', agent=? WHERE id=?", (agent, r["id"]))
+    if not r:
+        return None
+    return {"run": r["id"], "repo": r["repo"], "ref": r["ref"], "file": r["file"], "workspace": r["workspace"],
+            "params": json.loads(r["meta"] or "{}").get("params") or {}}
+
+
+def set_steps(rid: str, steps: list[dict], meta: dict):
+    """The agent reports the steps after cloning."""
+    r = one("SELECT meta FROM runs WHERE id=?", (rid,))
+    merged = {**json.loads(r["meta"] or "{}"), **meta}
+    write("UPDATE runs SET steps=?, meta=? WHERE id=?", (json.dumps(steps), json.dumps(merged), rid))
+
+
+def events_after(rid: str, after: int) -> list[dict]:
+    found = db().execute("SELECT seq, data FROM events WHERE run=? AND seq>? ORDER BY seq LIMIT ?",
+                         (rid, after, EVENT_PAGE)).fetchall()
+    return [{"seq": r["seq"], **json.loads(r["data"])} for r in found]
+
+
+def approvals(rid: str) -> list[dict]:
+    return rows("SELECT * FROM approvals WHERE run=?", (rid,))
+
+
+def approval(rid: str, step: str) -> dict:
+    a = one("SELECT * FROM approvals WHERE run=? AND step=?", (rid, step))
+    if not a:
+        raise KeyError(step)
+    return dict(a)
+
+
+def decide(rid: str, step: str, ok: bool, by: str):
+    """Button press by a human; the step shows ``running`` again instead of ``waiting``."""
+    approval(rid, step)
+    with transaction() as c:
+        cur = c.execute("UPDATE approvals SET status=?, decided=?, by=? WHERE run=? AND step=? AND status='pending'",
+                        ("approved" if ok else "rejected", time.time(), by, rid, step))
+        if not cur.rowcount:
+            raise ValueError("Freigabe ist nicht mehr offen")
+        r = c.execute("SELECT steps FROM runs WHERE id=?", (rid,)).fetchone()
+        steps = [s | ({"status": "running"} if s["name"] == step and s.get("status") == "waiting" else {})
+                 for s in json.loads(r["steps"] or "[]")]
+        c.execute("UPDATE runs SET steps=? WHERE id=?", (json.dumps(steps), rid))
+
+
+def children(rid: str, limit=50) -> list[dict]:
+    return [run_row(k) for k in db().execute(
+        "SELECT * FROM runs WHERE json_extract(meta,'$.parent')=? ORDER BY created DESC LIMIT ?", (rid, limit))]
+
+
+# ---------- event ingestion ----------
+class _Batch:
+    """Collects the rows one event report produces, then writes them in one transaction."""
+
+    def __init__(self, run: dict):
+        self.run = run
+        self.steps = {s["name"]: s for s in run["steps"]}
+        self.status, self.started, self.finished = run["status"], run["started"], run["finished"]
+        self.route = None
+        self.events, self.artifacts, self.deployments, self.clusters, self.approvals = [], [], [], [], []
+
+    def add(self, ev: dict):
+        kind = str(ev.get("kind", ""))[:32]
+        t = float(ev.get("t", time.time()))
+        step = ev.get("step")
+        handler = getattr(self, "on_" + kind, None)
+        if handler:
+            handler(ev, t, step)
+        self.events.append((self.run["id"], t, kind, str(step)[:64] if step else None,
+                            json.dumps(ev, ensure_ascii=False)[:20000]))
+
+    def on_run_start(self, ev, t, step):
+        self.status, self.started = "running", self.started or t
+
+    def on_step_start(self, ev, t, step):
+        if step in self.steps:
+            self.steps[step].update(status="running", started=t, image=ev.get("image"))
+
+    def on_step_end(self, ev, t, step):
+        if step in self.steps:
+            self.steps[step].update(status=ev.get("status"), duration=ev.get("duration"), reason=ev.get("reason"))
+
+    def on_run_end(self, ev, t, step):
+        self.status, self.finished = ev.get("status", "failed"), t
+        for s in self.steps.values():
+            if s.get("status") in (None, "pending", "running"):
+                s["status"] = self.status if s.get("status") == "running" else "skipped"
+
+    def on_artifact(self, ev, t, step):
+        r = self.run
+        self.artifacts.append((r["id"], r["pipeline"], r["number"], str(step)[:64], str(ev.get("type", "image"))[:16],
+                               str(ev.get("name", ""))[:300], str(ev.get("digest") or "")[:100], t))
+
+    def on_deploy(self, ev, t, step):
+        r, cluster = self.run, str(ev.get("cluster") or "default")[:64]
+        self.deployments.append((r["id"], r["pipeline"], r["number"], str(step)[:64], cluster,
+                                 str(ev.get("namespace") or "default")[:64], str(ev.get("job", ""))[:200],
+                                 str(ev.get("image") or "")[:300], t))
+        # "" token secret = cluster without ACLs
+        self.clusters.append((cluster, str(ev.get("addr_secret") or "NOMAD_ADDR")[:64],
+                              str(ev.get("token_secret", "NOMAD_TOKEN") or "")[:64], r["workspace"] or "default"))
+
+    def on_approval(self, ev, t, step):
+        if step in self.steps:
+            self.approvals.append((self.run["id"], str(step)[:64], str(ev.get("message") or "")[:500], t))
+            self.steps[step]["status"] = "waiting"
+
+    def on_route(self, ev, t, step):
+        self.route = str(ev.get("path") or "")[:20]   # path chosen by the decision matrix (kit.route)
+
+    def save(self):
+        rid = self.run["id"]
+        with transaction() as c:
+            c.executemany("INSERT INTO events (run,t,kind,step,data) VALUES (?,?,?,?,?)", self.events)
+            c.executemany("INSERT INTO artifacts (run,pipeline,number,step,kind,name,digest,t) VALUES (?,?,?,?,?,?,?,?)",
+                          self.artifacts)
+            c.executemany("INSERT INTO deployments (run,pipeline,number,step,cluster,namespace,job,image,t) "
+                          "VALUES (?,?,?,?,?,?,?,?,?)", self.deployments)
+            # clusters appear with their first deploy; secret names follow the latest deploy
+            c.executemany("INSERT INTO clusters (name,addr_secret,token_secret,workspace) VALUES (?,?,?,?) "
+                          "ON CONFLICT(name) DO UPDATE SET addr_secret=excluded.addr_secret, "
+                          "token_secret=excluded.token_secret", self.clusters)
+            c.executemany("INSERT OR IGNORE INTO approvals (run,step,status,message,asked) VALUES (?,?,'pending',?,?)",
+                          self.approvals)
+            if self.status in DONE:   # open approvals expire with the run
+                c.execute("UPDATE approvals SET status='expired' WHERE run=? AND status='pending'", (rid,))
+            if self.route:
+                c.execute("UPDATE runs SET meta=json_set(COALESCE(meta,'{}'),'$.route',?) WHERE id=?", (self.route, rid))
+            c.execute("UPDATE runs SET status=?, started=?, finished=?, steps=? WHERE id=?",
+                      (self.status, self.started, self.finished, json.dumps(list(self.steps.values())), rid))
+
+
+def apply_events(rid: str, events: list[dict]):
+    """Stores events and updates run and step status."""
+    batch = _Batch(get_run(rid))
+    for ev in events[:MAX_EVENTS]:
+        batch.add(ev)
+    batch.save()
+
+
+# ---------- live stream ----------
+def stream_frames(rid: str, after: int) -> Iterator[str]:
+    """Server-Sent Events for the run view: 'run' (run, approvals, child runs) on change, 'events' (new events,
+    id = last seq), 'end' when everything is done. Keepalive every 15 s. Writes wake the stream immediately."""
+    get_run(rid)
+    last_state, gen = None, -1
+    while True:
+        woke, gen = wait_for_change(gen, KEEPALIVE)
+        out = []
+        run, kids = get_run(rid), children(rid)
+        evs = events_after(rid, after)
+        full_page = len(evs) == EVENT_PAGE
+        if evs:
+            after = evs[-1]["seq"]
+            out.append(f"id: {after}\nevent: events\ndata: {json.dumps(evs, ensure_ascii=False)}\n\n")
+            if full_page:
+                gen = -1   # send the rest right away
+        state = json.dumps({"run": run, "approvals": approvals(rid), "kids": kids}, ensure_ascii=False)
+        if state != last_state:
+            out.append(f"event: run\ndata: {state}\n\n")
+            last_state = state
+        done = run["status"] in DONE and all(k["status"] in DONE for k in kids) and not full_page
+        if done:
+            out.append("event: end\ndata: {}\n\n")
+        if not out and not woke:
+            out.append(": keepalive\n\n")
+        if out:
+            yield "".join(out)
+        if done:
+            return

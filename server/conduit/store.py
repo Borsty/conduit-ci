@@ -1,0 +1,125 @@
+"""SQLite storage: one connection per thread, writes serialized by one lock, readers woken after every commit."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+from contextlib import contextmanager
+
+from .settings import DATA
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (name TEXT PRIMARY KEY, pw TEXT NOT NULL, created REAL);
+CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, user TEXT, expires REAL);
+CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, name TEXT, created REAL, last_used REAL);
+CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, name TEXT UNIQUE, repo TEXT, ref TEXT, file TEXT, created REAL);
+CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, job TEXT, pipeline TEXT, status TEXT, source TEXT,
+  steps TEXT, meta TEXT, created REAL, started REAL, finished REAL, agent TEXT, number INTEGER);
+CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, run TEXT, t REAL, kind TEXT, step TEXT, data TEXT);
+CREATE INDEX IF NOT EXISTS events_run ON events(run, seq);
+CREATE TABLE IF NOT EXISTS secrets (name TEXT PRIMARY KEY, value TEXT, updated REAL, updated_by TEXT);
+CREATE TABLE IF NOT EXISTS monitor (pipeline TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS artifacts (id INTEGER PRIMARY KEY AUTOINCREMENT, run TEXT, pipeline TEXT, number INTEGER,
+  step TEXT, kind TEXT, name TEXT, digest TEXT, t REAL);
+CREATE TABLE IF NOT EXISTS deployments (id INTEGER PRIMARY KEY AUTOINCREMENT, run TEXT, pipeline TEXT, number INTEGER,
+  step TEXT, cluster TEXT, namespace TEXT, job TEXT, image TEXT, t REAL);
+CREATE TABLE IF NOT EXISTS clusters (name TEXT PRIMARY KEY, addr_secret TEXT, token_secret TEXT,
+  status TEXT, reported REAL, reporter TEXT);
+CREATE TABLE IF NOT EXISTS workspaces (name TEXT PRIMARY KEY, title TEXT, created REAL);
+CREATE TABLE IF NOT EXISTS approvals (run TEXT, step TEXT, status TEXT, message TEXT, asked REAL, decided REAL, by TEXT,
+  PRIMARY KEY (run, step));
+"""
+
+# Columns added after the first release: (table, column, type). Existing users stay admin (roles since 2026-11-28).
+MIGRATIONS = [
+    ("jobs", "folder", "TEXT DEFAULT ''"),
+    ("jobs", "tags", "TEXT DEFAULT '[]'"),
+    ("jobs", "workspace", "TEXT DEFAULT 'default'"),
+    ("runs", "workspace", "TEXT DEFAULT 'default'"),
+    ("clusters", "workspace", "TEXT DEFAULT 'default'"),
+    ("users", "role", "TEXT DEFAULT 'admin'"),
+    ("users", "sso", "INTEGER DEFAULT 0"),
+    ("users", "last_login", "REAL"),
+]
+
+_local = threading.local()
+_lock = threading.Lock()
+_changed = threading.Condition()
+_generation = 0
+
+
+def db() -> sqlite3.Connection:
+    c = getattr(_local, "c", None)
+    if c is None:
+        DATA.mkdir(parents=True, exist_ok=True)
+        c = sqlite3.connect(DATA / "cicd.db", timeout=10)
+        c.row_factory = sqlite3.Row
+        c.execute("PRAGMA journal_mode=DELETE")  # WAL is unreliable on NFS/FUSE
+        _local.c = c
+    return c
+
+
+def one(sql, args=()):
+    return db().execute(sql, args).fetchone()
+
+
+def rows(sql, args=()) -> list[dict]:
+    return [dict(r) for r in db().execute(sql, args)]
+
+
+def commit():
+    global _generation
+    db().commit()
+    with _changed:
+        _generation += 1
+        _changed.notify_all()
+
+
+@contextmanager
+def transaction():
+    """Several writes under the lock, committed together."""
+    with _lock:
+        try:
+            yield db()
+        except BaseException:
+            db().rollback()   # never leave the write lock behind for other threads
+            raise
+        commit()
+
+
+def write(sql, args=()):
+    with transaction() as c:
+        return c.execute(sql, args)
+
+
+def wait_for_change(seen: int, timeout: float) -> tuple[bool, int]:
+    """Block until a commit newer than ``seen`` (or the timeout). Returns (changed, current generation)."""
+    with _changed:
+        if seen == _generation:
+            _changed.wait(timeout)
+        return seen != _generation, _generation
+
+
+def init_db():
+    with transaction() as c:
+        c.executescript(SCHEMA)
+        for table, col, typ in MIGRATIONS:
+            if col not in {r[1] for r in c.execute(f"PRAGMA table_info({table})")}:
+                c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+        c.execute("INSERT OR IGNORE INTO workspaces VALUES ('default', 'Standard', ?)", (time.time(),))
+
+
+def run_row(r) -> dict:
+    d = dict(r)
+    d["steps"] = json.loads(d["steps"] or "[]")
+    d["meta"] = json.loads(d["meta"] or "{}")
+    return d
+
+
+def get_run(rid: str) -> dict:
+    r = one("SELECT * FROM runs WHERE id=?", (rid,))
+    if not r:
+        raise KeyError(rid)
+    return run_row(r)

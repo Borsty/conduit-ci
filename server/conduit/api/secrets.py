@@ -1,0 +1,43 @@
+"""Secrets: /secrets/NAME is global, /secrets/WS/NAME belongs to a workspace (stored as ``WS/NAME``).
+Plain text only for API tokens (runners), never for the UI."""
+from .. import vault
+from ..inputs import clean_ws
+from ..store import one, rows, write
+from ..web import route
+
+SECRET = "/secrets/(?:(?P<ws>[a-z0-9][a-z0-9_-]{0,31})/)?(?P<name>[A-Za-z0-9_]{1,64})"
+
+
+def _key(ws, name) -> str:
+    if ws:
+        clean_ws(ws)
+        return f"{ws}/{name}"
+    return name
+
+
+@route("GET", "/secrets")
+def list_secrets(req):
+    return rows("SELECT name, updated, updated_by FROM secrets ORDER BY name")
+
+
+@route("GET", SECRET, by="token")
+def read_secret(req, ws, name):
+    ws = ws or req.q.get("ws")
+    if not ws and req.q.get("run"):
+        r = one("SELECT workspace FROM runs WHERE id=?", (req.q["run"],))
+        ws = r["workspace"] if r else None
+    return {"name": name, "value": vault.secret_value(name, ws)}
+
+
+@route("PUT", SECRET, role="admin", by="user")
+def save_secret(req, ws, name):
+    key = _key(ws, name)
+    v = req.body().get("value")
+    if not isinstance(v, str) or not v:
+        raise ValueError("value fehlt")
+    vault.store_secret(key, v, req.name)
+
+
+@route("DELETE", SECRET, role="admin", by="user")
+def delete_secret(req, ws, name):
+    write("DELETE FROM secrets WHERE name=?", (_key(ws, name),))

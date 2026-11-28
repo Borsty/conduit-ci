@@ -1,0 +1,31 @@
+"""Settings read from the environment (filled from YAML by ``conduit.config``). One place, read once at import."""
+from __future__ import annotations
+
+import os
+import re
+import sys
+from pathlib import Path
+
+SERVER_DIR = Path(__file__).resolve().parent.parent
+BASE = os.environ.get("CICD_BASE", "/CICD").rstrip("/")
+PORT = int(os.environ.get("PORT", 8000))
+DATA = Path(os.environ.get("CICD_DATA", SERVER_DIR / "data"))
+STATIC = SERVER_DIR / "static"
+SECURE_COOKIE = os.environ.get("CICD_INSECURE_COOKIE") != "1"
+SESSION_TTL = 12 * 3600
+MAX_BODY = 2 * 1024 * 1024
+MAX_STREAMS = int(os.environ.get("CICD_MAX_STREAMS", 64))   # each SSE stream holds one thread
+
+# Master key for secrets. Required in the container (on Unraid under appdata, NOT on the NFS share with the DB);
+# without the variable (local development) data/master.key is created.
+KEY_FILE = os.environ.get("CICD_MASTER_KEY_FILE")
+CREATE_KEY = os.environ.get("CICD_CREATE_KEY") == "1"
+AGENT_TOKEN_FILE = os.environ.get("CICD_AGENT_TOKEN_FILE")
+
+NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+MIN_PASSWORD = 12
+
+ROLES = ("admin", "dev", "viewer")
+SSO_DEFAULT_ROLE = os.environ.get("CICD_OIDC_DEFAULT_ROLE", "viewer")
+if SSO_DEFAULT_ROLE not in ROLES:
+    sys.exit(f"oidc.default_role muss {'/'.join(ROLES)} sein, nicht {SSO_DEFAULT_ROLE!r}")

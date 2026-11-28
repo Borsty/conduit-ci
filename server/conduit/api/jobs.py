@@ -1,0 +1,65 @@
+"""Jobs: pipelines the server starts (repository, ref, file)."""
+import json
+import time
+import uuid
+
+from .. import views
+from ..inputs import clean_folder, clean_params, clean_tags, clean_ws
+from ..runs import new_run
+from ..settings import NAME_RE
+from ..store import one, write
+from ..web import created, route
+
+JOB = "/jobs/(?P<jid>[a-f0-9]{12})"
+
+
+def _job(jid):
+    j = one("SELECT * FROM jobs WHERE id=?", (jid,))
+    if not j:
+        raise KeyError(jid)
+    return j
+
+
+@route("GET", "/jobs")
+def list_jobs(req):
+    return views.jobs(req.q.get("ws", ""))
+
+
+@route("POST", "/jobs", by="user")
+def create_job(req):
+    b = req.body()
+    name = str(b.get("name", "")).strip()
+    if not NAME_RE.match(name) or not b.get("repo"):
+        raise ValueError("Name (A-Z, 0-9, _.-) und Repository nötig")
+    jid = uuid.uuid4().hex[:12]
+    write("INSERT INTO jobs (id,name,repo,ref,file,created,folder,tags,workspace) VALUES (?,?,?,?,?,?,?,?,?)",
+          (jid, name, str(b["repo"])[:500], str(b.get("ref") or "main")[:100], str(b.get("file") or "pipeline.py")[:200],
+           time.time(), clean_folder(b.get("folder")), json.dumps(clean_tags(b.get("tags"))), clean_ws(b.get("workspace"))))
+    return created({"id": jid})
+
+
+@route("POST", JOB + "/trigger", by="user")
+def run_job(req, jid):
+    j = _job(jid)
+    params = clean_params(req.body().get("params"))
+    meta = {"by": req.name, "ref": j["ref"]} | ({"params": params} if params else {})
+    return created({"id": new_run(jid, j["name"], "ui", meta, j["workspace"] or "default")})
+
+
+@route("DELETE", JOB, by="user")
+def delete_job(req, jid):
+    _job(jid)
+    write("DELETE FROM jobs WHERE id=?", (jid,))
+
+
+@route("PATCH", JOB, by="user")   # folder, tags, source (the name stays: runs refer to it)
+def update_job(req, jid):
+    j, b = _job(jid), req.body()
+    repo = str(b.get("repo", j["repo"]))
+    if not repo.strip():
+        raise ValueError("Repository nötig")
+    ws = clean_ws(b.get("workspace", j["workspace"]))
+    write("UPDATE jobs SET folder=?, tags=?, repo=?, ref=?, file=?, workspace=? WHERE id=?",
+          (clean_folder(b.get("folder", j["folder"])), json.dumps(clean_tags(b.get("tags", json.loads(j["tags"] or "[]")))),
+           repo[:500], str(b.get("ref") or j["ref"])[:100], str(b.get("file") or j["file"])[:200], ws, jid))
+    write("UPDATE runs SET workspace=? WHERE job=?", (ws, jid))

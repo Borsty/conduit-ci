@@ -1,0 +1,235 @@
+"""HTTP layer: a declarative router, the request object and the handler that ties them together.
+
+Routes live in ``conduit.api.*`` and are registered with ``@route(method, pattern, ...)``. A route function gets a
+``Request`` plus the named groups of its pattern and returns the response body (200, JSON), ``None`` (204), a
+``Reply`` (any status and headers) or a ``Stream`` (Server-Sent Events).
+
+Access rules, checked here and nowhere else:
+  public=True   no login needed
+  role          minimum role: "viewer" (default for GET), "dev" (default for writes) or "admin".
+                API tokens count as dev and never as admin.
+  by            "user" (browser session only) or "token" (API token only); otherwise both.
+"""
+from __future__ import annotations
+
+import json
+import mimetypes
+import re
+import threading
+from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler
+from typing import Callable, Iterator
+from urllib.parse import parse_qs, unquote, urlparse
+
+from . import accounts
+from .settings import BASE, MAX_BODY, MAX_STREAMS, STATIC
+
+RANK = {"viewer": 0, "dev": 1, "token": 1, "admin": 2}
+
+
+@dataclass
+class Reply:
+    code: int
+    body: object = None
+    headers: list[tuple[str, str]] = field(default_factory=list)
+    ctype: str = "application/json"
+
+
+def created(body) -> Reply:
+    return Reply(201, body)
+
+
+def redirect(location: str, *cookies: str) -> Reply:
+    return Reply(302, None, [("Location", location)] + [("Set-Cookie", c) for c in cookies])
+
+
+@dataclass
+class Stream:
+    frames: Iterator[str]
+
+
+@dataclass
+class Route:
+    method: str
+    pattern: re.Pattern
+    fn: Callable
+    public: bool
+    role: str
+    by: str | None
+
+
+ROUTES: list[Route] = []
+
+
+def route(method: str, pattern: str, *, public=False, role=None, by=None):
+    def register(fn):
+        default = "viewer" if method == "GET" else "dev"
+        ROUTES.append(Route(method, re.compile(pattern), fn, public, role or default, by))
+        return fn
+    return register
+
+
+class Request:
+    def __init__(self, handler: "Handler", method: str, path: str, query: dict):
+        self.handler, self.method, self.path, self.q = handler, method, path, query
+        self.headers = handler.headers
+        self.kind = self.name = self.role = None   # set after authentication
+        self._body = None
+
+    def body(self) -> dict:
+        if self._body is None:
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > MAX_BODY:
+                raise ValueError("Body zu groß")
+            raw = self.handler.rfile.read(n) if n else b""
+            self._body = json.loads(raw) if raw else {}
+        return self._body
+
+    def cookie(self, name: str) -> str | None:
+        m = re.search(rf"(?:^|;\s*){name}=([A-Za-z0-9_-]+)", self.headers.get("Cookie", ""))
+        return m.group(1) if m else None
+
+    def ip(self) -> str:
+        # Traefik appends the real client IP on the right of X-Forwarded-For; entries to the left can be forged
+        xff = [x.strip() for x in self.headers.get("X-Forwarded-For", "").split(",") if x.strip()]
+        return xff[-1] if xff else self.headers.get("X-Real-IP") or self.handler.client_address[0]
+
+    def session_user(self) -> str | None:
+        return accounts.session_user(self.cookie(accounts.SESSION_COOKIE))
+
+    def bearer(self) -> str | None:
+        a = self.headers.get("Authorization", "")
+        return accounts.token_name(a[7:].strip()) if a.startswith("Bearer ") else None
+
+    def authenticate(self) -> bool:
+        """Session cookie or API token. Cookie writes need the header X-CICD: 1 (CSRF protection)."""
+        user = self.session_user()
+        if user and accounts.role_of(user):
+            if self.method != "GET" and self.headers.get("X-CICD") != "1":
+                return False
+            self.kind, self.name, self.role = "user", user, accounts.role_of(user)
+            return True
+        token = self.bearer()
+        if token:
+            self.kind, self.name, self.role = "token", token, "token"
+            return True
+        return False
+
+    @property
+    def is_user(self) -> bool:
+        return self.kind == "user"
+
+
+def _find(method: str, path: str, public: bool):
+    for r in ROUTES:
+        if r.public == public and r.method == method:
+            m = r.pattern.fullmatch(path)
+            if m:
+                yield r, {k: unquote(v) if v is not None else None for k, v in m.groupdict().items()}
+
+
+def dispatch(req: Request, path: str):
+    for r, args in _find(req.method, path, public=True):
+        return r.fn(req, **args)
+    if not req.authenticate():
+        return Reply(401, {"error": "nicht angemeldet"})
+    for r, args in _find(req.method, path, public=False):
+        if r.by and r.by != req.kind:
+            continue
+        if RANK[req.role] < RANK[r.role]:
+            writes = r.method != "GET"
+            msg = "nur Lesezugriff (Rolle viewer)" if req.role == "viewer" and writes else "nur für Admins"
+            return Reply(403, {"error": msg})
+        return r.fn(req, **args)
+    return Reply(404 if req.is_user else 403, {"error": "unbekannte Route oder nicht erlaubt"})
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "cicd"
+    sys_version = ""
+    stream_slots = threading.BoundedSemaphore(MAX_STREAMS)
+    mcp = None   # set by conduit.api (avoids an import cycle)
+
+    def log_message(self, fmt, *args):  # no access log (privacy, like sjandt-web)
+        pass
+
+    def do_GET(self):
+        self.handle_method("GET")
+
+    do_HEAD = do_GET
+
+    def do_POST(self):
+        self.handle_method("POST")
+
+    def do_PUT(self):
+        self.handle_method("PUT")
+
+    def do_DELETE(self):
+        self.handle_method("DELETE")
+
+    def do_PATCH(self):
+        self.handle_method("PATCH")
+
+    def handle_method(self, method):
+        u = urlparse(self.path)
+        if u.path == BASE:
+            return self.reply(redirect(BASE + "/"))
+        if not u.path.startswith(BASE + "/"):
+            return self.reply(Reply(404, {"error": "nicht gefunden"}))
+        path = u.path[len(BASE):]
+        req = Request(self, method, path, {k: v[0] for k, v in parse_qs(u.query).items()})
+        try:
+            if path == "/mcp":
+                result = self.mcp.http(req)
+            elif path.startswith("/api/"):
+                result = dispatch(req, path[4:])
+            elif method == "GET":
+                result = self.static(path)
+            else:
+                result = Reply(405, {"error": "Methode nicht erlaubt"})
+        except (ValueError, json.JSONDecodeError) as e:
+            result = Reply(400, {"error": str(e)})
+        except KeyError as e:
+            result = Reply(404, {"error": f"nicht gefunden: {e}"})
+        if isinstance(result, Stream):
+            return self.stream(result)
+        self.reply(result if isinstance(result, Reply) else Reply(204) if result is None else Reply(200, result))
+
+    def reply(self, r: Reply):
+        body = r.body
+        raw = b"" if body is None else body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode()
+        self.send_response(r.code)
+        charset = "; charset=utf-8" if r.ctype.startswith(("application/json", "text/")) else ""
+        self.send_header("Content-Type", r.ctype + charset)
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        for k, v in r.headers:
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(raw)
+
+    def static(self, path) -> Reply:
+        rel = path.lstrip("/") or "index.html"
+        f = (STATIC / rel).resolve()
+        if not str(f).startswith(str(STATIC.resolve())) or not f.is_file():
+            f = STATIC / "index.html"   # single-page app: unknown paths get the UI
+        return Reply(200, f.read_bytes(), ctype=mimetypes.guess_type(f.name)[0] or "application/octet-stream")
+
+    def stream(self, s: Stream):
+        if not self.stream_slots.acquire(blocking=False):
+            return self.reply(Reply(503, {"error": "zu viele Streams"}))   # the UI falls back to polling
+        try:
+            self.send_response(200)
+            for k, v in (("Content-Type", "text/event-stream; charset=utf-8"), ("Cache-Control", "no-store"),
+                         ("X-Accel-Buffering", "no"), ("Connection", "close")):
+                self.send_header(k, v)
+            self.end_headers()
+            self.close_connection = True
+            for frame in s.frames:
+                self.wfile.write(frame.encode())
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            pass
+        finally:
+            self.stream_slots.release()

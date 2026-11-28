@@ -2,7 +2,8 @@ FROM python:3.13-alpine
 WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
-COPY server.py cicd_config.py cicd_mcp.py cicd_oidc.py ./
+COPY server.py ./
+COPY conduit ./conduit
 COPY static ./static
 COPY cicd.docker.yaml /etc/cicd/cicd.yaml
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1

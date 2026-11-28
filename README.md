@@ -84,7 +84,7 @@ check out the repository, execute the pipeline and stream events back.
 
 | Directory | Contents |
 |---|---|
-| `server/` | Server, web UI (`static/`), MCP and OIDC modules, Dockerfile |
+| `server/` | `server.py` (CLI), package `conduit/` (store, vault, accounts, runs, views, web router, `api/` routes per area, MCP, OIDC), web UI (`static/`), Dockerfile |
 | `sdk/cicd/` | Python SDK and CLI (standard library only): DSL, runner, agent, kit |
 | `deploy/` | Example config (`cicd.example.yaml`) and Nomad job (`nomad/conduit.nomad.hcl`) |
 | `examples/` | Example pipelines: basics, Spring Boot, Nomad demo, a two-service shop with a release pipeline |
