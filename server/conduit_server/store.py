@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS approvals (run TEXT, step TEXT, status TEXT, message 
 
 # Columns added after the first release: (table, column, type). Existing users stay admin (roles since 2026-11-28).
 MIGRATIONS = [
+    ("runs", "cancel_req", "TEXT"),   # who asked to abort a running run
     ("jobs", "folder", "TEXT DEFAULT ''"),
     ("jobs", "tags", "TEXT DEFAULT '[]'"),
     ("jobs", "workspace", "TEXT DEFAULT 'default'"),

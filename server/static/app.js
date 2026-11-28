@@ -92,7 +92,7 @@ document.addEventListener('click', async e => {
     if (act === 'groupby') { view.group = id; localStorage.setItem('conduit.group', id); drawPipelines(); }
     if (act === 'tagfilter') { view.tag = view.tag === id ? '' : id; drawPipelines(); }
     if (act === 'deljob' && confirm('Delete job? Its runs are kept.')) { await api(`/jobs/${id}`, { method: 'DELETE' }); route(); }
-    if (act === 'cancel') { await api(`/runs/${id}/cancel`, { method: 'POST' }); route(); }
+    if (act === 'cancel') { if (!confirm('Abort this run?')) return; await api(`/runs/${id}/cancel`, { method: 'POST' }); route(); }
     if (act === 'newcluster') editCluster();
     if (act === 'editcluster') editCluster(JSON.parse(a.dataset.c));
     if (act === 'delcluster' && confirm(`Remove cluster ${id}? Its deploy history here is removed too.`)) { await api(`/clusters/${id}`, { method: 'DELETE' }); route(); }
@@ -297,7 +297,7 @@ function drawRun(run) {
   const m = run.meta;
   main.innerHTML = `<div class="runhead"><div class="row"><a href="#/runs" class="sub">← Runs</a></div>
     <div class="row" style="margin-top:8px"><h1>${esc(theme.title || run.pipeline)} <span class="sub">#${run.number}</span></h1>${st(run.status)}<span class="sp" style="flex:1"></span>
-    ${run.status === 'queued' ? `<button class="btn sm danger" data-act="cancel" data-id="${run.id}">Cancel</button>` : ''}
+    ${run.status === 'queued' ? `<button class="btn sm danger" data-act="cancel" data-id="${run.id}">Cancel</button>` : ['starting', 'running'].includes(run.status) ? (run.cancel_req ? '<span class="sub">aborting…</span>' : `<button class="btn sm danger" data-act="cancel" data-id="${run.id}">■ Abort</button>`) : ''}
     ${run.job ? `<button class="btn sm pri" data-act="trigger" data-id="${run.job}">↻ Run again</button>` : ''}</div>
     <div class="meta" style="margin-top:8px"><span>⏱ ${runtime}</span><span>${esc(run.source)}${run.agent ? ' · ' + esc(run.agent) : ''}</span>${m.host ? `<span>🖥 ${esc(m.host)}</span>` : ''}${m.branch ? `<span>⎇ ${esc(m.branch)}</span>` : ''}${m.commit ? `<span class="mono">${esc(m.commit)} ${esc(m.message || '')}</span>` : ''}<span>by ${esc(m.by || '?')}</span><span>${ago(run.created)}</span>${m.route ? `<span>Route: <b>${esc(ROUTE[m.route] || m.route)}</b></span>` : ''}${m.parent ? `<span>↖ <a href="#/runs/${esc(m.parent)}">Release-Run</a></span>` : ''}${m.params && Object.keys(m.params).length ? `<span class="mono">${esc(Object.entries(m.params).map(([k, v]) => k + '=' + v).join(' '))}</span>` : ''}</div></div>
     ${(RUN.appr || []).filter(a => a.status === 'pending').map(a => `<div class="card approval"><b>⏸ ${esc(a.step)}</b> awaits approval: ${esc(a.message)} <span class="sp" style="flex:1"></span><button class="btn sm pri" data-act="approve" data-id="${run.id}" data-step="${esc(a.step)}">✓ Approve</button> <button class="btn sm danger" data-act="reject" data-id="${run.id}" data-step="${esc(a.step)}">Reject</button></div>`).join('')}

@@ -2,7 +2,7 @@
 
 Endpoint: POST {BASE}/mcp, Auth: ``Authorization: Bearer <API-Token>`` (the same tokens as agents, page "Agents & Tokens").
 Limits (deliberate): no secret values (names only), no approvals (the button stays with a human),
-nothing is created or deleted. The only writes: start a pipeline, cancel a queued run.
+nothing is created or deleted. The only writes: start a pipeline, cancel or abort a run.
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 
 from . import views
 from .inputs import clean_params, clean_ws
-from .runs import cancel_queued, new_run
+from .runs import cancel, new_run
 from .settings import BASE
 from .store import db, run_row
 from .web import Reply
@@ -49,7 +49,7 @@ TOOLS = [
                          "{\"issue_type\": \"bug\", \"severity\": \"minor\", \"points\": \"2\"} for the decision matrix.",
      _obj({"pipeline": {"type": "string"}, "params": {"type": "object", "additionalProperties": {"type": "string"}}},
           ["pipeline"]), False),
-    ("cancel_run", "Cancels a run that is still queued (not running ones).", _obj({"run": S_RUN}, ["run"]), False),
+    ("cancel_run", "Cancels a queued run or aborts a running one (the agent stops its containers).", _obj({"run": S_RUN}, ["run"]), False),
 ]
 
 
@@ -238,7 +238,7 @@ class Mcp:
 
     def t_cancel_run(self, a, who):
         r = self._run(a)
-        cur = cancel_queued(r["id"])
-        if not cur.rowcount:
-            raise ValueError(f"run is {r['status']}, only queued runs can be cancelled")
-        return {"run": r["id"], "status": "cancelled"}
+        res = cancel(r["id"], f"{who} (MCP)")
+        if not res:
+            raise ValueError(f"run is {r['status']}, it is already finished")
+        return {"run": r["id"], "status": res}

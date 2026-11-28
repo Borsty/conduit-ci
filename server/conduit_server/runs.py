@@ -29,9 +29,19 @@ def new_run(job, pipeline, source, meta, ws, steps="[]") -> str:
     return rid
 
 
-def cancel_queued(rid: str):
-    """Only queued runs; a running one belongs to its agent."""
-    return write("UPDATE runs SET status='cancelled', finished=? WHERE id=? AND status='queued'", (time.time(), rid))
+def cancel(rid: str, by: str) -> str | None:
+    """Queued runs end at once. Starting/running ones belong to their agent: they get a request the agent reads
+    from its next events POST (it stops the containers and reports 'cancelled'). Returns the resulting state."""
+    if write("UPDATE runs SET status='cancelled', finished=? WHERE id=? AND status='queued'", (time.time(), rid)).rowcount:
+        return "cancelled"
+    if write("UPDATE runs SET cancel_req=? WHERE id=? AND status IN ('starting','running')", (by or "?", rid)).rowcount:
+        return "cancelling"
+    return None
+
+
+def cancel_requested(rid: str) -> bool:
+    r = one("SELECT cancel_req FROM runs WHERE id=?", (rid,))
+    return bool(r and r["cancel_req"])
 
 
 def claim_next(agent: str) -> dict | None:

@@ -48,6 +48,8 @@ class Reporter:
         self.masks: list[str] = []
         self.color = sys.stdout.isatty()
         self._stop = threading.Event()
+        self.cancel = threading.Event()   # set when someone aborts the run in the UI
+        self._last_post = 0.0
         if client and run_id:
             self.t = threading.Thread(target=self._pump, daemon=True)
             self.t.start()
@@ -81,7 +83,7 @@ class Reporter:
         elif k == "step_start":
             print(self._c("info", f"▶ {ev['step']}") + self._c("skip", f"  [{ev.get('image')}]"), flush=True)
         elif k == "step_end":
-            tone = {"success": "ok", "failed": "err", "skipped": "skip", "allowed_failure": "warn"}[ev["status"]]
+            tone = {"success": "ok", "failed": "err", "skipped": "skip", "allowed_failure": "warn", "cancelled": "skip"}[ev["status"]]
             print(self._c(tone, f"■ {ev['step']}: {ev['status']} ({ev.get('duration', 0):.1f}s)"), flush=True)
         elif k == "ui" and ev["widget"].get("type") != "theme":
             w = ev["widget"]
@@ -96,9 +98,12 @@ class Reporter:
     def flush(self):
         with self.lock:
             batch, self.buf = self.buf, []
-        if batch:
+        if batch or time.time() - self._last_post > 3:   # empty posts too, so an abort arrives during quiet steps
+            self._last_post = time.time()
             try:
-                self.client.post(f"/api/runs/{self.run_id}/events", {"events": batch})
+                r = self.client.post(f"/api/runs/{self.run_id}/events", {"events": batch})
+                if isinstance(r, dict) and r.get("cancel"):
+                    self.cancel.set()
             except Exception as e:  # server gone: the run continues locally
                 print(f"[conduit] reporting to the server failed: {e}", file=sys.stderr)
 
@@ -437,6 +442,8 @@ class Run:
         except Exception as e:
             ctx.log(f"✗ {type(e).__name__}: {e}" if not isinstance(e, StepFailed) else f"✗ {e}")
             res = "allowed_failure" if s.allow_failure else "failed"
+            if self.reporter.cancel.is_set():   # killed by an abort, not a real failure
+                res = "cancelled"
         self.reporter.emit("step_end", step=s.name, status=res, duration=time.time() - st)
         return res
 
@@ -474,7 +481,11 @@ class Run:
                         running[pool.submit(self._run_step, s, ctx)] = s.name
                 if not running:
                     break   # cannot happen (order() checks for cycles), guards against an endless loop
-                done, _ = wait(running, return_when=FIRST_COMPLETED)
+                done, _ = wait(running, timeout=1, return_when=FIRST_COMPLETED)
+                if self.reporter.cancel.is_set():
+                    status = "cancelled"
+                    self.reporter.emit("log", step="conduit", text="■ aborted by request, stopping containers")
+                    break
                 for f in done:
                     state[running.pop(f)] = res = f.result()
                     if res == "failed":

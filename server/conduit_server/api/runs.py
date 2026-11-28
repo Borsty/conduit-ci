@@ -61,6 +61,7 @@ def post_events(req, rid):
     if b.get("steps"):   # the agent reports the steps after cloning
         runs.set_steps(rid, clean_steps(b["steps"]), clean_meta(b.get("meta")))
     runs.apply_events(rid, b.get("events", []))
+    return {"cancel": runs.cancel_requested(rid)}   # the agent aborts the run when this is true
 
 
 @route("GET", RUN + "/approvals")
@@ -80,4 +81,5 @@ def decide_approval(req, rid, step):
 
 @route("POST", RUN + "/cancel", by="user")
 def cancel_run(req, rid):
-    runs.cancel_queued(rid)
+    if not runs.cancel(rid, req.name):
+        raise ValueError("run is already finished")
