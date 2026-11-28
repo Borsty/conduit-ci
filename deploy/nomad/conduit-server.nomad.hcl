@@ -56,6 +56,8 @@ job "conduit" {
         "traefik.enable=true",
         "traefik.http.routers.conduit.rule=Host(`${var.host}`)",
       ]
+      # no traefik.enable: a canary gets traffic only once it is healthy and promoted
+      canary_tags = ["canary"]
 
       check {
         type     = "http"
@@ -68,13 +70,14 @@ job "conduit" {
     # canary: the new version runs next to the old one until healthy, then takes over; a canary that fails
     # /api/health (database, master key, UI) is stopped and the job reverts to the last good version
     update {
-      max_parallel     = 1
-      canary           = 1
-      auto_promote     = true
-      health_check     = "checks"
-      min_healthy_time = "5s"
-      healthy_deadline = "2m"
-      auto_revert      = true
+      max_parallel      = 1
+      canary            = 1
+      auto_promote      = true
+      health_check      = "checks"
+      min_healthy_time  = "5s"
+      healthy_deadline  = "2m"
+      progress_deadline = "3m" # failed rollout -> revert after 3 min, not the default 10
+      auto_revert       = true
     }
 
     restart {
