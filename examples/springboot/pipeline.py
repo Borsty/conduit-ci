@@ -4,7 +4,9 @@ Entspricht dem Jenkins-Muster "lokal Container starten und Apidog dagegen laufen
 ``ctx.service`` startet die App (und z. B. eine Datenbank) im Docker-Netz des Runs, der Apidog-Step
 erreicht sie unter ``http://app:8080``. Nach dem Run werden alle Container und das Netz entfernt.
 
-Braucht Secrets: APIDOG_ACCESS_TOKEN, NOMAD_ADDR, NOMAD_TOKEN (lokal z. B. als CICD_SECRET_NOMAD_ADDR).
+Snyk prüft parallel dazu die Maven-Abhängigkeiten, den Code und das gebaute Image.
+
+Braucht Secrets: SNYK_TOKEN, APIDOG_ACCESS_TOKEN, NOMAD_ADDR, NOMAD_TOKEN (lokal z. B. als CICD_SECRET_NOMAD_ADDR).
 Szenario-/Umgebungs-IDs unten sind Platzhalter.
 """
 from cicd import Pipeline
@@ -33,6 +35,21 @@ def apidog(ctx):
     kit.apidog(ctx, scenario="123456", environment="7890", env_vars={"baseUrl": "http://app:8080"})
 
 
-@p.step(needs=[apidog], image=kit.NOMAD_IMAGE, when=lambda ctx: not ctx.local)
+@p.step(image=kit.SNYK_MAVEN_IMAGE)   # ohne needs: läuft parallel zum Build
+def snyk_deps(ctx):
+    kit.snyk(ctx, "test", threshold="high", monitor=not ctx.local)
+
+
+@p.step(image=kit.SNYK_IMAGE)
+def snyk_code(ctx):
+    kit.snyk(ctx, "code", threshold="high")
+
+
+@p.step(needs=[build], image=kit.SNYK_IMAGE)
+def snyk_image(ctx):
+    kit.snyk(ctx, "container", target=ctx.vars["image"], threshold="critical", args="--file=Dockerfile")
+
+
+@p.step(needs=[apidog, snyk_deps, snyk_code, snyk_image], image=kit.NOMAD_IMAGE, when=lambda ctx: not ctx.local)
 def deploy(ctx):
     kit.nomad_deploy(ctx, "deploy/demo-service.nomad.hcl", vars={"image": ctx.vars["image"]})

@@ -1,4 +1,4 @@
-"""Fertige Bausteine für Java/Spring-Boot-Pipelines: Maven/Gradle, JUnit-Auswertung, Nomad-Deploy, Apidog-Tests.
+"""Fertige Bausteine für Java/Spring-Boot-Pipelines: Maven/Gradle, JUnit-Auswertung, Nomad-Deploy, Apidog-Tests, Snyk.
 
 Alle Funktionen bekommen den ``ctx`` des Steps und rufen ``ctx.sh`` auf, laufen also im Image des Steps
 (oder im angegebenen ``image``). Stand 2026-11-28: gegen echte Spring-Boot-/Nomad-/Apidog-Umgebungen
@@ -7,6 +7,7 @@ Alle Funktionen bekommen den ``ctx`` des Steps und rufen ``ctx.sh`` auf, laufen 
 from __future__ import annotations
 
 import glob
+import json
 import os
 import shlex
 import xml.etree.ElementTree as ET
@@ -17,6 +18,12 @@ MAVEN_IMAGE = "maven:3.9-eclipse-temurin-21"
 GRADLE_IMAGE = "gradle:8-jdk21"
 NOMAD_IMAGE = "hashicorp/nomad:1.9"
 NODE_IMAGE = "node:22-alpine"
+# Snyk braucht für Abhängigkeits-Scans das Build-Werkzeug des Projekts im Image (Abhängigkeitsbaum):
+SNYK_IMAGE = "snyk/snyk:alpine"              # code, container, iac
+SNYK_MAVEN_IMAGE = "snyk/snyk:maven-3-jdk-21"
+SNYK_GRADLE_IMAGE = "snyk/snyk:gradle-8-jdk21"
+SNYK_NODE_IMAGE = "snyk/snyk:node"
+_SEV = ["critical", "high", "medium", "low"]
 
 
 def junit(ctx, pattern: str, label: str = "Tests") -> dict:
@@ -113,3 +120,78 @@ def apidog(ctx, scenario: str | None = None, folder: str | None = None, environm
     if rc and check:
         raise StepFailed(f"Apidog: Exit-Code {rc}")
     return res
+
+
+def snyk(ctx, mode: str = "test", target: str = "", threshold: str = "high", image: str | None = None,
+         token_secret: str = "SNYK_TOKEN", org: str | None = None, args: str = "", out: str = "reports/snyk",
+         monitor: bool = False, check: bool = True) -> dict:
+    """Snyk-Scan mit Auswertung als Widgets. Token aus Secret ``SNYK_TOKEN`` (Snyk → Account → Auth Token oder Service-Account).
+
+    ``mode``: ``test`` (Abhängigkeiten, Image passend zum Build: SNYK_MAVEN_IMAGE/…), ``code`` (SAST),
+    ``container`` (``target`` = Image, z. B. aus ``ctx.docker_build``), ``iac`` (Terraform, Kubernetes, CloudFormation; Nomad-HCL wird nicht unterstützt).
+    ``threshold``: ab dieser Schwere schlägt der Step fehl (critical/high/medium/low), ``check=False`` nur berichten.
+    ``monitor=True``: zusätzlich ``snyk monitor`` (Schnappschuss in der Snyk-UI, nur bei test/container).
+    Exit-Codes der CLI: 0 sauber, 1 Funde, 2 Fehler, 3 kein unterstütztes Projekt."""
+    if mode not in ("test", "code", "container", "iac"):
+        raise StepFailed(f"snyk: unbekannter mode {mode!r}")
+    if threshold not in _SEV:
+        raise StepFailed(f"snyk: threshold muss einer von {_SEV} sein")
+    if mode == "container" and not target:
+        raise StepFailed("snyk container: target (Image) angeben")
+    image = image or SNYK_IMAGE
+    env = {"SNYK_TOKEN": ctx.secret(token_secret)}
+    sarif = mode == "code"
+    report = f"{out}/{mode}.{'sarif' if sarif else 'json'}"
+    cmd = {"test": "snyk test", "code": "snyk code test", "container": "snyk container test", "iac": "snyk iac test"}[mode]
+    parts = [f"mkdir -p {shlex.quote(out)} &&", cmd, shlex.quote(target) if target else "",
+             f"--{'sarif' if sarif else 'json'}-file-output={shlex.quote(report)}", f"--org={shlex.quote(org)}" if org else "", args]
+    rc = ctx.sh(" ".join(p for p in parts if p), env=env, check=False, image=image)
+    if rc >= 2:
+        raise StepFailed(f"Snyk {mode}: Exit-Code {rc} ({'kein unterstütztes Projekt' if rc == 3 else 'Fehler, siehe Log'})")
+    issues = _snyk_issues(os.path.join(ctx.workspace, report), sarif)
+    counts = {k: sum(1 for i in issues if i["Schwere"] == k) for k in _SEV}
+    bad = sum(counts[k] for k in _SEV[:_SEV.index(threshold) + 1])
+    label = f"Snyk {mode}"
+    ctx.ui.metric(label, sum(counts.values()), "Funde", tone="err" if bad else ("warn" if issues else "ok"))
+    ctx.ui.badge(f"{label}: Schwere", " · ".join(f"{k} {v}" for k, v in counts.items()), tone="err" if bad else "info")
+    if issues:
+        issues.sort(key=lambda i: _SEV.index(i["Schwere"]) if i["Schwere"] in _SEV else 9)
+        ctx.ui.table(f"{label}: Funde", issues[:25])
+    if monitor and mode in ("test", "container"):
+        mon = f"snyk {'container ' if mode == 'container' else ''}monitor {shlex.quote(target) if target else ''}"
+        ctx.sh(f"{mon} {f'--org={shlex.quote(org)}' if org else ''} {args}".strip(), env=env, check=False, image=image)
+    if bad and check:
+        raise StepFailed(f"Snyk {mode}: {bad} Funde ab Schwere {threshold}")
+    return counts
+
+
+def _snyk_issues(path: str, sarif: bool) -> list[dict]:
+    """Funde aus dem JSON- (test/container/iac, auch Liste bei --all-projects) oder SARIF-Bericht (code)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return []
+    rows = []
+    if sarif:
+        lvl = {"error": "high", "warning": "medium", "note": "low"}
+        for run in data.get("runs", []):
+            for r in run.get("results", []):
+                loc = (r.get("locations") or [{}])[0].get("physicalLocation", {})
+                where = f"{loc.get('artifactLocation', {}).get('uri', '?')}:{loc.get('region', {}).get('startLine', '?')}"
+                rows.append({"Schwere": lvl.get(r.get("level"), "low"), "Regel": r.get("ruleId", ""),
+                             "Ort": where, "Text": r.get("message", {}).get("text", "")[:120]})
+        return rows
+    seen = set()
+    for proj in data if isinstance(data, list) else [data]:
+        vulns = proj.get("vulnerabilities") or proj.get("infrastructureAsCodeIssues") or []
+        for v in vulns:
+            key = (v.get("id"), v.get("packageName"), v.get("version"))
+            if key in seen:   # dieselbe Lücke über mehrere Pfade nur einmal
+                continue
+            seen.add(key)
+            fix = v.get("fixedIn") or []
+            rows.append({"Schwere": v.get("severity", "low"), "ID": v.get("id", ""),
+                         "Paket": f"{v.get('packageName', v.get('path', ''))}@{v.get('version', '')}".rstrip("@"),
+                         "Titel": v.get("title", "")[:80], "Fix": ", ".join(fix[:2]) if fix else "–"})
+    return rows

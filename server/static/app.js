@@ -268,6 +268,7 @@ p = Pipeline(<span class="sx-s">"app"</span>, image=<span class="sx-s">"python:3
   <div class="card"><h2>Bausteine</h2><table>
     <tr><td><code>Pipeline(name, image, env)</code></td><td>Standard-Image für alle Steps</td></tr>
     <tr><td><code>@p.step(needs, after, image, when, allow_failure)</code></td><td>Step; <code>needs</code> = Abhängigkeit (bei Fehler übersprungen), <code>after</code> = nur Reihenfolge (läuft trotzdem). Unabhängige Steps laufen parallel; gleiche Images teilen sich einen Container, <code>image="host"</code> läuft ohne Docker</td></tr>
+    <tr><td><code>kit.snyk(ctx, mode, threshold)</code></td><td>Snyk-Scan: <code>test</code> (Abhängigkeiten, Image <code>kit.SNYK_MAVEN_IMAGE</code> o. ä.), <code>code</code>, <code>container</code>, <code>iac</code>; Secret <code>SNYK_TOKEN</code>, Funde als Widgets, Fehlschlag ab <code>threshold</code></td></tr>
     <tr><td><code>Pipeline(…, parallel=4)</code></td><td>Höchstzahl gleichzeitiger Steps, <code>1</code> = nacheinander</td></tr>
     <tr><td><code>ctx.sh(cmd, env, check)</code></td><td>Befehl im Container, Workspace unter <code>/workspace</code></td></tr>
     <tr><td><code>ctx.secret(name)</code></td><td><code>CICD_SECRET_NAME</code> oder vom Server; im Log maskiert</td></tr>

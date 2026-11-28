@@ -59,6 +59,9 @@ def services(ctx):
 - `wait_http` prüft im Run-Netz per Wegwerf-Container `busybox:1.36` (`wget`), `wait_log` sucht Text im Container-Log.
 - Am Ende des Runs: Service-Logs (letzte 60 Zeilen) ins Log (`svc:<name>`), dann Container und Netz entfernen.
 - `ctx.docker_build(tag, context=".", dockerfile=None)` baut aus dem Workspace (läuft auf dem Agent, nicht im Container).
+- `kit.snyk(ctx, mode, threshold="high")`: Snyk-CLI (`test` Abhängigkeiten, `code` SAST, `container` Image, `iac`), Secret `SNYK_TOKEN`,
+  Funde als Widgets (Kennzahl, Schwere, Tabelle), Step schlägt ab `threshold` fehl, `monitor=True` meldet den Stand an Snyk.
+  Images: `kit.SNYK_MAVEN_IMAGE`, `SNYK_GRADLE_IMAGE`, `SNYK_NODE_IMAGE` (Abhängigkeiten), `SNYK_IMAGE` (code/container/iac).
 - `kit.apidog(...)` ruft `npx apidog-cli run -t <Szenario> -e <Umgebung> --env-var baseUrl=… -r cli,junit` auf
   (Secret `APIDOG_ACCESS_TOKEN`), `kit.nomad_deploy(...)` macht `nomad job plan` + `run` (Secrets `NOMAD_ADDR`,
   `NOMAD_TOKEN`). **Gegen echte Apidog-/Nomad-/Spring-Boot-Umgebungen noch nicht getestet** (Stand 2026-11-28).
