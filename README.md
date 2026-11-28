@@ -80,12 +80,13 @@ without the key, stored secrets cannot be decrypted.
 ```
 
 The server never builds anything and needs no Docker socket. Agents (the SDK in `agent` mode) pull queued runs,
-check out the repository, execute the pipeline and stream events back.
+check out the repository, execute the pipeline and stream events back. `python -m cicd provision` can start
+agents on demand (Docker containers, EC2 Spot instances or your own provider) that end themselves when idle.
 
 | Directory | Contents |
 |---|---|
 | `server/` | `server.py` (CLI), package `conduit/` (store, vault, accounts, runs, views, web router, `api/` routes per area, MCP, OIDC), web UI (`static/`), Dockerfile |
-| `sdk/cicd/` | Python SDK and CLI (standard library only): DSL, runner, agent, kit |
+| `sdk/cicd/` | Python SDK and CLI (standard library only): DSL, runner, agent, agent provisioner (`provision/`), kit |
 | `deploy/` | Example config (`cicd.example.yaml`) and Nomad job (`nomad/conduit.nomad.hcl`) |
 | `examples/` | Example pipelines: basics, Spring Boot, Nomad demo, a two-service shop with a release pipeline |
 

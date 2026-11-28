@@ -24,3 +24,12 @@ def create_token(req):
 @route("DELETE", "/tokens/(?P<name>[A-Za-z0-9_.-]{1,64})", role="admin", by="user")
 def delete_token(req, name):
     write("DELETE FROM tokens WHERE name=?", (name,))
+
+
+@route("GET", "/agent/queue", by="token")
+def queue(req):
+    """For provisioners: how many runs wait and how many are being worked on."""
+    counts = dict.fromkeys(("queued", "starting", "running"), 0)
+    for r in rows("SELECT status, COUNT(*) AS n FROM runs WHERE status IN ('queued','starting','running') GROUP BY status"):
+        counts[r["status"]] = r["n"]
+    return counts

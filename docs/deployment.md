@@ -140,6 +140,41 @@ The server is designed to sit behind a TLS-terminating proxy under a path prefix
       conduit: { loadBalancer: { servers: [ { url: "http://10.0.0.10:8000" } ] } }
   ```
 
+## Agents on demand (provisioner)
+
+`python -m cicd provision` starts agents only while runs wait. It polls `GET /api/agent/queue` (any API token)
+every `--interval` seconds (default 15) and, when queued runs exceed the free capacity of the agents that already
+exist, asks a provider for more, up to `--max` (default 4). The agents it starts run with `agent --idle SEC` and
+end themselves after SEC seconds without work. The provisioner never stops an agent, so restarting it is harmless.
+
+```sh
+export CICD_TOKEN=…   # agent token
+python -m cicd provision --server https://ci.example.com/CICD --provider docker --max 3 --opt idle=300
+```
+
+| Option | |
+|---|---|
+| `--provider` | `docker`, `ec2`, or `module:Class` for your own |
+| `--agent-server URL` | Server URL as the agents see it, if different (e.g. a Docker network name) |
+| `--opt K=V` | Provider options, repeatable. All providers: `idle` (seconds, default 300), `parallel` (runs per agent, default 1) |
+
+**docker**: one `conduit-agent` container per agent on this host, with the Docker socket. Options `image`, `network`,
+`work_dir` (default `/var/lib/cicd-work`, mounted at the same path), `volume` (one extra mount), `token_env`.
+The token is passed to the container by variable name, never on the command line.
+
+**ec2**: one instance per agent through the AWS CLI (`aws` must be installed and configured where the provisioner
+runs). Needs an AMI with Docker, git, Python 3 and the SDK (`sdk_dir`, default `/opt/cicd/sdk`) and an instance
+profile allowed to read the agent token from SSM Parameter Store (`token_param`, default `/cicd/agent-token`,
+SecureString). The token is never in the user data. The instance powers off when the agent ends and is started with
+`InstanceInitiatedShutdownBehavior=terminate`. Options: `ami` (required), `instance_type` (default `t3.large`),
+`spot` (default `1`, one-time Spot), `subnet`, `security_group`, `key_name`, `instance_profile`, `region`, `tag`
+(default `cicd-agent`; instances are counted by this tag). **Not yet tested against AWS.**
+
+Own provider: subclass `cicd.provision.Provider`, implement `alive() -> int` (agents that exist, including booting
+ones) and `launch(count) -> list[str]`, and pass `--provider mypkg.mod:MyProvider`.
+
+Limitation: an agent that dies mid-run (Spot interruption, OOM) leaves its run in `running`; cancel it by hand.
+
 ## Backups
 
 | What | Where | Note |
