@@ -7,7 +7,11 @@ job "demo-service" {
 
   group "app" {
     count = 2
-    network { port "http" { to = 8080 } }
+    network {
+      port "http" {
+        to = 8080
+      }
+    }
 
     update {
       max_parallel     = 1
