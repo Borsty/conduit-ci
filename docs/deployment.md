@@ -136,6 +136,24 @@ and sets `CICD_TRUSTED_PROXIES` (default 2: an edge proxy in front of the Traefi
 nomad job run -var host=ci.example.com -var image_tag=1.0 deploy/nomad/conduit-server.nomad.hcl
 ```
 
+The rollout uses a canary: the new version starts next to the old one and gets no Traefik traffic (`canary_tags`)
+until `/api/health` passes. A canary that stays unhealthy is stopped after `progress_deadline` (3 min) and the job
+reverts to the last good version (`auto_revert`); `nomad job run` then exits non-zero.
+
+### Self-update from Git
+
+[`deploy/conduit.pipeline.py`](../deploy/conduit.pipeline.py) lets Conduit deploy itself. Create a job with the
+repository's https URL, branch `main`, file `deploy/conduit.pipeline.py` and **Watch branch** on. The server then checks
+the branch every `CICD_POLL_INTERVAL` seconds (default 120, smart-HTTP ref lookup, no git binary or webhook needed)
+and queues a run for each new commit. The run builds `conduit-server:<commit>` on an agent that shares the Docker
+daemon with the Nomad client, rolls it out as above and fails unless the public `/api/health` reports the new version.
+It needs the secret `NOMAD_ADDR`; `host` defaults to the server the agent talks to.
+
+### Health
+
+`GET /CICD/api/health` (public) checks that the database answers, the master key encrypts and decrypts, and the UI is
+present. It returns `{"ok", "version", "uptime", "checks"}`, with HTTP 503 if any check fails.
+
 ## Reverse proxy
 
 The server is designed to sit behind a TLS-terminating proxy under a path prefix (`/CICD` by default).
