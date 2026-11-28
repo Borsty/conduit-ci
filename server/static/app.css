@@ -80,7 +80,7 @@ tr.click:hover td { background: var(--panel2); }
 .col { display: flex; flex-direction: column; gap: 10px; min-width: 170px; }
 .node { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; cursor: pointer; position: relative; }
 .node.sel { border-color: var(--acc); box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) 20%, transparent); }
-.node .n { font-weight: 600; display: flex; justify-content: space-between; gap: 8px; }
+.node .n { font-weight: 600; display: flex; justify-content: space-between; gap: 4px 8px; flex-wrap: wrap; }
 .node .img { color: var(--dim); font-family: var(--mono); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .node .bar { position: absolute; left: 0; bottom: 0; height: 3px; border-radius: 0 0 10px 10px; background: var(--c, transparent); width: 100%; }
 .node.success { --c: var(--ok); } .node.failed { --c: var(--err); } .node.running { --c: var(--run); }
@@ -125,10 +125,56 @@ pre.code { background: #0a0c10; border: 1px solid var(--line); border-radius: 10
 .secret { background: #0a0c10; border: 1px dashed var(--warn); padding: 10px; border-radius: 8px; word-break: break-all; font-family: var(--mono); }
 .sx-k { color: #c792ea; } .sx-s { color: #c3e88d; } .sx-c { color: var(--dim); } .sx-f { color: #82aaff; }
 
+.grid.two { grid-template-columns: 1fr 1fr; }
+.grid > *, .split > *, main { min-width: 0; }   /* breite Kinder (Graph, Log, Code) scrollen selbst statt die Seite */
+.nav .s { display: none; }
+
 @media (max-width: 900px) {
-  .shell { grid-template-columns: 1fr; }
+  .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
   .side { flex-direction: row; overflow-x: auto; padding: 10px; border-right: 0; border-bottom: 1px solid var(--line); }
   .brand { padding: 4px 8px; } .side .foot { display: none; }
   main { padding: 18px 14px 40px; }
-  .split { grid-template-columns: 1fr; }
+  .split { grid-template-columns: minmax(0, 1fr); }
+  .grid.two { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Handy (z. B. Nothing Phone 1, 412 px): Kopfzeile oben, Navigation als Tableiste unten */
+@media (max-width: 700px) {
+  body { font-size: 15px; }
+  .side { position: sticky; top: 0; z-index: 5; flex-direction: row; align-items: center; justify-content: space-between; overflow: visible;
+          padding: 8px 12px; padding-top: max(8px, env(safe-area-inset-top)); background: var(--bg); }   /* kein backdrop-filter: würde die fixe Tableiste in die Kopfzeile sperren */
+  .brand { padding: 0; font-size: 16px; }
+  .side .foot { display: flex; margin: 0; padding: 0; gap: 10px; }
+  .side .foot > span { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: flex; background: color-mix(in srgb, var(--panel) 94%, transparent);
+         backdrop-filter: blur(12px); border-top: 1px solid var(--line); padding: 4px 2px max(4px, env(safe-area-inset-bottom)); }
+  .nav a { flex: 1 1 0; min-width: 0; flex-direction: column; gap: 2px; padding: 7px 2px 5px; font-size: 10.5px; text-align: center; }
+  .nav a svg { width: 20px; height: 20px; }
+  .nav a.on { box-shadow: inset 0 2px 0 var(--acc); background: none; color: var(--acc); }
+  .nav .l { display: none; } .nav .s { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  main { padding: 14px 12px calc(84px + env(safe-area-inset-bottom)); }
+  .toast { left: 12px; right: 12px; bottom: calc(76px + env(safe-area-inset-bottom)); text-align: center; }
+  h1 { font-size: 20px; }
+  .head { gap: 10px; margin-bottom: 16px; }
+  .card { padding: 14px; overflow-x: auto; }
+  .g2 { grid-template-columns: minmax(0, 1fr); }
+  .btn { padding: 9px 14px; }            /* Fingerziel ≥ 40 px */
+  .btn.sm { padding: 7px 11px; }
+  .btn.mon { padding: 5px 9px; }
+  input, select, textarea { font-size: 16px; }   /* sonst zoomt der Browser beim Fokus */
+  td, th { padding: 9px 6px; }
+  table.runs tr > :nth-child(3), table.runs tr > :nth-child(4), table.runs tr > :nth-child(5) { display: none; }   /* #, Quelle, Commit */
+  .runhead { padding: 14px; }
+  .runhead .row { gap: 8px; }
+  .runhead .meta { gap: 6px 12px; }
+  .graph { gap: 14px; margin: 0 -14px; padding: 6px 14px 12px; scroll-snap-type: x proximity; }
+  .col { min-width: 168px; scroll-snap-align: start; }
+  .tabs { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }
+  .tabs button { flex: none; padding: 6px 13px; }
+  .log { font-size: 11.5px; max-height: 70vh; }
+  .log .l { grid-template-columns: 30px 62px 1fr; padding: 0 8px; }
+  .log .ln { padding-right: 6px; }
+  .login form { width: min(340px, 100% - 32px); }
+  .drawer { padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); }
+  pre.code { font-size: 11.5px; }
 }

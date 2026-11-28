@@ -49,10 +49,11 @@ function renderLogin() {
 
 // ---------- Shell ----------
 const NAV = [['#/', 'Pipelines', 'M4 6h16M4 12h10M4 18h6'], ['#/runs', 'Runs', 'M5 4l14 8-14 8z'], ['#/secrets', 'Secrets', 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z'], ['#/agents', 'Agents & Tokens', 'M4 7h16v10H4zM8 21h8M12 17v4'], ['#/docs', 'Pipeline-Skript', 'M8 4H5v16h3M16 4h3v16h-3M10 9l-2 3 2 3M14 9l2 3-2 3']];
+const SHORT = { '#/agents': 'Agents', '#/docs': 'Skript' };   // Beschriftung der Handy-Tableiste
 function shell(active, inner) {
   const ic = d => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
   $app.innerHTML = `<div class="shell"><aside class="side"><div class="brand"><img src="favicon.svg" alt="">cicd</div>
-    <nav class="nav">${NAV.map(([h, t, d]) => `<a href="${h}" class="${active === h ? 'on' : ''}">${ic(d)}${t}</a>`).join('')}<a href="monitor.html" target="_blank" rel="noopener">${ic('M3 5h18v12H3zM8 21h8M12 17v4M7 13l3-3 2 2 4-4')}Build-Monitor ↗</a></nav>
+    <nav class="nav">${NAV.map(([h, t, d]) => `<a href="${h}" class="${active === h ? 'on' : ''}">${ic(d)}<span class="l">${t}</span><span class="s">${SHORT[h] || t}</span></a>`).join('')}<a href="monitor.html" target="_blank" rel="noopener">${ic('M3 5h18v12H3zM8 21h8M12 17v4M7 13l3-3 2 2 4-4')}<span class="l">Build-Monitor ↗</span><span class="s">Monitor</span></a></nav>
     <div class="foot"><span>${esc(me)}</span><button class="btn sm ghost" data-act="logout">Abmelden</button></div></aside>
     <main id="main">${inner}</main></div>`;
 }
@@ -110,7 +111,7 @@ async function viewRuns() {
   shell('#/runs', '<div class="head"><h1>Runs</h1></div><div class="empty">lädt …</div>');
   const runs = await api('/runs?limit=100');
   document.getElementById('main').innerHTML = `<div class="head"><h1>Runs</h1><span class="sub">die letzten ${runs.length}</span></div>
-    <div class="card" style="padding:4px 8px">${runs.length ? `<table><thead><tr><th>Status</th><th>Pipeline</th><th>#</th><th>Quelle</th><th>Commit</th><th>Dauer</th><th>Gestartet</th></tr></thead><tbody>
+    <div class="card" style="padding:4px 8px">${runs.length ? `<table class="runs"><thead><tr><th>Status</th><th>Pipeline</th><th>#</th><th>Quelle</th><th>Commit</th><th>Dauer</th><th>Gestartet</th></tr></thead><tbody>
     ${runs.map(r => `<tr class="click" data-go="#/runs/${r.id}"><td>${st(r.status)}</td><td><b>${esc(r.pipeline)}</b></td><td>${r.number}</td>
       <td>${esc(r.source)}${r.agent ? ` · <span class="sub">${esc(r.agent)}</span>` : r.meta.host ? ` · <span class="sub">${esc(r.meta.host)}</span>` : ''}</td>
       <td class="mono">${esc(r.meta.commit || '')} <span class="sub">${esc((r.meta.message || '').slice(0, 50))}</span></td>
@@ -209,7 +210,7 @@ async function viewAgents() {
   const rows = await api('/agents');
   const origin = location.href.split('#')[0].replace(/\/$/, '');
   document.getElementById('main').innerHTML = `<div class="head"><h1>Agents & Tokens</h1><span class="sp"></span><button class="btn pri" data-act="newtoken">+ Token</button></div>
-    <div class="grid" style="grid-template-columns:1fr 1fr">
+    <div class="grid two">
     <div class="card" style="grid-column:1/-1;display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:260px"><h2 style="margin:0 0 4px">Build-Monitor</h2><span class="sub">Vollbild-Ansicht der markierten Pipelines (📺 auf der Karte). Für Bildschirme ohne Login: Link mit Lese-Schlüssel, er öffnet nur den Monitor.</span></div>
       <a class="btn" href="monitor.html" target="_blank" rel="noopener">Öffnen ↗</a><button class="btn pri" data-act="monkey">Monitor-Link erzeugen</button><button class="btn ghost danger" data-act="delmonkey">Widerrufen</button></div><div class="card" style="padding:4px 8px">${rows.length ? `<table><thead><tr><th>Token</th><th>Angelegt</th><th>Zuletzt benutzt</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.name)}</b></td><td>${ago(r.created)}</td><td>${ago(r.last_used)}</td><td style="text-align:right"><button class="btn sm ghost danger" data-act="deltoken" data-id="${esc(r.name)}">Widerrufen</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Keine Tokens.</div>'}</div>
     <div class="card"><h2>Rechner anbinden</h2><p class="sub">Ein Token gilt für lokale Runs (Bericht + Secrets) und für Agents, die Jobs abholen.</p>
