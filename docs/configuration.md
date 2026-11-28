@@ -43,6 +43,7 @@ A fully commented template: [`deploy/cicd.example.yaml`](../deploy/cicd.example.
 | `base_path` | `CICD_BASE` | `/CICD` | Path prefix of UI and API. Only prefixed setups are tested. |
 | `public_url` | `CICD_PUBLIC_URL` | derived | External URL **without** the base path, e.g. `https://ci.example.com`. Used for the OIDC redirect. If unset, built from `X-Forwarded-Proto` and `Host`. |
 | `data_dir` | `CICD_DATA` | `./data` (image: `/data`) | SQLite database. On NFS the server uses `journal_mode=DELETE`; run one instance only. |
+| – | `CICD_MAX_STREAMS` | `64` | Max. concurrent live streams (SSE) of the run view; env only. |
 | `insecure_cookie` | `CICD_INSECURE_COOKIE` | `false` | `true` drops the `Secure` cookie flag. Only for plain-HTTP development. |
 
 ### `security`

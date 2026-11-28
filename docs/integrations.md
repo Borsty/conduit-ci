@@ -37,11 +37,31 @@ The browser UI uses a session cookie (`HttpOnly`, `SameSite=Strict`); write requ
 |---|---|
 | `POST /api/agent/claim` | Returns the oldest queued run (`run`, `repo`, `ref`, `file`, `params`, `workspace`) or nothing |
 | `POST /api/runs/<id>/events` | Steps, log lines, widgets, status changes, artifacts, deployments |
+| `GET /api/runs/<id>/stream` | Server-Sent Events for watching a run, see below |
 | `POST /api/trigger` | Start a job (used by `ctx.trigger`) |
 | `GET /api/clusters`, `POST /api/clusters/<name>/status` | Nomad live status (agents with `--nomad`) |
 
 Repositories are cloned with `git clone --depth 1 --branch <ref>`; an absolute path without `.git` is copied instead
 (handy for local experiments).
+
+## Watching a run live (SSE)
+
+`GET <base>/api/runs/<id>/stream?after=<seq>` (cookie or Bearer token) is a `text/event-stream`:
+
+| Event | Data |
+|---|---|
+| `events` | JSON list of new run events; the SSE `id` is the last `seq`, so a reconnect with `Last-Event-ID` resumes without gaps |
+| `run` | `{"run", "approvals", "kids"}`, sent whenever any of them changes |
+| `end` | The run and all runs it triggered are finished; the server closes the stream |
+
+Writes wake the streams immediately (no polling inside the server); idle streams get a `: keepalive` comment every
+15 seconds. Each stream holds one server thread, so they are capped (`CICD_MAX_STREAMS`, default 64); beyond that the
+server answers 503 and the UI falls back to polling every 1.5 s. Proxies must not buffer the response (the server sends
+`X-Accel-Buffering: no`; Traefik streams by default).
+
+```sh
+curl -N -H "Authorization: Bearer $TOKEN" https://ci.example.com/CICD/api/runs/<id>/stream
+```
 
 ## MCP server
 

@@ -37,7 +37,7 @@ function drawer(html, onSubmit) {
 // ---------- Login ----------
 const SSO_ERR = { state: 'Anmeldung abgelaufen, bitte erneut', denied: 'SSO: kein Zugriff', error: 'SSO-Fehler (Server-Log)' };
 async function renderLogin() {
-  clearInterval(timer);
+  clearInterval(timer); stopStream();
   let info = { oidc: false, password: true };
   try { info = await (await fetch('api/auth-info')).json(); } catch {}
   const sso = (location.hash.match(/^#sso=(\w+)/) || [])[1];
@@ -76,7 +76,7 @@ document.addEventListener('click', async e => {
     if (act === 'logout') { await api('/logout', { method: 'POST' }); me = null; renderLogin(); }
     if (act === 'trigger') { const r = await api(`/jobs/${id}/trigger`, { method: 'POST' }); location.hash = `#/runs/${r.id}`; }
     if (act === 'triggerp') triggerParams(id);
-    if (act === 'approve' || act === 'reject') { await api(`/runs/${id}/approvals/${encodeURIComponent(a.dataset.step)}`, { method: 'POST', body: { ok: act === 'approve' } }); toast(act === 'approve' ? 'Freigegeben' : 'Abgelehnt'); refreshRun(); }
+    if (act === 'approve' || act === 'reject') { await api(`/runs/${id}/approvals/${encodeURIComponent(a.dataset.step)}`, { method: 'POST', body: { ok: act === 'approve' } }); toast(act === 'approve' ? 'Freigegeben' : 'Abgelehnt'); if (!es) refreshRun(); }
     if (act === 'pickws') { WS = id; localStorage.setItem('cicd.ws', WS); location.hash = '#/'; }
     if (act === 'newws') editWs();
     if (act === 'editws') editWs(WSLIST.find(w => w.name === id));
@@ -232,18 +232,30 @@ async function viewRuns() {
       <td>${r.finished && r.started ? dur(r.finished - r.started) : '–'}</td><td>${ago(r.created)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Noch keine Runs.</div>'}</div>`;
 }
 
-const RUN = { id: null, after: 0, events: [], step: null };
+const RUN = { id: null, after: 0, events: [], step: null, run: null };
+let es = null, drawQ = false;   // Live-Stream der Run-Ansicht (SSE); Polling nur als Rückfall
+function stopStream() { if (es) { es.close(); es = null; } }
+function redraw() { if (drawQ) return; drawQ = true; requestAnimationFrame(() => { drawQ = false; if (RUN.run && location.hash === '#/runs/' + RUN.id) drawRun(RUN.run); }); }
 async function viewRun(id) {
-  if (RUN.id !== id) Object.assign(RUN, { id, after: 0, events: [], step: null });
+  if (RUN.id !== id) Object.assign(RUN, { id, after: 0, events: [], step: null, run: null });
   shell('#/runs', '<div class="empty">lädt …</div>');
-  await refreshRun();
-  timer = setInterval(refreshRun, 1500);
+  stopStream();
+  if (!window.EventSource) return pollRun();
+  const src = new EventSource(`api/runs/${id}/stream?after=${RUN.after}`);
+  es = src;
+  src.addEventListener('events', e => { if (es !== src) return; const evs = JSON.parse(e.data); RUN.events.push(...evs); RUN.after = evs.at(-1).seq; redraw(); });
+  src.addEventListener('run', e => { if (es !== src) return; const d = JSON.parse(e.data); RUN.run = d.run; RUN.appr = d.approvals; RUN.kids = d.kids; redraw(); });
+  src.addEventListener('end', () => { if (es === src) stopStream(); });
+  src.onerror = () => {   // Verbindungsabbruch: Browser verbindet selbst neu (Last-Event-ID); endgültig zu (401/503): Polling
+    if (es === src && src.readyState === EventSource.CLOSED) { stopStream(); pollRun(); }
+  };
 }
+async function pollRun() { await refreshRun(); clearInterval(timer); timer = setInterval(refreshRun, 1500); }
 async function refreshRun() {
   const id = RUN.id;
   const [run, evs, appr, kids] = await Promise.all([api(`/runs/${id}`), api(`/runs/${id}/events?after=${RUN.after}`), api(`/runs/${id}/approvals`), api(`/runs?parent=${id}`)]);
   if (RUN.id !== id) return;
-  RUN.appr = appr; RUN.kids = kids;
+  RUN.appr = appr; RUN.kids = kids; RUN.run = run;
   RUN.events.push(...evs); if (evs.length) RUN.after = evs.at(-1).seq;
   const done = ['success', 'failed', 'cancelled'].includes(run.status) && !kids.some(k => !['success', 'failed', 'cancelled'].includes(k.status));
   if (done && !evs.length && document.getElementById('log')) { clearInterval(timer); return; }
@@ -290,7 +302,7 @@ function drawRun(run) {
   const nl = document.getElementById('log');
   if (stick) nl.scrollTop = nl.scrollHeight; else nl.scrollTop = logEl.scrollTop;
 }
-document.addEventListener('click', e => { const s = e.target.closest('[data-step]'); if (s && RUN.id && location.hash.startsWith('#/runs/')) { RUN.step = s.dataset.step === RUN.step ? null : (s.dataset.step || null); refreshRun(); } });
+document.addEventListener('click', e => { const s = e.target.closest('[data-step]'); if (s && RUN.id && location.hash.startsWith('#/runs/')) { RUN.step = s.dataset.step === RUN.step ? null : (s.dataset.step || null); if (RUN.run) drawRun(RUN.run); else refreshRun(); } });
 
 function md(t) { // bewusst klein: escapen, dann **fett**, `code`, Zeilen
   return esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>').split(/\n{2,}/).map(p => `<p>${p.replace(/\n/g, '<br>')}</p>`).join('');
@@ -490,7 +502,7 @@ function editCluster(c) {
 
 // ---------- Router ----------
 async function route() {
-  clearInterval(timer);
+  clearInterval(timer); stopStream();
   const h = location.hash || '#/';
   try {
     const m = h.match(/^#\/runs\/([a-f0-9]{12})$/);

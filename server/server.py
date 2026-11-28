@@ -149,7 +149,7 @@ def rotate_key(new_path):
     with _lock:
         for n, v in plain.items():
             db().execute("UPDATE secrets SET value=? WHERE name=?", (enc(n, v, new), n))
-        db().commit()
+        commit()
     print(f"{len(plain)} Secrets mit neuem Schlüssel verschlüsselt. Jetzt {new_path} als Master-Schlüssel einsetzen.")
 
 
@@ -164,7 +164,7 @@ def init_db():
             if "workspace" not in {r[1] for r in db().execute(f"PRAGMA table_info({t})")}:
                 db().execute(f"ALTER TABLE {t} ADD COLUMN workspace TEXT DEFAULT 'default'")
         db().execute("INSERT OR IGNORE INTO workspaces VALUES ('default', 'Standard', ?)", (time.time(),))
-        db().commit()
+        commit()
 
 
 def clean_ws(v) -> str:
@@ -238,7 +238,7 @@ def new_token(name: str) -> str:
     t = "cicd_" + secrets.token_urlsafe(32)
     with _lock:
         db().execute("INSERT INTO tokens VALUES (?,?,?,NULL)", (tok_hash(t), name, time.time()))
-        db().commit()
+        commit()
     return t
 
 
@@ -263,10 +263,24 @@ def bootstrap_agent_token():
     print(f"Agent-Token angelegt: {path} (Name agent-docker)", flush=True)
 
 
+_changed = threading.Condition()   # weckt SSE-Streams nach jedem Schreibzugriff
+_gen = 0
+STREAM_SLOTS = threading.BoundedSemaphore(int(os.environ.get("CICD_MAX_STREAMS", 64)))   # je Stream ein Thread
+DONE = ("success", "failed", "cancelled")
+
+
+def commit():
+    global _gen
+    db().commit()
+    with _changed:
+        _gen += 1
+        _changed.notify_all()
+
+
 def write(sql, args=()):
     with _lock:
         cur = db().execute(sql, args)
-        db().commit()
+        commit()
         return cur
 
 
@@ -331,7 +345,7 @@ def apply_events(run_id: str, events: list[dict]):
             db().execute("UPDATE runs SET meta=json_set(COALESCE(meta,'{}'),'$.route',?) WHERE id=?", (route, run_id))
         db().execute("UPDATE runs SET status=?, started=?, finished=?, steps=? WHERE id=?",
                      (status, started, finished, json.dumps(list(steps.values())), run_id))
-        db().commit()
+        commit()
 
 
 def monitor_data(ws=None) -> dict:
@@ -441,6 +455,58 @@ class Handler(BaseHTTPRequestHandler):
             if t:
                 return ("token", t)
         return None
+
+    def stream(self, rid, after):
+        """Server-Sent Events für die Run-Ansicht: 'run' (Run, Freigaben, Kind-Runs) bei Änderung,
+        'events' (neue Ereignisse, id = letzte seq), 'end' wenn alles fertig ist. Keepalive alle 15 s."""
+        if not db().execute("SELECT 1 FROM runs WHERE id=?", (rid,)).fetchone():
+            raise KeyError(rid)
+        if not STREAM_SLOTS.acquire(blocking=False):
+            return self.err(503, "zu viele Streams")   # Client fällt auf Polling zurück
+        try:
+            self.send_response(200)
+            for k, v in (("Content-Type", "text/event-stream; charset=utf-8"), ("Cache-Control", "no-store"),
+                         ("X-Accel-Buffering", "no"), ("Connection", "close")):
+                self.send_header(k, v)
+            self.end_headers()
+            self.close_connection = True
+            last_state, gen = None, -1
+            while True:
+                with _changed:
+                    if gen == _gen:
+                        _changed.wait(15)
+                    woke, gen = gen != _gen, _gen
+                out = []
+                run = run_row(db().execute("SELECT * FROM runs WHERE id=?", (rid,)).fetchone())
+                kids = [run_row(k) for k in db().execute("SELECT * FROM runs WHERE json_extract(meta,'$.parent')=? "
+                                                         "ORDER BY created DESC LIMIT 50", (rid,))]
+                appr = [dict(a) for a in db().execute("SELECT * FROM approvals WHERE run=?", (rid,))]
+                rows = db().execute("SELECT seq, data FROM events WHERE run=? AND seq>? ORDER BY seq LIMIT 2000",
+                                    (rid, after)).fetchall()
+                if rows:
+                    after = rows[-1]["seq"]
+                    evs = json.dumps([{"seq": r["seq"], **json.loads(r["data"])} for r in rows], ensure_ascii=False)
+                    out.append(f"id: {after}\nevent: events\ndata: {evs}\n\n")
+                    if len(rows) == 2000:
+                        gen = -1   # Rest sofort nachschieben
+                state = json.dumps({"run": run, "approvals": appr, "kids": kids}, ensure_ascii=False)
+                if state != last_state:
+                    out.append(f"event: run\ndata: {state}\n\n")
+                    last_state = state
+                done = run["status"] in DONE and all(k["status"] in DONE for k in kids) and len(rows) < 2000
+                if done:
+                    out.append("event: end\ndata: {}\n\n")
+                if not out and not woke:
+                    out.append(": keepalive\n\n")
+                if out:
+                    self.wfile.write("".join(out).encode())
+                    self.wfile.flush()
+                if done:
+                    return
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            return
+        finally:
+            STREAM_SLOTS.release()
 
     # ---------- Routing ----------
     def do_HEAD(self):
@@ -581,7 +647,7 @@ class Handler(BaseHTTPRequestHandler):
             if re.fullmatch(r"[a-f0-9]{12}", str(b.get("parent", ""))):
                 meta["parent"] = b["parent"]
             return self.send(201, {"id": new_run(j["id"], j["name"], "release" if meta.get("parent") else kind, meta, j["workspace"])})
-        mt = re.fullmatch(r"/runs/([a-f0-9]{12})(/events|/cancel|/approvals|/approvals/[A-Za-z0-9_.-]{1,64})?", p)
+        mt = re.fullmatch(r"/runs/([a-f0-9]{12})(/events|/stream|/cancel|/approvals|/approvals/[A-Za-z0-9_.-]{1,64})?", p)
         if mt:
             rid, sub = mt.groups()
             if sub is None and m == "GET":
@@ -589,6 +655,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not r:
                     raise KeyError(rid)
                 return self.send(200, run_row(r))
+            if sub == "/stream" and m == "GET":
+                return self.stream(rid, int(self.headers.get("Last-Event-ID") or q.get("after") or 0))
             if sub == "/events" and m == "GET":
                 after = int(q.get("after", 0))
                 rows = db().execute("SELECT seq, data FROM events WHERE run=? AND seq>? ORDER BY seq LIMIT 2000",
@@ -624,7 +692,7 @@ class Handler(BaseHTTPRequestHandler):
                         st = [x | ({"status": "running"} if x["name"] == step and x.get("status") == "waiting" else {})
                               for x in json.loads(r["steps"] or "[]")]
                         db().execute("UPDATE runs SET steps=? WHERE id=?", (json.dumps(st), rid))
-                        db().commit()
+                        commit()
                     return self.send(204)
             if sub == "/cancel" and m == "POST" and user_only:
                 write("UPDATE runs SET status='cancelled', finished=? WHERE id=? AND status='queued'", (time.time(), rid))
@@ -680,10 +748,10 @@ class Handler(BaseHTTPRequestHandler):
                 r = db().execute("SELECT r.id, r.meta, r.workspace, j.repo, j.ref, j.file FROM runs r JOIN jobs j ON j.id=r.job "
                                  "WHERE r.status='queued' ORDER BY r.created LIMIT 1").fetchone()
                 if not r:
-                    db().commit()
+                    commit()
                     return self.send(200, None)
                 db().execute("UPDATE runs SET status='starting', agent=? WHERE id=?", (f"{name}@{host}", r["id"]))
-                db().commit()
+                commit()
             return self.send(200, {"run": r["id"], "repo": r["repo"], "ref": r["ref"], "file": r["file"], "workspace": r["workspace"],
                                    "params": json.loads(r["meta"] or "{}").get("params") or {}})
         if p == "/agents" and m == "GET":
