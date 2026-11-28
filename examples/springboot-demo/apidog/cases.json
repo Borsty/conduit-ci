@@ -1,0 +1,8 @@
+[
+  {"name": "Health ist UP", "path": "/actuator/health", "json": {"status": "UP"}},
+  {"name": "Version", "path": "/api/version", "json": {"app": "demo-service"}},
+  {"name": "Item anlegen", "method": "POST", "path": "/api/items", "body": {"name": "Brot"}, "status": 201, "json": {"name": "Brot"}},
+  {"name": "Item lesen", "path": "/api/items/1", "json": {"id": 1, "name": "Brot"}},
+  {"name": "Leerer Name abgelehnt", "method": "POST", "path": "/api/items", "body": {"name": ""}, "status": 400},
+  {"name": "Unbekanntes Item 404", "path": "/api/items/999", "status": 404}
+]

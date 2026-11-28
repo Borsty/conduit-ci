@@ -18,6 +18,7 @@ MAVEN_IMAGE = "maven:3.9-eclipse-temurin-21"
 GRADLE_IMAGE = "gradle:8-jdk21"
 NOMAD_IMAGE = "hashicorp/nomad:1.9"
 NODE_IMAGE = "node:22-alpine"
+PYTHON_IMAGE = "python:3.13-alpine"
 # Snyk braucht für Abhängigkeits-Scans das Build-Werkzeug des Projekts im Image (Abhängigkeitsbaum):
 SNYK_IMAGE = "snyk/snyk:alpine"              # code, container, iac
 SNYK_MAVEN_IMAGE = "snyk/snyk:maven-3-jdk-21"
@@ -121,11 +122,16 @@ def _nomad_job_id(path: str) -> str | None:
 
 def apidog(ctx, scenario: str | None = None, folder: str | None = None, environment: str | None = None,
            env_vars: dict | None = None, token_secret: str = "APIDOG_ACCESS_TOKEN", out: str = "reports/apidog",
-           image: str = NODE_IMAGE, extra: str = "", check: bool = True) -> dict:
+           image: str = NODE_IMAGE, extra: str = "", check: bool = True, fake: bool | str = False,
+           cases: str = "apidog/cases.json") -> dict:
     """Apidog-CLI (``npx apidog-cli run``) gegen einen Service; ``env_vars`` z. B. {"baseUrl": "http://app:8080"}.
 
     ``scenario`` = Testszenario-ID (-t), ``folder`` = Ordner-ID (-f), ``environment`` = Umgebungs-ID (-e).
-    Ergebnis: JUnit-Bericht in ``out``, ausgewertet als Widgets."""
+    Ergebnis: JUnit-Bericht in ``out``, ausgewertet als Widgets.
+    ``fake=True`` (oder ``"auto"`` und kein Token-Secret): statt der Apidog-CLI echte HTTP-Prüfungen aus ``cases``
+    (JSON im Repo, siehe ``fake_apidog.py``) gegen ``env_vars["baseUrl"]``, gleiche JUnit-Auswertung."""
+    if _use_fake(ctx, fake, token_secret):
+        return _fake_apidog(ctx, cases, (env_vars or {}).get("baseUrl", ""), out, check)
     if not (scenario or folder):
         raise StepFailed("apidog: scenario oder folder angeben")
     parts = ["npx -y apidog-cli@latest run --access-token \"$APIDOG_ACCESS_TOKEN\""]
@@ -145,42 +151,56 @@ def apidog(ctx, scenario: str | None = None, folder: str | None = None, environm
 
 def snyk(ctx, mode: str = "test", target: str = "", threshold: str = "high", image: str | None = None,
          token_secret: str = "SNYK_TOKEN", org: str | None = None, args: str = "", out: str = "reports/snyk",
-         monitor: bool = False, check: bool = True) -> dict:
+         monitor: bool = False, check: bool = True, fake: bool | str = False) -> dict:
     """Snyk-Scan mit Auswertung als Widgets. Token aus Secret ``SNYK_TOKEN`` (Snyk → Account → Auth Token oder Service-Account).
 
     ``mode``: ``test`` (Abhängigkeiten, Image passend zum Build: SNYK_MAVEN_IMAGE/…), ``code`` (SAST),
     ``container`` (``target`` = Image, z. B. aus ``ctx.docker_build``), ``iac`` (Terraform, Kubernetes, CloudFormation; Nomad-HCL wird nicht unterstützt).
     ``threshold``: ab dieser Schwere schlägt der Step fehl (critical/high/medium/low), ``check=False`` nur berichten.
     ``monitor=True``: zusätzlich ``snyk monitor`` (Schnappschuss in der Snyk-UI, nur bei test/container).
-    Exit-Codes der CLI: 0 sauber, 1 Funde, 2 Fehler, 3 kein unterstütztes Projekt."""
+    Exit-Codes der CLI: 0 sauber, 1 Funde, 2 Fehler, 3 kein unterstütztes Projekt.
+    ``fake=True`` (oder ``"auto"`` und kein ``SNYK_TOKEN``): kein Scan, sondern ein Beispielbericht mit erfundenen
+    Funden (deutlich als FAKE markiert), damit Auswertung und Widgets ohne Snyk-Konto vorführbar sind."""
     if mode not in ("test", "code", "container", "iac"):
         raise StepFailed(f"snyk: unbekannter mode {mode!r}")
     if threshold not in _SEV:
         raise StepFailed(f"snyk: threshold muss einer von {_SEV} sein")
     if mode == "container" and not target:
         raise StepFailed("snyk container: target (Image) angeben")
-    image = image or SNYK_IMAGE
-    env = {"SNYK_TOKEN": ctx.secret(token_secret)}
     sarif = mode == "code"
     report = f"{out}/{mode}.{'sarif' if sarif else 'json'}"
+    if _use_fake(ctx, fake, token_secret):
+        _fake_snyk_report(ctx, mode, os.path.join(ctx.workspace, report))
+        return _snyk_eval(ctx, mode, report, sarif, threshold, check, " (FAKE)")
+    image = image or SNYK_IMAGE
+    env = {"SNYK_TOKEN": ctx.secret(token_secret)}
     cmd = {"test": "snyk test", "code": "snyk code test", "container": "snyk container test", "iac": "snyk iac test"}[mode]
     parts = [f"mkdir -p {shlex.quote(out)} &&", cmd, shlex.quote(target) if target else "",
              f"--{'sarif' if sarif else 'json'}-file-output={shlex.quote(report)}", f"--org={shlex.quote(org)}" if org else "", args]
     rc = ctx.sh(" ".join(p for p in parts if p), env=env, check=False, image=image)
     if rc >= 2:
         raise StepFailed(f"Snyk {mode}: Exit-Code {rc} ({'kein unterstütztes Projekt' if rc == 3 else 'Fehler, siehe Log'})")
+    counts = _snyk_eval(ctx, mode, report, sarif, threshold, False)
+    if monitor and mode in ("test", "container"):
+        mon = f"snyk {'container ' if mode == 'container' else ''}monitor {shlex.quote(target) if target else ''}"
+        ctx.sh(f"{mon} {f'--org={shlex.quote(org)}' if org else ''} {args}".strip(), env=env, check=False, image=image)
+    bad = sum(counts[k] for k in _SEV[:_SEV.index(threshold) + 1])
+    if bad and check:
+        raise StepFailed(f"Snyk {mode}: {bad} Funde ab Schwere {threshold}")
+    return counts
+
+
+def _snyk_eval(ctx, mode, report, sarif, threshold, check, suffix="") -> dict:
+    """Bericht auswerten, Widgets zeigen; ab ``threshold`` StepFailed (wenn ``check``)."""
     issues = _snyk_issues(os.path.join(ctx.workspace, report), sarif)
     counts = {k: sum(1 for i in issues if i["Schwere"] == k) for k in _SEV}
     bad = sum(counts[k] for k in _SEV[:_SEV.index(threshold) + 1])
-    label = f"Snyk {mode}"
+    label = f"Snyk {mode}{suffix}"
     ctx.ui.metric(label, sum(counts.values()), "Funde", tone="err" if bad else ("warn" if issues else "ok"))
     ctx.ui.badge(f"{label}: Schwere", " · ".join(f"{k} {v}" for k, v in counts.items()), tone="err" if bad else "info")
     if issues:
         issues.sort(key=lambda i: _SEV.index(i["Schwere"]) if i["Schwere"] in _SEV else 9)
         ctx.ui.table(f"{label}: Funde", issues[:25])
-    if monitor and mode in ("test", "container"):
-        mon = f"snyk {'container ' if mode == 'container' else ''}monitor {shlex.quote(target) if target else ''}"
-        ctx.sh(f"{mon} {f'--org={shlex.quote(org)}' if org else ''} {args}".strip(), env=env, check=False, image=image)
     if bad and check:
         raise StepFailed(f"Snyk {mode}: {bad} Funde ab Schwere {threshold}")
     return counts
@@ -216,3 +236,55 @@ def _snyk_issues(path: str, sarif: bool) -> list[dict]:
                          "Paket": f"{v.get('packageName', v.get('path', ''))}@{v.get('version', '')}".rstrip("@"),
                          "Titel": v.get("title", "")[:80], "Fix": ", ".join(fix[:2]) if fix else "–"})
     return rows
+
+
+# --- Fake-Modus (Vorführung ohne Snyk-/Apidog-Konto) ---
+
+def _use_fake(ctx, fake, token_secret) -> bool:
+    if fake == "auto":
+        try:
+            ctx.secret(token_secret)
+            return False
+        except Exception:
+            ctx.log(f"⚠ Secret {token_secret} fehlt → FAKE-Modus")
+            return True
+    return bool(fake)
+
+
+_FAKE_VULNS = {
+    "test": [("SNYK-JAVA-DEMO-1001", "medium", "org.yaml:snakeyaml", "2.2", "Denial of Service (FAKE)", ["2.3"]),
+             ("SNYK-JAVA-DEMO-1002", "low", "ch.qos.logback:logback-core", "1.5.6", "Information Exposure (FAKE)", ["1.5.13"])],
+    "container": [("SNYK-DEBIAN-DEMO-2001", "low", "libc6", "2.36-9", "Integer Overflow (FAKE)", [])],
+    "iac": [],
+}
+
+
+def _fake_snyk_report(ctx, mode, path):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    ctx.ui.badge(f"Snyk {mode}", "FAKE: kein echter Scan (kein SNYK_TOKEN)", tone="warn")
+    if mode == "code":
+        data = {"runs": [{"results": [{"level": "note", "ruleId": "java/DemoHardcodedValue (FAKE)",
+                                       "message": {"text": "Beispiel-Fund ohne echten Scan"},
+                                       "locations": [{"physicalLocation": {"artifactLocation": {"uri": "src/main/java"},
+                                                                           "region": {"startLine": 1}}}]}]}]}
+    else:
+        data = {"vulnerabilities": [{"id": i, "severity": sev, "packageName": pkg, "version": ver, "title": t, "fixedIn": fx}
+                                    for i, sev, pkg, ver, t, fx in _FAKE_VULNS[mode]]}
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    ctx.log(f"FAKE Snyk {mode}: Beispielbericht {os.path.relpath(path, ctx.workspace)} geschrieben")
+
+
+def _fake_apidog(ctx, cases, base_url, out, check) -> dict:
+    """Kopiert fake_apidog.py in den Workspace und führt es im Python-Image im Run-Netz aus (erreicht ``http://app:8080``)."""
+    ctx.ui.badge("Apidog", "FAKE: eigene HTTP-Prüfungen statt Apidog-CLI", tone="warn")
+    dst = os.path.join(ctx.workspace, ".cicd", "fake_apidog.py")
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    with open(os.path.join(os.path.dirname(__file__), "fake_apidog.py"), encoding="utf-8") as src, open(dst, "w") as f:
+        f.write(src.read())
+    rc = ctx.sh(f"python .cicd/fake_apidog.py {shlex.quote(cases)} {shlex.quote(base_url)} {shlex.quote(out)}",
+                check=False, image=PYTHON_IMAGE)
+    res = junit(ctx, f"{out}/**/*.xml", "Apidog (FAKE)")
+    if rc and check:
+        raise StepFailed(f"Apidog (FAKE): Exit-Code {rc}")
+    return res
