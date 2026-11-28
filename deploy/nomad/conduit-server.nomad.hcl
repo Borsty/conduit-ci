@@ -55,10 +55,10 @@ job "conduit" {
       tags = [
         "traefik.enable=true",
         "traefik.http.routers.conduit.rule=Host(`${var.host}`)",
-        # old links used the path prefix /CICD; send them to the root
+        # old links used the path prefix /CICD; send them to the root (always https: TLS ends before this Traefik)
         "traefik.http.routers.conduit.middlewares=conduit-legacy",
-        "traefik.http.middlewares.conduit-legacy.redirectregex.regex=^(https?://[^/]+)/CICD(/.*)?$",
-        "traefik.http.middlewares.conduit-legacy.redirectregex.replacement=$${1}$${2}",
+        "traefik.http.middlewares.conduit-legacy.redirectregex.regex=^https?://([^/]+)/CICD(/.*)?$",
+        "traefik.http.middlewares.conduit-legacy.redirectregex.replacement=https://$${1}$${2}",
         "traefik.http.middlewares.conduit-legacy.redirectregex.permanent=true",
         # Traefik's Nomad provider ignores Nomad's check results, so Traefik checks each backend itself
         # and only sends traffic to allocations whose /api/health answers 200
