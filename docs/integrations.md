@@ -65,6 +65,11 @@ aborts from the events answer. **Lost agents:** the agent posts at least every 3
 while cloning); an open stream does not count, because behind proxies a dead agent's stream can look open. A run without one for `CONDUIT_AGENT_TIMEOUT` (120 s) is marked failed ("agent lost"). It is not
 re-queued, because a step may already have deployed something.
 
+**Connection capacity** (Admin page, `GET /api/admin/capacity`, admins only): open connections (= HTTP threads,
+one per connection), requests in flight, streams in use against `max_streams`, requests/s, each as average and peak
+over 5 min, 1 h and 24 h, plus the agents with their live channel and last sign of life. Sampled every 5 s, in memory
+only, so it starts empty after a restart. A closed stream is noticed at the next keepalive (up to 30 s).
+
 **Pause instead of invisible work:** an agent that cannot report for 30 s (`CONDUIT_PAUSE_AFTER`) freezes the run:
 `docker pause` on its containers, `SIGSTOP` on host commands, no new steps. Once the server answers again it either
 continues (`docker unpause`, `SIGCONT`) or, if the run was aborted or marked lost meanwhile, removes everything.

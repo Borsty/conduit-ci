@@ -517,7 +517,7 @@ function editCluster(c) {
 const ROLE_TXT = { admin: 'Admin: everything, including users, tokens, secrets, workspaces', dev: 'Developer: run, edit and approve pipelines', viewer: 'Viewer: read only' };
 async function viewAdmin() {
   shell('#/admin', '<div class="empty">loading …</div>');
-  const [users, cfg] = await Promise.all([api('/users'), api('/config')]);
+  const [users, cfg, cap] = await Promise.all([api('/users'), api('/config'), api('/admin/capacity').catch(() => null)]);
   const src = { env: 'Environment', file: 'YAML', default: 'Default' };
   document.getElementById('main').innerHTML = `<div class="head"><h1>Admin</h1><span class="sp"></span><button class="btn pri" data-act="newuser">+ User</button></div>
     <div class="card" style="padding:4px 8px;margin-bottom:16px"><h2 style="padding:10px 8px 0">Users & roles</h2><table><thead><tr><th>User</th><th>Type</th><th>Role</th><th>Last login</th><th></th></tr></thead><tbody>
@@ -525,6 +525,7 @@ async function viewAdmin() {
       <td><select class="rolesel" data-user="${esc(u.name)}" title="${esc(ROLE_TXT[u.role] || '')}">${['admin', 'dev', 'viewer'].map(r => `<option ${r === u.role ? 'selected' : ''}>${r}</option>`).join('')}</select></td>
       <td>${u.last_login ? ago(u.last_login) : '–'}</td><td style="text-align:right">${u.sso ? '' : `<button class="btn sm ghost" data-act="pwuser" data-id="${esc(u.name)}">Set password</button>`}${u.name === me ? '' : ` <button class="btn sm ghost danger" data-act="deluser" data-id="${esc(u.name)}">Delete</button>`}</td></tr>`).join('')}</tbody></table>
     <p class="sub" style="padding:0 8px">${Object.entries(ROLE_TXT).map(([r, t]) => `<b>${r}</b>: ${esc(t.split(': ')[1] || t)}`).join(' · ')}. SSO users appear after their first login with the default role (<code>oidc.default_role</code>). API tokens and the monitor link are managed under <a href="#/agents">Agents & Tokens</a>.</p></div>
+    ${cap ? capacityCard(cap) : ''}
     <div class="card" style="padding:4px 8px"><h2 style="padding:10px 8px 0">Server configuration</h2><p class="sub" style="padding:0 8px">Read only: the values come from the YAML file or the environment and deliberately cannot be changed here (env &gt; YAML &gt; default).</p>
     <table><thead><tr><th>Key</th><th>Variable</th><th>Value</th><th>Source</th></tr></thead><tbody>${cfg.map(e => `<tr><td class="mono">${esc(e.key)}</td><td class="mono sub">${esc(e.env)}</td><td class="mono">${esc(e.value || '–')}</td><td><span class="pill src-${esc(e.source)}">${esc(src[e.source] || e.source)}</span></td></tr>`).join('')}</tbody></table></div>`;
   document.querySelectorAll('.rolesel').forEach(s => s.addEventListener('change', async () => {
@@ -532,6 +533,21 @@ async function viewAdmin() {
     catch (e) { toast(e.message); }
     route();
   }));
+}
+// connection capacity: in memory since the server start, sampled every 5 s
+function capacityCard(c) {
+  const W = ['5m', '1h', '24h'], cell = (w, k) => c.windows[w] ? `${c.windows[w][k].avg} <span class="sub">/ ${c.windows[w][k].peak}</span>` : '<span class="sub">–</span>';
+  const row = (label, k, now, hint) => `<tr><td><b>${label}</b><div class="sub">${hint}</div></td><td class="mono">${now}</td>${W.map(w => `<td class="mono">${cell(w, k)}</td>`).join('')}</tr>`;
+  const agents = c.agents.map(a => `<tr><td class="mono">${esc(a.agent)}</td><td>${a.streams ? `<span class="st running">live channel</span> <span class="sub">since ${ago(a.since)}</span>` : '<span class="st pending">polling / offline</span>'}</td><td>${a.seen ? ago(a.seen) : '–'}</td></tr>`).join('');
+  return `<div class="card" style="padding:4px 8px;margin-bottom:16px"><h2 style="padding:10px 8px 0">Connection capacity</h2>
+    <p class="sub" style="padding:0 8px">Average / peak, sampled every 5 s and kept in memory only (since the server start ${ago(c.since)}). Every open connection holds one HTTP thread; streams are limited to <code>max_streams</code>.</p>
+    <table><thead><tr><th>Metric</th><th>Now</th>${W.map(w => `<th>${w}</th>`).join('')}</tr></thead><tbody>
+    ${row('HTTP threads', 'connections', c.current.connections, 'open connections, one thread each')}
+    ${row('Requests in flight', 'in_flight', c.current.in_flight, 'being answered right now')}
+    ${row('Streams', 'streams', `${c.current.streams} / ${c.max_streams}`, 'run views and agent channels (SSE)')}
+    <tr><td><b>Requests/s</b></td><td></td>${W.map(w => `<td class="mono">${c.windows[w] ? c.windows[w].requests_per_s : '–'}</td>`).join('')}</tr>
+    </tbody></table>
+    <h3 style="padding:6px 8px 0;margin:0">Agents</h3>${agents ? `<table><thead><tr><th>Agent</th><th>Connection</th><th>Last sign of life</th></tr></thead><tbody>${agents}</tbody></table>` : '<p class="sub" style="padding:0 8px">No agent seen since the server start.</p>'}</div>`;
 }
 function editUser(name, pwOnly) {
   drawer(pwOnly ? `<h1>Password for ${esc(name)}</h1><p class="sub">The user's open sessions are ended.</p><label>New password (at least 12 characters)</label><input name="password" type="password" minlength="12" required autocomplete="new-password">`

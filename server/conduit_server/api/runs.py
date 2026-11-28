@@ -2,7 +2,7 @@
 import json
 import re
 
-from .. import runs, views
+from .. import metrics, runs, views
 from ..inputs import clean_meta, clean_params, clean_steps
 from ..store import get_run, one
 from ..web import Stream, created, route
@@ -58,9 +58,11 @@ def list_events(req, rid):
 @route("POST", RUN + "/events")
 def post_events(req, rid):
     b = req.body()
-    r = one("SELECT status FROM runs WHERE id=?", (rid,))
+    r = one("SELECT status, agent FROM runs WHERE id=?", (rid,))
     if not r:
         raise KeyError(rid)
+    if r["agent"]:
+        metrics.agent_seen(r["agent"])
     if r["status"] in runs.DONE:   # e.g. marked failed as "agent lost": the late agent must not rewrite history
         return {"cancel": True}
     if b.get("steps"):   # the agent reports the steps after cloning

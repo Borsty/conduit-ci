@@ -1,8 +1,8 @@
 """Admins only: users, roles and the read-only configuration view."""
 import time
 
-from .. import accounts, config
-from ..settings import NAME_RE
+from .. import accounts, config, metrics
+from ..settings import MAX_STREAMS, NAME_RE
 from ..store import one, rows, write
 from ..web import created, route
 
@@ -53,3 +53,9 @@ def delete_user(req, name):
 @route("GET", "/config", role="admin")   # values come from YAML/env and are not editable in the UI
 def show_config(req):
     return config.entries()
+
+
+@route("GET", "/admin/capacity", role="admin")
+def capacity(req):
+    """Connection capacity (in memory since the server start): averages and peaks over 5 min, 1 h, 24 h."""
+    return metrics.snapshot(MAX_STREAMS)

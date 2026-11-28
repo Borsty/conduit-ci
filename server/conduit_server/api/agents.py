@@ -2,6 +2,7 @@
 from .. import accounts
 from ..runs import agent_frames, claim_next
 from ..store import rows, write
+from .. import metrics
 from ..web import Reply, Stream, created, route
 
 
@@ -11,13 +12,23 @@ def agent_id(req, host) -> str:
 
 @route("POST", "/agent/claim", by="token")
 def claim(req):
-    return claim_next(agent_id(req, req.body().get("host"))) or Reply(200, None)
+    agent = agent_id(req, req.body().get("host"))
+    metrics.agent_seen(agent)
+    return claim_next(agent) or Reply(200, None)
 
 
 @route("GET", "/agent/stream", by="token")
 def stream(req):
     """Live channel to the agent (SSE): new jobs, aborts. Agents fall back to polling when it is unavailable."""
-    return Stream(agent_frames(agent_id(req, req.q.get("host"))))
+    agent = agent_id(req, req.q.get("host"))
+
+    def frames():
+        metrics.agent_stream(agent, 1)
+        try:
+            yield from agent_frames(agent)
+        finally:
+            metrics.agent_stream(agent, -1)
+    return Stream(frames())
 
 
 @route("GET", "/agents")

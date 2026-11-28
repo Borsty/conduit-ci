@@ -22,6 +22,7 @@ from typing import Callable, Iterator
 from urllib.parse import parse_qs, unquote, urlparse
 
 from . import accounts
+from . import metrics
 from .settings import BASE, MAX_BODY, MAX_STREAMS, PROXY_HOPS, STATIC
 
 RANK = {"viewer": 0, "dev": 1, "token": 1, "admin": 2}
@@ -184,7 +185,22 @@ class Handler(BaseHTTPRequestHandler):
     def do_PATCH(self):
         self.handle_method("PATCH")
 
+    def handle(self):   # one thread per connection, kept for keep-alive requests
+        metrics.conns.add(1)
+        try:
+            super().handle()
+        finally:
+            metrics.conns.add(-1)
+
     def handle_method(self, method):
+        metrics.request()
+        metrics.inflight.add(1)
+        try:
+            self._handle_method(method)
+        finally:
+            metrics.inflight.add(-1)
+
+    def _handle_method(self, method):
         u = urlparse(self.path)
         if u.path == BASE:
             return self.reply(redirect(BASE + "/"))
@@ -235,6 +251,8 @@ class Handler(BaseHTTPRequestHandler):
     def stream(self, s: Stream):
         if not self.stream_slots.acquire(blocking=False):
             return self.reply(Reply(503, {"error": "too many streams"}))   # the UI falls back to polling
+        metrics.streams.add(1)
+        metrics.inflight.add(-1)   # a stream is a held slot, not a request in flight
         try:
             self.send_response(200)
             for k, v in (("Content-Type", "text/event-stream; charset=utf-8"), ("Cache-Control", "no-store"),
@@ -248,4 +266,9 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
             pass
         finally:
+            close = getattr(s.frames, "close", None)
+            if close:
+                close()   # runs the generator's cleanup (e.g. agent disconnected) now, not at garbage collection
+            metrics.inflight.add(1)
+            metrics.streams.add(-1)
             self.stream_slots.release()
