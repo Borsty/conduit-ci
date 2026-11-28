@@ -137,12 +137,13 @@ pre.code { background: #0a0c10; border: 1px solid var(--line); border-radius: 10
 .grid > *, .split > *, main { min-width: 0; }   /* wide children (graph, log, code) scroll themselves instead of the page */
 .nav .s { display: none; }
 
+/* results beside the log only when the log keeps enough width; stacked: results first */
+@media (max-width: 1300px) { .split { grid-template-columns: minmax(0, 1fr); } .split > .widgets { order: -1; } .widgets { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); } .widgets > h2 { grid-column: 1 / -1; } }
 @media (max-width: 900px) {
   .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
   .side { flex-direction: row; overflow-x: auto; padding: 10px; border-right: 0; border-bottom: 1px solid var(--line); }
   .brand { padding: 4px 8px; } .side .foot { display: none; }
   main { padding: 18px 14px 40px; }
-  .split { grid-template-columns: minmax(0, 1fr); }
   .grid.two { grid-template-columns: minmax(0, 1fr); }
 }
 
