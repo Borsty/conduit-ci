@@ -10,6 +10,8 @@ eine Web-UI zeigt Runs, Logs und was die Pipeline selbst anzeigen will. Läuft u
 | `sdk/cicd/` | Python-Paket (nur stdlib): DSL (`Pipeline`, `@p.step`), Runner, CLI `python -m cicd` |
 | `server/` | Server (nur stdlib + SQLite) mit Login, API für Runner/Agents, Secrets, Web-UI in `static/` |
 | `examples/pipeline.py` | Beispiel mit allen Bausteinen |
+| `sdk/cicd/kit.py` | Bausteine für Java: `maven`, `gradle`, `junit`, `nomad_deploy`, `apidog` |
+| `examples/springboot/` | Spring Boot bauen → als Service starten (+ Postgres) → Apidog → Nomad; mit Beispiel-Nomad-Job |
 
 ## Pipeline schreiben
 
@@ -38,6 +40,33 @@ def deploy(ctx):
 - `ctx.secret(name)`: zuerst Umgebungsvariable `CICD_SECRET_<NAME>`, sonst vom Server (Token). Werte werden im Log zu `•••`.
 - `ctx.ui.badge|metric|progress|link|table|markdown|theme`: erscheinen rechts in der Run-Ansicht; `theme(accent=, title=)` färbt sie um.
 - `ctx.vars` reicht Werte zwischen Steps weiter, `ctx.local` ist `True` bei Runs ohne Server-Bericht.
+
+### Service-Container (App unter Test), Caches, Image-Build
+
+```python
+p = Pipeline("kunden-api", image=kit.MAVEN_IMAGE, caches={"m2": "/root/.m2"})   # Volume cicd-cache-m2
+
+@p.step(needs=[build], image="host")
+def services(ctx):
+    ctx.service("db", "postgres:17-alpine", env={"POSTGRES_PASSWORD": "test"}, wait_log="ready to accept")
+    ctx.service("app", ctx.vars["img"], port=8080, wait_http="/actuator/health")   # → http://app:8080
+```
+
+- Jeder Run hat ein eigenes Docker-Netz (`cicd-<id>`); Step-Container und Services hängen darin, Services sind über
+  ihren Namen erreichbar. Ohne Docker (`--no-docker`) wird `port` auf `127.0.0.1` veröffentlicht.
+- `wait_http` prüft im Run-Netz per Wegwerf-Container `busybox:1.36` (`wget`), `wait_log` sucht Text im Container-Log.
+- Am Ende des Runs: Service-Logs (letzte 60 Zeilen) ins Log (`svc:<name>`), dann Container und Netz entfernen.
+- `ctx.docker_build(tag, context=".", dockerfile=None)` baut aus dem Workspace (läuft auf dem Agent, nicht im Container).
+- `kit.apidog(...)` ruft `npx apidog-cli run -t <Szenario> -e <Umgebung> --env-var baseUrl=… -r cli,junit` auf
+  (Secret `APIDOG_ACCESS_TOKEN`), `kit.nomad_deploy(...)` macht `nomad job plan` + `run` (Secrets `NOMAD_ADDR`,
+  `NOMAD_TOKEN`). **Gegen echte Apidog-/Nomad-/Spring-Boot-Umgebungen noch nicht getestet** (Stand 2026-11-28).
+
+## Build-Monitor
+
+`https://sjandt.de/CICD/monitor.html`: Vollbild-Kacheln für alle Pipelines, die auf ihrer Karte mit 📺 markiert sind
+(rot blinkt, laufende zeigen Step und Fortschritt gegen die typische Dauer, Aktualisierung alle 5 s). Für einen
+Büro-Bildschirm ohne Login unter „Agents & Tokens" einen **Monitor-Link** erzeugen (`monitor.html#key=mon_…`): der
+Schlüssel darf nur `/api/monitor` lesen (keine Logs, keine Secrets), steht im URL-Fragment und wird im Browser gespeichert.
 
 ## Lokal ausführen
 

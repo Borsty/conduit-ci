@@ -52,7 +52,7 @@ const NAV = [['#/', 'Pipelines', 'M4 6h16M4 12h10M4 18h6'], ['#/runs', 'Runs', '
 function shell(active, inner) {
   const ic = d => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
   $app.innerHTML = `<div class="shell"><aside class="side"><div class="brand"><img src="favicon.svg" alt="">cicd</div>
-    <nav class="nav">${NAV.map(([h, t, d]) => `<a href="${h}" class="${active === h ? 'on' : ''}">${ic(d)}${t}</a>`).join('')}</nav>
+    <nav class="nav">${NAV.map(([h, t, d]) => `<a href="${h}" class="${active === h ? 'on' : ''}">${ic(d)}${t}</a>`).join('')}<a href="monitor.html" target="_blank" rel="noopener">${ic('M3 5h18v12H3zM8 21h8M12 17v4M7 13l3-3 2 2 4-4')}Build-Monitor ↗</a></nav>
     <div class="foot"><span>${esc(me)}</span><button class="btn sm ghost" data-act="logout">Abmelden</button></div></aside>
     <main id="main">${inner}</main></div>`;
 }
@@ -69,6 +69,9 @@ document.addEventListener('click', async e => {
     if (act === 'editsecret') editSecret(id);
     if (act === 'delsecret' && confirm(`Secret ${id} löschen?`)) { await api(`/secrets/${id}`, { method: 'DELETE' }); route(); }
     if (act === 'newtoken') newToken();
+    if (act === 'monflag') { await api('/monitor/flags', { method: 'PUT', body: { pipeline: id, on: a.dataset.on === '1' } }); route(); }
+    if (act === 'monkey') monitorKey();
+    if (act === 'delmonkey' && confirm('Monitor-Link ungültig machen? Bildschirme damit verlieren den Zugang.')) { await api('/monitor/key', { method: 'DELETE' }); toast('Monitor-Link widerrufen'); }
     if (act === 'deltoken' && confirm(`Token ${id} widerrufen?`)) { await api(`/tokens/${id}`, { method: 'DELETE' }); route(); }
   } catch (err) { toast(err.message); }
 });
@@ -77,7 +80,7 @@ document.addEventListener('click', e => { const r = e.target.closest('tr[data-go
 // ---------- Pipelines ----------
 async function viewPipelines() {
   shell('#/', '<div class="head"><h1>Pipelines</h1></div><div class="empty">lädt …</div>');
-  const [jobs, runs] = await Promise.all([api('/jobs'), api('/runs?limit=200')]);
+  const [jobs, runs, flags] = await Promise.all([api('/jobs'), api('/runs?limit=200'), api('/monitor/flags')]);
   const byPipe = {};
   for (const r of runs) (byPipe[r.pipeline] ??= []).push(r);
   const names = [...new Set([...jobs.map(j => j.name), ...Object.keys(byPipe)])].sort();
@@ -85,7 +88,7 @@ async function viewPipelines() {
     const job = jobs.find(j => j.name === n), rs = byPipe[n] || [], last = rs[0];
     const spark = rs.slice(0, 20).reverse().map(r => `<i style="--c:${COL[r.status] || 'var(--dim)'};height:${30 + Math.min(70, ((r.finished || 0) - (r.started || 0)) * 8)}%"></i>`).join('');
     return `<div class="card pipe" data-go="${last ? `#/runs/${last.id}` : '#/'}">
-      <div class="top"><span class="name">${esc(n)}</span>${last ? st(last.status) : '<span class="st pending">noch nie</span>'}</div>
+      <div class="top"><span class="name">${esc(n)}</span><button class="btn sm ghost mon${flags.includes(n) ? ' on' : ''}" data-act="monflag" data-id="${esc(n)}" data-on="${flags.includes(n) ? 0 : 1}" title="${flags.includes(n) ? 'Wird auf dem Build-Monitor gezeigt (klicken: ausblenden)' : 'Auf dem Build-Monitor zeigen'}" aria-label="Build-Monitor">📺</button>${last ? st(last.status) : '<span class="st pending">noch nie</span>'}</div>
       <div class="spark">${spark || '<span class="sub">noch keine Runs</span>'}</div>
       <div class="meta"><span>${job ? `⎇ ${esc(job.ref)} · ${esc(job.file)}` : 'nur lokale Runs'}</span>${last ? `<span>#${last.number} ${ago(last.created)}</span><span>${esc(last.meta.commit || '')}</span>` : ''}</div>
       ${job ? `<div style="display:flex;gap:8px"><button class="btn sm pri" data-act="trigger" data-id="${job.id}">▶ Starten</button><button class="btn sm ghost danger" data-act="deljob" data-id="${job.id}">Löschen</button></div>` : ''}
@@ -206,7 +209,9 @@ async function viewAgents() {
   const rows = await api('/agents');
   const origin = location.href.split('#')[0].replace(/\/$/, '');
   document.getElementById('main').innerHTML = `<div class="head"><h1>Agents & Tokens</h1><span class="sp"></span><button class="btn pri" data-act="newtoken">+ Token</button></div>
-    <div class="grid" style="grid-template-columns:1fr 1fr"><div class="card" style="padding:4px 8px">${rows.length ? `<table><thead><tr><th>Token</th><th>Angelegt</th><th>Zuletzt benutzt</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.name)}</b></td><td>${ago(r.created)}</td><td>${ago(r.last_used)}</td><td style="text-align:right"><button class="btn sm ghost danger" data-act="deltoken" data-id="${esc(r.name)}">Widerrufen</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Keine Tokens.</div>'}</div>
+    <div class="grid" style="grid-template-columns:1fr 1fr">
+    <div class="card" style="grid-column:1/-1;display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:260px"><h2 style="margin:0 0 4px">Build-Monitor</h2><span class="sub">Vollbild-Ansicht der markierten Pipelines (📺 auf der Karte). Für Bildschirme ohne Login: Link mit Lese-Schlüssel, er öffnet nur den Monitor.</span></div>
+      <a class="btn" href="monitor.html" target="_blank" rel="noopener">Öffnen ↗</a><button class="btn pri" data-act="monkey">Monitor-Link erzeugen</button><button class="btn ghost danger" data-act="delmonkey">Widerrufen</button></div><div class="card" style="padding:4px 8px">${rows.length ? `<table><thead><tr><th>Token</th><th>Angelegt</th><th>Zuletzt benutzt</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.name)}</b></td><td>${ago(r.created)}</td><td>${ago(r.last_used)}</td><td style="text-align:right"><button class="btn sm ghost danger" data-act="deltoken" data-id="${esc(r.name)}">Widerrufen</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Keine Tokens.</div>'}</div>
     <div class="card"><h2>Rechner anbinden</h2><p class="sub">Ein Token gilt für lokale Runs (Bericht + Secrets) und für Agents, die Jobs abholen.</p>
 <pre class="code"><span class="sx-c"># einmalig</span>
 pip install ./sdk            <span class="sx-c"># oder PYTHONPATH=…/cicd/sdk</span>
@@ -220,6 +225,13 @@ python -m cicd run --report
 python -m cicd run -s test -s lint
 <span class="sx-c"># als Agent für Jobs aus der UI</span>
 python -m cicd agent</pre></div></div>`;
+}
+async function monitorKey() {
+  if (!confirm('Neuen Monitor-Link erzeugen? Ein alter Link wird damit ungültig.')) return;
+  const r = await api('/monitor/key', { method: 'POST' });
+  const url = location.href.split('#')[0].replace(/[^/]*$/, '') + 'monitor.html#key=' + r.key;
+  drawer(`<h1>Monitor-Link</h1><p class="sub">Wird nur jetzt angezeigt. Im Büro-Browser öffnen (Vollbild: F11). Der Schlüssel steht im #-Teil und geht nicht in Server-Logs.</p><div class="secret">${esc(url)}</div>`, () => true)
+    .querySelector('[type=submit]').textContent = 'Fertig';
 }
 function newToken() {
   drawer(`<h1>Token anlegen</h1><label>Name (z. B. laptop, agent-unraid)</label><input name="name" required pattern="[A-Za-z0-9_.\\-]+">`, async (d, s) => {
@@ -262,7 +274,32 @@ p = Pipeline(<span class="sx-s">"app"</span>, image=<span class="sx-s">"python:3
     <tr><td><code>ctx.ui.badge / metric / progress</code></td><td>Kennzahlen in der Run-Ansicht (<code>tone</code>: ok, warn, err, info)</td></tr>
     <tr><td><code>ctx.ui.link / table / markdown</code></td><td>Links, Tabellen, Text</td></tr>
     <tr><td><code>ctx.ui.theme(accent, title)</code></td><td>Akzentfarbe und Titel der Run-Seite</td></tr>
-  </table></div></div>`);
+    <tr><td><code>Pipeline(…, caches={"m2": "/root/.m2"})</code></td><td>Docker-Volume, bleibt zwischen Runs (Maven, Gradle, npm)</td></tr>
+    <tr><td><code>ctx.docker_build(tag, context, dockerfile)</code></td><td>Image aus dem Workspace bauen</td></tr>
+    <tr><td><code>ctx.service(name, image, env, port, wait_http, wait_log)</code></td><td>Hilfs-Container (App unter Test, Datenbank) im Netz des Runs, erreichbar als <code>http://name:port</code>; wird am Ende entfernt, Logs landen im Run</td></tr>
+  </table></div>
+  <div class="card" style="grid-column:1/-1"><h2>Java / Spring Boot / Nomad / Apidog</h2><pre class="code"><span class="sx-k">from</span> cicd <span class="sx-k">import</span> Pipeline, kit
+
+p = Pipeline(<span class="sx-s">"kunden-api"</span>, image=kit.MAVEN_IMAGE, caches={<span class="sx-s">"m2"</span>: <span class="sx-s">"/root/.m2"</span>})
+
+<span class="sx-f">@p.step</span>()
+<span class="sx-k">def</span> build(ctx):
+    kit.maven(ctx, <span class="sx-s">"verify"</span>)                       <span class="sx-c"># Surefire-Berichte → Test-Widgets</span>
+    ctx.vars[<span class="sx-s">"img"</span>] = ctx.docker_build(<span class="sx-s">"kunden-api:ci"</span>)
+
+<span class="sx-f">@p.step</span>(needs=[build], image=<span class="sx-s">"host"</span>)
+<span class="sx-k">def</span> services(ctx):                                  <span class="sx-c"># wie "docker run" vor Apidog in Jenkins</span>
+    ctx.service(<span class="sx-s">"db"</span>, <span class="sx-s">"postgres:17-alpine"</span>, env={<span class="sx-s">"POSTGRES_PASSWORD"</span>: <span class="sx-s">"test"</span>}, wait_log=<span class="sx-s">"ready to accept"</span>)
+    ctx.service(<span class="sx-s">"app"</span>, ctx.vars[<span class="sx-s">"img"</span>], port=8080, wait_http=<span class="sx-s">"/actuator/health"</span>)
+
+<span class="sx-f">@p.step</span>(needs=[services], image=kit.NODE_IMAGE)
+<span class="sx-k">def</span> apidog(ctx):                                    <span class="sx-c"># Secret APIDOG_ACCESS_TOKEN</span>
+    kit.apidog(ctx, scenario=<span class="sx-s">"123456"</span>, environment=<span class="sx-s">"7890"</span>, env_vars={<span class="sx-s">"baseUrl"</span>: <span class="sx-s">"http://app:8080"</span>})
+
+<span class="sx-f">@p.step</span>(needs=[apidog], image=kit.NOMAD_IMAGE, when=<span class="sx-k">lambda</span> ctx: <span class="sx-k">not</span> ctx.local)
+<span class="sx-k">def</span> deploy(ctx):                                    <span class="sx-c"># Secrets NOMAD_ADDR, NOMAD_TOKEN</span>
+    kit.nomad_deploy(ctx, <span class="sx-s">"deploy/kunden-api.nomad.hcl"</span>, vars={<span class="sx-s">"image"</span>: ctx.vars[<span class="sx-s">"img"</span>]})</pre>
+  <p class="sub">Außerdem <code>kit.gradle(ctx, "build")</code> und <code>kit.junit(ctx, "**/TEST-*.xml")</code>. Vollständiges Beispiel mit Nomad-Job: <code>examples/springboot/</code>.</p></div></div>`);
 }
 
 // ---------- Router ----------

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
+import urllib.request
 import subprocess
 import sys
 import threading
@@ -175,14 +177,43 @@ class Context:
                 argv += ["-e", k]   # Wert über die Umgebung von docker, nicht in argv (ps)
             argv += [cid, "sh", "-c", cmd]
             proc_env, cwd = {**os.environ, **full_env}, None
-        p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=proc_env,
-                             cwd=cwd, text=True, errors="replace", bufsize=1)
-        for line in p.stdout:
-            self.reporter.emit("log", step=self.step, text=line.rstrip("\n"))
-        rc = p.wait()
+        rc = self._stream(argv, proc_env, cwd)
         if rc and check:
             raise StepFailed(f"Exit-Code {rc}: {cmd}")
         return rc
+
+    def _stream(self, argv, env=None, cwd=None) -> int:
+        p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env or os.environ,
+                             cwd=cwd, text=True, errors="replace", bufsize=1)
+        for line in p.stdout:
+            self.reporter.emit("log", step=self.step, text=line.rstrip("\n"))
+        return p.wait()
+
+    # ---------- Docker-Hilfen (laufen auf dem Agent/Rechner, nicht im Step-Container) ----------
+    def docker_build(self, tag: str, context: str = ".", dockerfile: str | None = None, build_args: dict | None = None) -> str:
+        """Baut ein Image aus dem Workspace (z. B. das Spring-Boot-Modul), um es danach als Service zu starten."""
+        if self.run.no_docker:
+            raise StepFailed("docker_build braucht Docker (ohne --no-docker ausführen)")
+        argv = ["docker", "build", "-t", tag, "--label", "cicd.run=" + self.run.tag]
+        if dockerfile:
+            argv += ["-f", os.path.join(self.workspace, dockerfile)]
+        for k, v in (build_args or {}).items():
+            argv += ["--build-arg", f"{k}={v}"]
+        argv.append(os.path.join(self.workspace, context))
+        self.reporter.emit("log", step=self.step, text="$ " + " ".join(argv), cmd=True)
+        if self._stream(argv):
+            raise StepFailed(f"docker build {tag} fehlgeschlagen")
+        return tag
+
+    def service(self, name: str, image: str, env: dict | None = None, port: int | None = None,
+                wait_http: str | None = None, wait_log: str | None = None, timeout: int = 180,
+                args: list[str] | None = None) -> str:
+        """Startet einen Hilfs-Container (App unter Test, Datenbank, Mock …) für den Rest des Runs.
+
+        Er hängt im Run-Netz unter dem Hostnamen ``name``; Steps erreichen ihn als ``http://name:port``.
+        Mit --no-docker wird ``port`` auf localhost veröffentlicht. ``wait_http`` (Pfad, z. B. "/actuator/health")
+        bzw. ``wait_log`` (Text im Container-Log) warten, bis er bereit ist. Rückgabe: Basis-URL."""
+        return self.run.start_service(self, name, image, env or {}, port, wait_http, wait_log, timeout, args or [])
 
 
 class Secrets:
@@ -208,7 +239,7 @@ class Run:
                  only: list[str] | None = None, no_docker=False, quiet=False, meta: dict | None = None):
         self.pipeline, self.workspace = pipeline, os.path.abspath(workspace)
         self.client, self.no_docker, self.only = client, no_docker, only
-        self.vars, self.containers = {}, {}
+        self.vars, self.containers, self.services = {}, {}, {}
         self.server_run = server_run
         if client and not server_run:
             self.server_run = client.post("/api/runs", {"pipeline": pipeline.name, "steps": pipeline.describe(),
@@ -217,20 +248,91 @@ class Run:
         self.secrets = Secrets(client)
         self.tag = "cicd-" + uuid.uuid4().hex[:8]
 
+    def network(self):
+        """Ein Docker-Netz pro Run: Step-Container und Services finden sich darin über ihre Namen."""
+        if not getattr(self, "_net", None):
+            out = subprocess.run(["docker", "network", "create", "--label", "cicd.run=" + self.tag, self.tag],
+                                 capture_output=True, text=True)
+            if out.returncode:
+                raise StepFailed(f"docker network create: {out.stderr.strip()}")
+            self._net = self.tag
+        return self._net
+
     def container(self, image):
         if image not in self.containers:
             self.reporter.emit("log", step="docker", text=f"starte {image}")
-            out = subprocess.run(["docker", "run", "-d", "--rm", "--label", "cicd.run=" + self.tag,
-                                  "-v", f"{self.workspace}:/workspace", "--entrypoint", "sh", image, "-c", "sleep infinity"],
-                                 capture_output=True, text=True)
+            argv = ["docker", "run", "-d", "--rm", "--label", "cicd.run=" + self.tag, "--network", self.network(),
+                    "-v", f"{self.workspace}:/workspace"]
+            for name, path in self.pipeline.caches.items():
+                argv += ["-v", f"cicd-cache-{name}:{path}"]
+            argv += ["--entrypoint", "sh", image, "-c", "sleep infinity"]
+            out = subprocess.run(argv, capture_output=True, text=True)
             if out.returncode:
                 raise StepFailed(f"docker run {image}: {out.stderr.strip()}")
             self.containers[image] = out.stdout.strip()
         return self.containers[image]
 
+    def start_service(self, ctx, name, image, env, port, wait_http, wait_log, timeout, args):
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,40}", name):
+            raise StepFailed(f"Service-Name {name!r}: a-z, 0-9, _ und -")
+        if name in self.services:
+            raise StepFailed(f"Service {name!r} läuft schon")
+        host_mode = self.no_docker
+        argv = ["docker", "run", "-d", "--rm", "--label", "cicd.run=" + self.tag, "--name", f"{self.tag}-{name}"]
+        argv += ["-p", f"127.0.0.1:{port}:{port}"] if host_mode and port else ["--network", self.network(), "--network-alias", name]
+        for k in env:
+            argv += ["-e", k]
+        argv += [image, *args]
+        self.reporter.emit("log", step=ctx.step, text=f"⚙ Service {name} ← {image}", cmd=True)
+        out = subprocess.run(argv, capture_output=True, text=True, env={**os.environ, **{k: str(v) for k, v in env.items()}})
+        if out.returncode:
+            raise StepFailed(f"Service {name}: {out.stderr.strip()}")
+        cid = out.stdout.strip()
+        self.services[name] = cid
+        base = f"http://{'localhost' if host_mode else name}:{port}" if port else name
+        deadline = time.time() + timeout
+        while wait_http or wait_log:
+            if subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", cid], capture_output=True, text=True).stdout.strip() != "true":
+                raise StepFailed(f"Service {name} ist beendet: " + self.service_logs(name, 30))
+            if wait_log and wait_log in self.service_logs(name, 500):
+                break
+            if wait_http and self._http_ok(base + wait_http, host_mode):
+                break
+            if time.time() > deadline:
+                raise StepFailed(f"Service {name} nach {timeout}s nicht bereit; letzte Logs:\n" + self.service_logs(name, 30))
+            time.sleep(2)
+        ctx.log(f"✓ Service {name} bereit: {base}")
+        ctx.ui.badge(f"Service {name}", image.split("/")[-1], tone="ok")
+        return base
+
+    def _http_ok(self, url, host_mode):
+        if host_mode:
+            try:
+                with urllib.request.urlopen(url, timeout=3) as r:
+                    return r.status < 400
+            except Exception:
+                return False
+        # im Run-Netz prüfen: kleiner Wegwerf-Container (busybox wget), Host kennt die Aliasse nicht
+        return subprocess.run(["docker", "run", "--rm", "--network", self.network(), "busybox:1.36", "wget", "-q", "-O", "/dev/null",
+                               "-T", "3", url], capture_output=True).returncode == 0
+
+    def service_logs(self, name, tail=200) -> str:
+        cid = self.services.get(name)
+        if not cid:
+            return ""
+        r = subprocess.run(["docker", "logs", "--tail", str(tail), cid], capture_output=True, text=True, errors="replace")
+        return r.stdout + r.stderr
+
     def cleanup(self):
-        for cid in self.containers.values():
+        for name, cid in self.services.items():   # Logs der Services ans Ende, hilft bei roten Tests
+            logs = self.service_logs(name, 60).strip()
+            if logs:
+                for line in logs.splitlines():
+                    self.reporter.emit("log", step=f"svc:{name}", text=line)
+        for cid in [*self.services.values(), *self.containers.values()]:
             subprocess.run(["docker", "rm", "-f", cid], capture_output=True)
+        if getattr(self, "_net", None):
+            subprocess.run(["docker", "network", "rm", self._net], capture_output=True)
 
     def execute(self) -> bool:
         t0, status, state = time.time(), "success", {}

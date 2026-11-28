@@ -65,6 +65,10 @@ tr.click:hover td { background: var(--panel2); }
 .pipe:hover { border-color: var(--dim); transform: translateY(-1px); }
 .pipe .top { display: flex; align-items: center; gap: 10px; }
 .pipe .name { font-weight: 650; font-size: 16px; flex: 1; }
+.pipe .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.btn.mon { white-space: nowrap; flex: none; color: var(--dim); font-size: 12px; padding: 2px 8px; }
+.btn.mon:not(.on) { filter: grayscale(1); opacity: .45; }
+.btn.mon.on { color: var(--info); border-color: color-mix(in srgb, var(--info) 50%, transparent); }
 .spark { display: flex; gap: 3px; height: 26px; align-items: flex-end; }
 .spark i { flex: 1; max-width: 14px; border-radius: 3px; background: var(--c); opacity: .85; }
 .meta { display: flex; gap: 14px; color: var(--mute); font-size: 12.5px; flex-wrap: wrap; }

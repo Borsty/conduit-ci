@@ -44,6 +44,8 @@ CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, job TEXT, pipeline TEXT, s
 CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, run TEXT, t REAL, kind TEXT, step TEXT, data TEXT);
 CREATE INDEX IF NOT EXISTS events_run ON events(run, seq);
 CREATE TABLE IF NOT EXISTS secrets (name TEXT PRIMARY KEY, value TEXT, updated REAL, updated_by TEXT);
+CREATE TABLE IF NOT EXISTS monitor (pipeline TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT);
 """
 
 _local = threading.local()
@@ -139,6 +141,21 @@ def apply_events(run_id: str, events: list[dict]):
         db().commit()
 
 
+def monitor_data() -> dict:
+    """Pro markierter Pipeline: letzter Run (mit Steps), Verlauf, typische Dauer. Keine Logs, keine Secrets."""
+    out = []
+    for (pl,) in db().execute("SELECT pipeline FROM monitor ORDER BY pipeline").fetchall():
+        rows = [run_row(r) for r in db().execute("SELECT * FROM runs WHERE pipeline=? ORDER BY created DESC LIMIT 12", (pl,))]
+        durs = sorted(r["finished"] - r["started"] for r in rows if r["status"] == "success" and r["started"] and r["finished"])
+        last = rows[0] if rows else None
+        if last:
+            last = {k: last[k] for k in ("id", "number", "status", "created", "started", "finished", "steps", "source")} | {
+                "meta": {k: last["meta"].get(k, "") for k in ("branch", "commit", "message", "by")}}
+        out.append({"pipeline": pl, "last": last, "history": [r["status"] for r in rows],
+                    "typical": durs[len(durs) // 2] if durs else None})
+    return {"now": time.time(), "pipelines": out}
+
+
 def next_number(pipeline):
     r = db().execute("SELECT COALESCE(MAX(number),0)+1 FROM runs WHERE pipeline=?", (pipeline,)).fetchone()
     return r[0]
@@ -196,6 +213,11 @@ class Handler(BaseHTTPRequestHandler):
             write("UPDATE tokens SET last_used=? WHERE hash=?", (time.time(), h))
             return r["name"]
         return None
+
+    def monitor_key_ok(self):
+        k = self.headers.get("X-Monitor-Key", "")
+        r = db().execute("SELECT v FROM settings WHERE k='monitor_key'").fetchone()
+        return bool(k and r and hmac.compare_digest(tok_hash(k), r["v"]))
 
     def auth(self, allow_token=True):
         """Nutzer (Cookie) oder Token. Schreibende Cookie-Requests brauchen X-CICD (CSRF-Schutz)."""
@@ -261,6 +283,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.login()
         if p == "/logout" and m == "POST":
             return self.logout()
+
+        if p == "/monitor" and m == "GET" and (self.cookie_session() or self.monitor_key_ok()):
+            return self.send(200, monitor_data())
 
         who = self.auth()
         if not who:
@@ -371,6 +396,24 @@ class Handler(BaseHTTPRequestHandler):
         mtk = re.fullmatch(r"/tokens/([A-Za-z0-9_.-]{1,64})", p)
         if mtk and m == "DELETE" and user_only:
             write("DELETE FROM tokens WHERE name=?", (mtk.group(1),))
+            return self.send(204)
+
+        # --- Build-Monitor ---
+        if p == "/monitor/flags" and m == "GET":
+            return self.send(200, [r["pipeline"] for r in db().execute("SELECT pipeline FROM monitor")])
+        if p == "/monitor/flags" and m == "PUT" and user_only:
+            b = self.body()
+            pl = str(b.get("pipeline", ""))[:64]
+            if not pl:
+                raise ValueError("pipeline fehlt")
+            write("INSERT OR IGNORE INTO monitor VALUES (?)" if b.get("on") else "DELETE FROM monitor WHERE pipeline=?", (pl,))
+            return self.send(204)
+        if p == "/monitor/key" and m == "POST" and user_only:   # Lesezugriff nur auf /api/monitor, für Büro-Bildschirme
+            key = "mon_" + secrets.token_urlsafe(24)
+            write("INSERT INTO settings VALUES ('monitor_key', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (tok_hash(key),))
+            return self.send(201, {"key": key})
+        if p == "/monitor/key" and m == "DELETE" and user_only:
+            write("DELETE FROM settings WHERE k='monitor_key'")
             return self.send(204)
 
         # --- Secrets ---

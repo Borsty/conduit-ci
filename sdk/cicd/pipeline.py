@@ -20,10 +20,13 @@ class Step:
 
 
 class Pipeline:
-    def __init__(self, name: str, image: str | None = None, env: dict | None = None):
+    def __init__(self, name: str, image: str | None = None, env: dict | None = None, caches: dict | None = None):
+        """caches: {"m2": "/root/.m2"} → benanntes Docker-Volume ``cicd-cache-m2`` in jedem Step-Container
+        (bleibt zwischen Runs erhalten, z. B. Maven-/Gradle-/npm-Cache)."""
         self.name = name
         self.image = image
         self.env = dict(env or {})
+        self.caches = dict(caches or {})
         self.steps: dict[str, Step] = {}
 
     def step(self, name: str | None = None, *, needs=(), image: str | None = None,
