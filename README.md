@@ -90,6 +90,24 @@ python -m cicd run --report                     # Run erscheint in der UI, Secre
 python -m cicd agent                            # holt Jobs ab, die in der UI gestartet werden
 ```
 
+## SSO mit Keycloak (optional)
+
+Ohne Variablen bleibt es beim Passwort-Login. Mit OIDC erscheint auf der Login-Seite „Anmelden mit Keycloak“:
+
+| Variable | |
+|---|---|
+| `CICD_OIDC_ISSUER` | z. B. `https://sso.example.de/realms/home` |
+| `CICD_OIDC_CLIENT_ID` | Client in Keycloak (Standard Flow an; confidential oder public) |
+| `CICD_OIDC_CLIENT_SECRET_FILE` | Datei mit dem Client-Secret (oder `CICD_OIDC_CLIENT_SECRET`; bei public weglassen) |
+| `CICD_OIDC_ALLOWED` | optional: kommagetrennte Gruppen/Rollen, eine davon ist Pflicht |
+| `CICD_PUBLIC_URL` | öffentliche URL ohne `/CICD`, z. B. `https://sjandt.de` (sonst aus Host/X-Forwarded-Proto) |
+| `CICD_OIDC_LABEL` | Button-Text (Standard `Keycloak`) |
+| `CICD_OIDC_PASSWORD_LOGIN=0` | Passwort-Login abschalten |
+
+In Keycloak: Valid Redirect URI `<CICD_PUBLIC_URL>/CICD/api/oidc/callback`. Für `CICD_OIDC_ALLOWED` mit Gruppen einen
+Mapper „Group Membership“ (Claim `groups`, ins ID-Token) anlegen; Realm-/Client-Rollen werden ohne Mapper erkannt.
+SSO-Nutzer heißen in cicd `sso:<preferred_username>` und haben dieselben Rechte wie lokale Nutzer.
+
 ## Komplett in Docker (Server + Agent)
 
 ```sh

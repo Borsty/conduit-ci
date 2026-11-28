@@ -35,15 +35,21 @@ function drawer(html, onSubmit) {
 }
 
 // ---------- Login ----------
-function renderLogin() {
+const SSO_ERR = { state: 'Anmeldung abgelaufen, bitte erneut', denied: 'SSO: kein Zugriff', error: 'SSO-Fehler (Server-Log)' };
+async function renderLogin() {
   clearInterval(timer);
+  let info = { oidc: false, password: true };
+  try { info = await (await fetch('api/auth-info')).json(); } catch {}
+  const sso = (location.hash.match(/^#sso=(\w+)/) || [])[1];
+  if (sso) history.replaceState(null, '', location.pathname);
   $app.innerHTML = `<div class="login"><form class="card" id="lf">
     <div class="brand"><img src="favicon.svg" alt="">cicd</div>
     <div class="sub" style="text-align:center">Pipelines in Python, Builds in Docker</div>
-    <label>Benutzername</label><input name="user" autocomplete="username" required>
+    ${info.password ? `<label>Benutzername</label><input name="user" autocomplete="username" required>
     <label>Passwort</label><input name="password" type="password" autocomplete="current-password" required>
-    <button class="btn pri" style="width:100%;justify-content:center;margin-top:18px">Anmelden</button>
-    <div class="err" id="le"></div></form></div>`;
+    <button class="btn pri" style="width:100%;justify-content:center;margin-top:18px">Anmelden</button>` : ''}
+    ${info.oidc ? `<a class="btn${info.password ? '' : ' pri'}" href="api/oidc/login" style="width:100%;justify-content:center;margin-top:10px">Anmelden mit ${esc(info.label)}</a>` : ''}
+    <div class="err" id="le">${sso ? esc(SSO_ERR[sso] || 'SSO: ' + sso) : ''}</div></form></div>`;
   document.getElementById('lf').addEventListener('submit', async e => {
     e.preventDefault();
     try { await api('/login', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); boot(); }

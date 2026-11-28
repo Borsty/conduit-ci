@@ -30,6 +30,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import cicd_mcp as mcp_mod
+import cicd_oidc as oidc
 
 BASE = os.environ.get("CICD_BASE", "/CICD").rstrip("/")
 DATA = Path(os.environ.get("CICD_DATA", Path(__file__).parent / "data"))
@@ -234,6 +235,14 @@ def new_token(name: str) -> str:
         db().execute("INSERT INTO tokens VALUES (?,?,?,NULL)", (tok_hash(t), name, time.time()))
         db().commit()
     return t
+
+
+def new_session(user: str) -> str:
+    """Legt eine Session an und gibt den Set-Cookie-Wert zurück."""
+    now, sid = time.time(), secrets.token_urlsafe(32)
+    write("DELETE FROM sessions WHERE expires<?", (now,))
+    write("INSERT INTO sessions VALUES (?,?,?)", (sid, user, now + SESSION_TTL))
+    return f"cicd_session={sid}; Path={BASE}/; HttpOnly; SameSite=Strict; Max-Age={SESSION_TTL}" + ("; Secure" if SECURE_COOKIE else "")
 
 
 def bootstrap_agent_token():
@@ -480,8 +489,16 @@ class Handler(BaseHTTPRequestHandler):
     def api(self, m, p, q):
         if p == "/health":
             return self.send(200, {"ok": True})
+        if p == "/auth-info" and m == "GET":
+            return self.send(200, {"oidc": oidc.ENABLED, "label": oidc.LABEL, "password": oidc.PASSWORD_LOGIN})
         if p == "/login" and m == "POST":
+            if not oidc.PASSWORD_LOGIN:
+                return self.err(403, "Passwort-Login abgeschaltet, bitte SSO")
             return self.login()
+        if p == "/oidc/login" and m == "GET" and oidc.ENABLED:
+            return self.oidc_login()
+        if p == "/oidc/callback" and m == "GET" and oidc.ENABLED:
+            return self.oidc_callback(q)
         if p == "/logout" and m == "POST":
             return self.logout()
 
@@ -782,11 +799,47 @@ class Handler(BaseHTTPRequestHandler):
             time.sleep(0.5)
             return self.err(401, "Benutzername oder Passwort falsch")
         _login_fail.pop(ip, None)
-        sid = secrets.token_urlsafe(32)
-        write("DELETE FROM sessions WHERE expires<?", (now,))
-        write("INSERT INTO sessions VALUES (?,?,?)", (sid, b["user"], now + SESSION_TTL))
-        flags = f"Path={BASE}/; HttpOnly; SameSite=Strict; Max-Age={SESSION_TTL}" + ("; Secure" if SECURE_COOKIE else "")
-        self.send(200, {"user": b["user"]}, headers={"Set-Cookie": f"cicd_session={sid}; {flags}"})
+        self.send(200, {"user": b["user"]}, headers={"Set-Cookie": new_session(b["user"])})
+
+    def public_base(self):
+        if oidc.PUBLIC_URL:
+            return oidc.PUBLIC_URL + BASE
+        proto = self.headers.get("X-Forwarded-Proto") or ("https" if SECURE_COOKIE else "http")
+        return f"{proto}://{self.headers.get('Host', 'localhost')}{BASE}"
+
+    def oidc_login(self):
+        try:
+            url, state = oidc.start(self.public_base() + "/api/oidc/callback")
+        except Exception as e:
+            return self.err(502, f"SSO nicht erreichbar: {e}")
+        # Lax, weil der Rücksprung vom IdP eine Top-Level-Navigation von fremder Site ist
+        flags = f"Path={BASE}/api/oidc/; HttpOnly; SameSite=Lax; Max-Age={oidc.STATE_TTL}" + ("; Secure" if SECURE_COOKIE else "")
+        self.send(302, None, headers={"Location": url, "Set-Cookie": f"cicd_oidc={state}; {flags}"})
+
+    def oidc_callback(self, q):
+        m = re.search(r"(?:^|;\s*)cicd_oidc=([A-Za-z0-9_-]+)", self.headers.get("Cookie", ""))
+        state = q.get("state", "")
+        clear = f"cicd_oidc=; Path={BASE}/api/oidc/; Max-Age=0"
+        if q.get("error"):
+            return self.send(302, None, headers={"Location": BASE + "/#sso=" + q["error"][:40], "Set-Cookie": clear})
+        if not m or not hmac.compare_digest(m.group(1), state) or not q.get("code"):
+            return self.send(302, None, headers={"Location": BASE + "/#sso=state", "Set-Cookie": clear})
+        try:
+            user = oidc.finish(state, q["code"])
+        except ValueError as e:
+            print(f"SSO abgelehnt: {e}", flush=True)
+            return self.send(302, None, headers={"Location": BASE + "/#sso=denied", "Set-Cookie": clear})
+        except Exception as e:
+            print(f"SSO-Fehler: {e}", flush=True)
+            return self.send(302, None, headers={"Location": BASE + "/#sso=error", "Set-Cookie": clear})
+        print(f"SSO-Login: {user}", flush=True)
+        # Handler.send kennt nur einen Wert je Header; zwei Set-Cookie daher von Hand
+        self.send_response(302)
+        self.send_header("Location", BASE + "/")
+        self.send_header("Set-Cookie", new_session(user))
+        self.send_header("Set-Cookie", clear)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def logout(self):
         m = re.search(r"cicd_session=([A-Za-z0-9_-]+)", self.headers.get("Cookie", ""))
