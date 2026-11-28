@@ -29,6 +29,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import cicd_mcp as mcp_mod
+
 BASE = os.environ.get("CICD_BASE", "/CICD").rstrip("/")
 DATA = Path(os.environ.get("CICD_DATA", Path(__file__).parent / "data"))
 STATIC = Path(__file__).parent / "static"
@@ -441,6 +443,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.err(404, "nicht gefunden")
         path = path[len(BASE):]
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        if path == "/mcp":
+            return self.mcp(method)
         try:
             if path.startswith("/api/"):
                 return self.api(method, path[4:], q)
@@ -735,6 +739,24 @@ class Handler(BaseHTTPRequestHandler):
 
         return self.err(404 if user_only else 403, "unbekannte Route oder nicht erlaubt")
 
+    def mcp(self, method):
+        """MCP-Endpoint (Streamable HTTP, nur JSON): nur Bearer-Token, kein Cookie (kein CSRF-Weg). Details: cicd_mcp.py."""
+        if method != "POST":   # kein SSE-Stream: GET/DELETE laut Spec mit 405 ablehnen
+            return self.send(405, {"error": "nur POST"}, headers={"Allow": "POST"})
+        origin = self.headers.get("Origin")
+        if origin and urlparse(origin).netloc != self.headers.get("Host", ""):   # Schutz vor DNS-Rebinding
+            return self.err(403, "fremder Origin")
+        who = self.bearer()
+        if not who:
+            return self.send(401, {"error": "Bearer-Token nötig (Seite Agents & Tokens)"},
+                             headers={"WWW-Authenticate": 'Bearer realm="cicd"'})
+        try:
+            msg = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 1_000_000)) or b"null")
+        except (ValueError, json.JSONDecodeError):
+            return self.send(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "kein JSON"}})
+        out = MCP.handle(msg, who)
+        return self.send(202) if out is None else self.send(200, out)
+
     def login(self):
         ip, now = self.ip(), time.time()
         fails = [t for t in _login_fail.get(ip, []) if now - t < 600]
@@ -758,6 +780,9 @@ class Handler(BaseHTTPRequestHandler):
         if m:
             write("DELETE FROM sessions WHERE id=?", (m.group(1),))
         self.send(204, headers={"Set-Cookie": f"cicd_session=; Path={BASE}/; Max-Age=0"})
+
+
+MCP = mcp_mod.Mcp(sys.modules[__name__])
 
 
 def main(argv):

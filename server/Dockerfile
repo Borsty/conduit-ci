@@ -2,7 +2,7 @@ FROM python:3.13-alpine
 WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
-COPY server.py ./
+COPY server.py cicd_mcp.py ./
 COPY static ./static
 ENV CICD_MASTER_KEY_FILE=/run/cicd/master.key CICD_DATA=/data CICD_BASE=/CICD PORT=8000 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 EXPOSE 8000
