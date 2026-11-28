@@ -5,7 +5,7 @@ const key = new URLSearchParams(location.hash.slice(1)).get('key') || localStora
 if (key) localStorage.setItem('cicd-monitor-key', key);
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const ST = { success: 'erfolgreich', failed: 'fehlgeschlagen', running: 'läuft', starting: 'startet', queued: 'wartet', cancelled: 'abgebrochen' };
+const ST = { success: 'erfolgreich', failed: 'fehlgeschlagen', running: 'läuft', starting: 'startet', queued: 'wartet', cancelled: 'abgebrochen', waiting: 'wartet auf Freigabe' };
 const dur = s => s == null ? '–' : s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')} min`;
 const ago = s => s < 60 ? 'gerade eben' : s < 3600 ? `vor ${Math.floor(s / 60)} min` : s < 86400 ? `vor ${Math.floor(s / 3600)} h` : `vor ${Math.floor(s / 86400)} d`;
 let data = null, skew = 0, lastOk = 0;
@@ -13,11 +13,12 @@ let data = null, skew = 0, lastOk = 0;
 function tile(p, now) {
   const r = p.last, s = r ? r.status : 'none';
   const live = ['running', 'starting'].includes(s);
-  const cur = r && r.steps.find(x => x.status === 'running');
+  const cur = r && (r.steps.find(x => x.status === 'waiting') || r.steps.find(x => x.status === 'running'));
   let info = 'noch keine Runs', bar = '';
   if (r) {
     const el = live ? now - (r.started || r.created) : (r.finished && r.started ? r.finished - r.started : null);
-    const who = [r.meta.branch && `⎇ ${esc(r.meta.branch)}`, r.meta.commit && `<b>${esc(r.meta.commit)}</b>`, esc((r.meta.message || '').slice(0, 60))].filter(Boolean).join(' · ');
+    const RT = { manuell: 'Manuell', knopfdruck: 'Knopfdruck', dark: 'Dark Deployment', cd: 'CD' };
+    const who = [r.meta.route && `Weg <b>${esc(RT[r.meta.route] || r.meta.route)}</b>`, r.meta.branch && `⎇ ${esc(r.meta.branch)}`, r.meta.commit && `<b>${esc(r.meta.commit)}</b>`, esc((r.meta.message || '').slice(0, 60))].filter(Boolean).join(' · ');
     info = live ? `${cur ? `Step <b>${esc(cur.name)}</b> · ` : ''}${dur(el)}${p.typical ? ` von ~${dur(p.typical)}` : ''}`
                 : `#${r.number} · ${ago(now - (r.finished || r.created))} · ${dur(el)}`;
     info = `<div class="info">${info}</div>${who ? `<div class="info">${who}</div>` : ''}`;
@@ -51,7 +52,8 @@ function draw() {
 
 async function load() {
   try {
-    const r = await fetch('api/monitor', { headers: key ? { 'X-Monitor-Key': key } : {}, cache: 'no-store' });
+    const ws = new URLSearchParams(location.hash.slice(1)).get('ws');
+    const r = await fetch('api/monitor' + (ws ? '?ws=' + encodeURIComponent(ws) : ''), { headers: key ? { 'X-Monitor-Key': key } : {}, cache: 'no-store' });
     if (r.status === 401) { $('tiles').innerHTML = '<div class="bigmsg">Kein Zugang.<br>Monitor-Link in der UI unter „Agents &amp; Tokens" erzeugen oder <a href="./">anmelden</a>.</div>'; return; }
     if (!r.ok) throw new Error(r.status);
     data = await r.json(); skew = data.now - Date.now() / 1000; lastOk = Date.now();

@@ -152,6 +152,7 @@ class Context:
         self.env = dict(run.pipeline.env)
         self.vars = run.vars      # freie Ablage, von Step zu Step weitergereicht
         self.local = run.server_run is None
+        self.params = dict(run.params)   # Parameter des Runs (z. B. von ctx.trigger einer Release-Pipeline)
 
     def log(self, text):
         for line in str(text).splitlines() or [""]:
@@ -161,6 +162,62 @@ class Context:
         v = self.run.secrets.get(name)
         self.reporter.masks.append(v)
         return v
+
+    def trigger(self, *jobs: str, params: dict | None = None, wait: bool = True, timeout: float = 3600) -> dict:
+        """Startet die Pipelines (Jobs) ``jobs`` auf dem Server, alle gleichzeitig, und wartet auf alle.
+        Gibt {job: status} zurück; StepFailed, wenn eine nicht ``success`` endet."""
+        c = self.run.client
+        if not c:
+            raise StepFailed("ctx.trigger braucht den Server (Agent oder --report)")
+        runs = {}
+        for j in jobs:
+            runs[j] = c.post("/api/trigger", {"job": j, "params": params or {}, "parent": self.run.server_run})["id"]
+            self.log(f"→ {j} gestartet (Run {runs[j]}){' mit ' + str(params) if params else ''}")
+        self.ui.table("Ausgelöste Pipelines", [{"Pipeline": j, "Run": f"#/runs/{r}"} for j, r in runs.items()])
+        if not wait:
+            return runs
+        res, t0 = {}, time.time()
+        while len(res) < len(runs):
+            if time.time() - t0 > timeout:
+                raise StepFailed(f"Zeitüberschreitung beim Warten auf {', '.join(set(runs) - set(res))}")
+            time.sleep(3)
+            for j, r in runs.items():
+                if j not in res:
+                    st = c.get(f"/api/runs/{r}")["status"]
+                    if st in ("success", "failed", "cancelled"):
+                        res[j] = st
+                        self.log(f"{'✓' if st == 'success' else '✗'} {j}: {st}")
+        bad = [j for j, st in res.items() if st != "success"]
+        if bad:
+            raise StepFailed(f"Fehlgeschlagen: {', '.join(bad)}")
+        return res
+
+    def approve(self, message: str = "Freigabe für diesen Schritt?", timeout: float = 86400) -> str:
+        """Knopfdruck: wartet, bis ein Mensch in der UI freigibt (gibt dessen Namen zurück) oder ablehnt (StepFailed).
+        Lokal ohne Server: nur mit CICD_APPROVE=1."""
+        c = self.run.client
+        if not c or not self.run.server_run:
+            if os.environ.get("CICD_APPROVE") == "1":
+                self.log("Freigabe lokal per CICD_APPROVE=1")
+                return "lokal"
+            raise StepFailed("Freigabe nötig: lokal mit CICD_APPROVE=1 ausführen")
+        self.reporter.emit("approval", step=self.step, message=message)
+        self.reporter.flush()
+        self.log(f"⏸ wartet auf Freigabe: {message}")
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            time.sleep(3)
+            try:
+                a = c.get(f"/api/runs/{self.run.server_run}/approvals/{self.step}")
+            except RuntimeError:
+                continue   # Ereignis noch nicht verarbeitet
+            if a["status"] == "approved":
+                self.log(f"✓ freigegeben von {a['by']}")
+                self.ui.badge("Freigabe", a["by"], tone="ok")
+                return a["by"]
+            if a["status"] in ("rejected", "expired"):
+                raise StepFailed(f"Freigabe abgelehnt von {a.get('by') or '?'}")
+        raise StepFailed("Freigabe: Zeitüberschreitung")
 
     def sh(self, cmd: str, env: dict | None = None, check: bool = True, image: str | None = None) -> int:
         """Führt ``cmd`` (sh -c) im Container des Steps aus, Ausgabe zeilenweise ins Log."""
@@ -232,15 +289,19 @@ class Context:
 class Secrets:
     """Reihenfolge: Umgebungsvariable CICD_SECRET_<NAME>, dann Server (Token nötig)."""
 
-    def __init__(self, client: Client | None):
-        self.client, self.cache = client, {}
+    def __init__(self, client: Client | None, run_id: str | None = None):
+        self.client, self.cache, self.run_id = client, {}, run_id
 
     def get(self, name):
         if name in self.cache:
             return self.cache[name]
         v = os.environ.get("CICD_SECRET_" + name.upper())
         if v is None and self.client:
-            v = self.client.get(f"/api/secrets/{name}")["value"]
+            try:   # Server löst Workspace-Secret vor globalem auf (über den Run)
+                v = self.client.get(f"/api/secrets/{name}" + (f"?run={self.run_id}" if self.run_id else ""))["value"]
+            except RuntimeError as e:
+                if "HTTP 404" not in str(e):
+                    raise
         if v is None:
             raise StepFailed(f"Secret {name!r} nicht gefunden (weder CICD_SECRET_{name.upper()} noch Server)")
         self.cache[name] = v
@@ -249,7 +310,8 @@ class Secrets:
 
 class Run:
     def __init__(self, pipeline: Pipeline, workspace: str, client: Client | None = None, server_run: str | None = None,
-                 only: list[str] | None = None, no_docker=False, quiet=False, meta: dict | None = None):
+                 only: list[str] | None = None, no_docker=False, quiet=False, meta: dict | None = None,
+                 params: dict | None = None):
         self.pipeline, self.workspace = pipeline, os.path.abspath(workspace)
         self.client, self.no_docker, self.only = client, no_docker, only
         self.vars, self.containers, self.services = {}, {}, {}
@@ -258,7 +320,8 @@ class Run:
             self.server_run = client.post("/api/runs", {"pipeline": pipeline.name, "steps": pipeline.describe(),
                                                         "meta": meta or {}})["id"]
         self.reporter = Reporter(client, self.server_run, quiet)
-        self.secrets = Secrets(client)
+        self.secrets = Secrets(client, self.server_run)
+        self.params = dict(params or {})
         self.tag = "cicd-" + uuid.uuid4().hex[:8]
         self.lock = threading.RLock()
 

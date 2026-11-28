@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from .client import Client, save_config
@@ -24,6 +25,7 @@ def main(argv=None):
     r.add_argument("--report", action="store_true", help="Run an den Server melden (erscheint in der UI)")
     r.add_argument("--offline", action="store_true", help="Server gar nicht nutzen (auch keine Secrets)")
     r.add_argument("--server"), r.add_argument("--token")
+    r.add_argument("-p", "--param", action="append", default=[], metavar="K=V", help="Parameter (ctx.params)")
 
     s = sub.add_parser("steps", help="Steps und Reihenfolge anzeigen")
     s.add_argument("file", nargs="?", default="pipeline.py")
@@ -37,6 +39,8 @@ def main(argv=None):
     ag.add_argument("--no-docker", action="store_true")
     ag.add_argument("--nomad", type=float, nargs="?", const=10, metavar="SEK",
                     help="nebenher Live-Zustand der Nomad-Cluster melden (alle SEK Sekunden, Standard 10)")
+    ag.add_argument("--parallel", type=int, default=3, metavar="N",
+                    help="bis zu N Runs gleichzeitig (Standard 3; Release-Pipelines warten auf ihre Dienste)")
 
     a = ap.parse_args(argv)
 
@@ -56,7 +60,8 @@ def main(argv=None):
         pl = load_pipeline(a.file)
         client = None if a.offline else Client.from_env(a.server, a.token)
         ws = workspace_of(a.file)
-        run = Run(pl, ws, client if a.report else None, only=a.step, no_docker=a.no_docker, meta=git_meta(ws))
+        run = Run(pl, ws, client if a.report else None, only=a.step, no_docker=a.no_docker, meta=git_meta(ws),
+                  params=dict(x.split("=", 1) for x in a.param))
         if client and not a.report:
             run.secrets.client = client   # Secrets vom Server, Run bleibt lokal
         if run.server_run:
@@ -72,16 +77,30 @@ def main(argv=None):
             from . import nomad_watch
             nomad_watch.start(client, a.nomad)
             print(f"[cicd] meldet Nomad-Zustand alle {a.nomad:g} s")
-        while True:
+        if a.once:
             job = client.post("/api/agent/claim", {"host": os.uname().nodename})
             if job:
                 run_job(client, job, a.no_docker)
-            elif a.once:
-                return 0
-            else:
-                time.sleep(5)
-            if a.once:
-                return 0
+            return 0
+        print(f"[cicd] bis zu {a.parallel} Runs gleichzeitig")
+
+        def worker():
+            while True:
+                try:
+                    job = client.post("/api/agent/claim", {"host": os.uname().nodename})
+                except Exception as e:   # Server kurz weg: weiter versuchen
+                    print(f"[cicd] claim: {e}", flush=True)
+                    job = None
+                if job:
+                    run_job(client, job, a.no_docker)
+                else:
+                    time.sleep(5)
+        ts = [threading.Thread(target=worker, daemon=True, name=f"agent-{i}") for i in range(max(1, a.parallel))]
+        for t in ts:
+            t.start()
+            time.sleep(0.5)
+        for t in ts:
+            t.join()
 
 
 def run_job(client, job, no_docker):
@@ -94,7 +113,8 @@ def run_job(client, job, no_docker):
             subprocess.run(["git", "clone", "-q", "--depth", "1", "--branch", job["ref"], job["repo"], tmp], check=True)
         pl = load_pipeline(os.path.join(tmp, job["file"]))
         client.post(f"/api/runs/{job['run']}/events", {"events": [], "steps": pl.describe(), "meta": git_meta(tmp)})
-        Run(pl, os.path.dirname(os.path.join(tmp, job["file"])), client, server_run=job["run"], no_docker=no_docker).execute()
+        Run(pl, os.path.dirname(os.path.join(tmp, job["file"])), client, server_run=job["run"], no_docker=no_docker,
+            params=job.get("params")).execute()
     except Exception as e:
         client.post(f"/api/runs/{job['run']}/events", {"events": [
             {"t": time.time(), "kind": "log", "step": "agent", "text": f"✗ {e}"},

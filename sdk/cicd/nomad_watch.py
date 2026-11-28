@@ -79,8 +79,9 @@ def cluster_status(addr: str, token: str, tracked: list[dict]) -> dict:
 def report_once(client):
     for c in client.get("/api/clusters") or []:
         try:
-            addr = client.get(f"/api/secrets/{c['addr_secret']}")["value"]
-            token = client.get(f"/api/secrets/{c['token_secret']}")["value"] if c.get("token_secret") else ""
+            ws = f"?ws={c.get('workspace') or 'default'}"   # Workspace-Secret vor globalem
+            addr = client.get(f"/api/secrets/{c['addr_secret']}{ws}")["value"]
+            token = client.get(f"/api/secrets/{c['token_secret']}{ws}")["value"] if c.get("token_secret") else ""
             st = cluster_status(addr, token, c.get("jobs") or [])
         except Exception as e:   # Fehler gehört in die UI, nicht nur ins Agent-Log
             msg = str(e)

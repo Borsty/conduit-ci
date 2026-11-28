@@ -3,14 +3,18 @@
 const $app = document.getElementById('app');
 const API = 'api';
 let me = null, timer = null;
+let WS = localStorage.getItem('cicd.ws') || '', WSLIST = [];   // '' = alle Workspaces
+const wsq = (pre = '?') => WS ? `${pre}ws=${encodeURIComponent(WS)}` : '';
+const wsOpts = cur => WSLIST.map(w => `<option value="${esc(w.name)}" ${w.name === (cur || 'default') ? 'selected' : ''}>${esc(w.title || w.name)}</option>`).join('');
+const ROUTE = { manuell: 'Manuell', knopfdruck: 'Knopfdruck', dark: 'Dark Deployment', cd: 'CD' };
 
 // ---------- Hilfen ----------
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ago = t => { if (!t) return '–'; const s = Date.now() / 1000 - t; if (s < 60) return 'gerade eben'; if (s < 3600) return `vor ${Math.floor(s / 60)} min`; if (s < 86400) return `vor ${Math.floor(s / 3600)} h`; return new Date(t * 1000).toLocaleDateString('de-DE'); };
 const dur = s => s == null ? '–' : s < 60 ? `${s.toFixed(1)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
-const ST = { success: 'erfolgreich', failed: 'fehlgeschlagen', running: 'läuft', starting: 'startet', queued: 'wartet', pending: 'offen', skipped: 'übersprungen', cancelled: 'abgebrochen', allowed_failure: 'Fehler erlaubt' };
+const ST = { success: 'erfolgreich', failed: 'fehlgeschlagen', running: 'läuft', starting: 'startet', queued: 'wartet', pending: 'offen', skipped: 'übersprungen', cancelled: 'abgebrochen', allowed_failure: 'Fehler erlaubt', waiting: 'wartet auf Freigabe' };
 const st = s => `<span class="st ${esc(s)}">${esc(ST[s] || s)}</span>`;
-const COL = { success: 'var(--ok)', failed: 'var(--err)', running: 'var(--run)', starting: 'var(--run)', allowed_failure: 'var(--warn)' };
+const COL = { success: 'var(--ok)', failed: 'var(--err)', running: 'var(--run)', starting: 'var(--run)', allowed_failure: 'var(--warn)', waiting: 'var(--warn)' };
 
 async function api(path, opt = {}) {
   const r = await fetch(`${API}${path}`, { ...opt, headers: { 'Content-Type': 'application/json', 'X-CICD': '1', ...(opt.headers || {}) }, body: opt.body ? JSON.stringify(opt.body) : undefined });
@@ -48,14 +52,16 @@ function renderLogin() {
 }
 
 // ---------- Shell ----------
-const NAV = [['#/', 'Pipelines', 'M4 6h16M4 12h10M4 18h6'], ['#/runs', 'Runs', 'M5 4l14 8-14 8z'], ['#/deploy', 'Deployments', 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5'], ['#/secrets', 'Secrets', 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z'], ['#/agents', 'Agents & Tokens', 'M4 7h16v10H4zM8 21h8M12 17v4'], ['#/docs', 'Pipeline-Skript', 'M8 4H5v16h3M16 4h3v16h-3M10 9l-2 3 2 3M14 9l2 3-2 3']];
-const SHORT = { '#/deploy': 'Deploy', '#/agents': 'Agents', '#/docs': 'Skript' };   // Beschriftung der Handy-Tableiste
+const NAV = [['#/ws', 'Workspaces', 'M3 7l9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4'], ['#/', 'Pipelines', 'M4 6h16M4 12h10M4 18h6'], ['#/runs', 'Runs', 'M5 4l14 8-14 8z'], ['#/deploy', 'Deployments', 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5'], ['#/secrets', 'Secrets', 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z'], ['#/agents', 'Agents & Tokens', 'M4 7h16v10H4zM8 21h8M12 17v4'], ['#/docs', 'Pipeline-Skript', 'M8 4H5v16h3M16 4h3v16h-3M10 9l-2 3 2 3M14 9l2 3-2 3']];
+const SHORT = { '#/ws': 'Spaces', '#/deploy': 'Deploy', '#/agents': 'Agents', '#/docs': 'Skript' };   // Beschriftung der Handy-Tableiste
 function shell(active, inner) {
   const ic = d => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
   $app.innerHTML = `<div class="shell"><aside class="side"><div class="brand"><img src="favicon.svg" alt="">cicd</div>
-    <nav class="nav">${NAV.map(([h, t, d]) => `<a href="${h}" class="${active === h ? 'on' : ''}">${ic(d)}<span class="l">${t}</span><span class="s">${SHORT[h] || t}</span></a>`).join('')}<a href="monitor.html" target="_blank" rel="noopener">${ic('M3 5h18v12H3zM8 21h8M12 17v4M7 13l3-3 2 2 4-4')}<span class="l">Build-Monitor ↗</span><span class="s">Monitor</span></a></nav>
+    <select id="wssel" class="wssel" aria-label="Workspace"><option value="">Alle Workspaces</option>${WSLIST.map(w => `<option value="${esc(w.name)}" ${w.name === WS ? 'selected' : ''}>${esc(w.title || w.name)}</option>`).join('')}</select>
+    <nav class="nav">${NAV.map(([h, t, d]) => `<a href="${h}" class="${active === h ? 'on' : ''}">${ic(d)}<span class="l">${t}</span><span class="s">${SHORT[h] || t}</span></a>`).join('')}<a href="monitor.html${WS ? '#ws=' + encodeURIComponent(WS) : ''}" target="_blank" rel="noopener">${ic('M3 5h18v12H3zM8 21h8M12 17v4M7 13l3-3 2 2 4-4')}<span class="l">Build-Monitor ↗</span><span class="s">Monitor</span></a></nav>
     <div class="foot"><span>${esc(me)}</span><button class="btn sm ghost" data-act="logout">Abmelden</button></div></aside>
     <main id="main">${inner}</main></div>`;
+  document.getElementById('wssel').addEventListener('change', e => { WS = e.target.value; localStorage.setItem('cicd.ws', WS); route(); });
 }
 document.addEventListener('click', async e => {
   const a = e.target.closest('[data-act]'); if (!a) return;
@@ -63,6 +69,12 @@ document.addEventListener('click', async e => {
   try {
     if (act === 'logout') { await api('/logout', { method: 'POST' }); me = null; renderLogin(); }
     if (act === 'trigger') { const r = await api(`/jobs/${id}/trigger`, { method: 'POST' }); location.hash = `#/runs/${r.id}`; }
+    if (act === 'triggerp') triggerParams(id);
+    if (act === 'approve' || act === 'reject') { await api(`/runs/${id}/approvals/${encodeURIComponent(a.dataset.step)}`, { method: 'POST', body: { ok: act === 'approve' } }); toast(act === 'approve' ? 'Freigegeben' : 'Abgelehnt'); refreshRun(); }
+    if (act === 'pickws') { WS = id; localStorage.setItem('cicd.ws', WS); location.hash = '#/'; }
+    if (act === 'newws') editWs();
+    if (act === 'editws') editWs(WSLIST.find(w => w.name === id));
+    if (act === 'delws' && confirm(`Workspace ${id} löschen? Seine Secrets gehen mit, Cluster fallen an default.`)) { await api(`/workspaces/${id}`, { method: 'DELETE' }); if (WS === id) { WS = ''; localStorage.setItem('cicd.ws', ''); } await loadWs(); route(); }
     if (act === 'newjob') newJob();
     if (act === 'editjob') editJob(id);
     if (act === 'groupby') { view.group = id; localStorage.setItem('cicd.group', id); drawPipelines(); }
@@ -90,7 +102,7 @@ const NOFOLDER = '(ohne Ordner)';
 let pipeData = null;
 async function viewPipelines() {
   shell('#/', '<div class="head"><h1>Pipelines</h1></div><div class="empty">lädt …</div>');
-  const [jobs, runs, flags] = await Promise.all([api('/jobs'), api('/runs?limit=200'), api('/monitor/flags')]);
+  const [jobs, runs, flags] = await Promise.all([api('/jobs' + wsq()), api('/runs?limit=200' + wsq('&')), api('/monitor/flags')]);
   pipeData = { jobs, runs, flags };
   drawPipelines();
 }
@@ -104,6 +116,7 @@ function drawPipelines() {
   });
   const allTags = [...new Set(items.flatMap(i => i.tags))].sort();
   const q = view.q.toLowerCase();
+  const curWs = WSLIST.find(w => w.name === WS);
   const shown = items.filter(i => (!view.tag || i.tags.includes(view.tag)) && (!q || (i.n + ' ' + i.folder).toLowerCase().includes(q)));
   const tagChip = (t, on) => `<button class="tag${on ? ' on' : ''}" data-act="tagfilter" data-id="${esc(t)}">#${esc(t)}</button>`;
   const card = i => {
@@ -114,7 +127,7 @@ function drawPipelines() {
       <div class="spark">${spark || '<span class="sub">noch keine Runs</span>'}</div>
       ${i.tags.length || (i.folder && view.group !== 'folder') ? `<div class="tags">${i.folder && view.group !== 'folder' ? `<span class="fold">📁 ${esc(i.folder)}</span>` : ''}${i.tags.map(t => tagChip(t, t === view.tag)).join('')}</div>` : ''}
       <div class="meta"><span>${job ? `⎇ ${esc(job.ref)} · ${esc(job.file)}` : 'nur lokale Runs'}</span>${last ? `<span>#${last.number} ${ago(last.created)}</span><span>${esc(last.meta.commit || '')}</span>` : ''}</div>
-      ${job ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm pri" data-act="trigger" data-id="${job.id}">▶ Starten</button><button class="btn sm ghost" data-act="editjob" data-id="${job.id}">Bearbeiten</button><button class="btn sm ghost danger" data-act="deljob" data-id="${job.id}">Löschen</button></div>` : ''}
+      ${job ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm pri" data-act="trigger" data-id="${job.id}">▶ Starten</button><button class="btn sm ghost" data-act="triggerp" data-id="${job.id}" title="Mit Parametern starten (ctx.params)">▶ …</button><button class="btn sm ghost" data-act="editjob" data-id="${job.id}">Bearbeiten</button><button class="btn sm ghost danger" data-act="deljob" data-id="${job.id}">Löschen</button></div>` : ''}
     </div>`;
   };
   const summary = list => { const c = {}; for (const i of list) { const s = i.rs[0]?.status; if (s) c[s] = (c[s] || 0) + 1; } return Object.entries(c).map(([s, k]) => `<span class="dot" style="--c:${COL[s] || 'var(--dim)'}" title="${esc(ST[s] || s)}">${k}</span>`).join(''); };
@@ -140,7 +153,7 @@ function drawPipelines() {
     if (none.length) body += section('t:', '(ohne Tag)', none, grid(none));
   } else body = grid(shown);
   const seg = (v, t) => `<button class="${view.group === v ? 'on' : ''}" data-act="groupby" data-id="${v}">${t}</button>`;
-  document.getElementById('main').innerHTML = `<div class="head"><h1>Pipelines</h1><span class="sub">${items.length} Pipelines · ${runs.length} Runs</span><span class="sp"></span><button class="btn pri" data-act="newjob">+ Job anlegen</button></div>
+  document.getElementById('main').innerHTML = `<div class="head"><h1>Pipelines${curWs ? ` <span class="sub">· ${esc(curWs.title || curWs.name)}</span>` : ''}</h1><span class="sub">${items.length} Pipelines · ${runs.length} Runs</span><span class="sp"></span><button class="btn pri" data-act="newjob">+ Job anlegen</button></div>
     ${items.length ? `<div class="filters"><div class="seg" role="group" aria-label="Gruppieren">${seg('folder', 'Ordner')}${seg('tag', 'Tags')}${seg('none', 'Liste')}</div>
       <input type="search" id="pq" placeholder="Suchen …" value="${esc(view.q)}" aria-label="Pipelines suchen">
       ${allTags.length ? `<div class="tags">${allTags.map(t => tagChip(t, t === view.tag)).join('')}${view.tag ? `<button class="tag clr" data-act="tagfilter" data-id="">× Filter</button>` : ''}</div>` : ''}</div>
@@ -152,7 +165,7 @@ function drawPipelines() {
 }
 function jobForm(j = {}) {
   const folders = [...new Set((pipeData?.jobs || []).map(x => x.folder).filter(Boolean))].sort();
-  return `<label>Ordner (optional, verschachtelt mit /)</label><input name="folder" list="dl-folders" value="${esc(j.folder || '')}" placeholder="team-a/backend">
+  return `<label>Workspace</label><select name="workspace">${wsOpts(j.workspace || WS)}</select><label>Ordner (optional, verschachtelt mit /)</label><input name="folder" list="dl-folders" value="${esc(j.folder || '')}" placeholder="team-a/backend">
     <datalist id="dl-folders">${folders.map(f => `<option value="${esc(f)}">`).join('')}</datalist>
     <label>Tags (Komma-getrennt)</label><input name="tags" value="${esc((j.tags || []).join(', '))}" placeholder="java, nomad, demo">`;
 }
@@ -172,13 +185,43 @@ function editJob(id) {
 }
 
 // ---------- Runs ----------
+function triggerParams(id) {
+  const j = pipeData?.jobs.find(x => x.id === id);
+  drawer(`<h1>${esc(j?.name || 'Pipeline')} starten</h1><p class="sub">Eine Zeile je Parameter <code>name=wert</code>, in der Pipeline als <code>ctx.params</code>. Für die Entscheidungsmatrix: issue_type, severity, points, warning, gobd, flag, risk, tests, stage.</p>
+    <label>Parameter</label><textarea name="params" rows="7" placeholder="issue_type=bug&#10;severity=cosmetic&#10;points=1"></textarea>`, async d => {
+    const params = Object.fromEntries(d.params.split('\n').map(l => l.trim()).filter(l => l.includes('=')).map(l => [l.slice(0, l.indexOf('=')).trim(), l.slice(l.indexOf('=') + 1).trim()]));
+    const r = await api(`/jobs/${id}/trigger`, { method: 'POST', body: { params } }); location.hash = `#/runs/${r.id}`;
+  });
+}
+
+// ---------- Workspaces ----------
+async function loadWs() { WSLIST = await api('/workspaces'); if (WS && !WSLIST.some(w => w.name === WS)) { WS = ''; localStorage.setItem('cicd.ws', ''); } }
+async function viewWs() {
+  shell('#/ws', '<div class="empty">lädt …</div>');
+  await loadWs();
+  shell('#/ws', `<div class="head"><h1>Workspaces</h1><span class="sub">je App oder Microservice-Verbund: eigene Pipelines, Secrets und Nomad-Cluster</span><span class="sp"></span><button class="btn pri" data-act="newws">+ Workspace</button></div>
+    <div class="grid g2">${WSLIST.map(w => {
+      const bad = w.jobs.filter(j => j.last?.status === 'failed').length, ok = w.jobs.filter(j => j.last?.status === 'success').length;
+      return `<div class="card pipe${w.name === WS ? ' cur' : ''}"><div class="top"><span class="name">${esc(w.title || w.name)}</span><span class="sub mono">${esc(w.name)}</span>
+        ${w.running ? `<span class="st running">${w.running} aktiv</span>` : bad ? `<span class="st failed">${bad} rot</span>` : ok ? '<span class="st success">grün</span>' : '<span class="st pending">ruhig</span>'}</div>
+        <div class="wsjobs">${w.jobs.map(j => `<a href="${j.last ? `#/runs/${j.last.id}` : '#/'}" class="wj" title="${esc(ST[j.last?.status] || 'noch nie')}"><i style="--c:${COL[j.last?.status] || 'var(--dim)'}"></i>${esc(j.name)}${j.last?.meta?.route ? ` <span class="sub">${esc(ROUTE[j.last.meta.route] || j.last.meta.route)}</span>` : ''}</a>`).join('') || '<span class="sub">keine Pipelines</span>'}</div>
+        <div class="meta"><span>${w.jobs.length} Pipelines</span><span>${w.secrets} eigene Secrets</span><span>${w.clusters} Cluster</span></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm pri" data-act="pickws" data-id="${esc(w.name)}">Öffnen</button><button class="btn sm ghost" data-act="editws" data-id="${esc(w.name)}">Umbenennen</button>${w.name !== 'default' && !w.jobs.length ? `<button class="btn sm ghost danger" data-act="delws" data-id="${esc(w.name)}">Löschen</button>` : ''}</div></div>`;
+    }).join('')}</div>`);
+}
+function editWs(w) {
+  drawer(`<h1>${w ? 'Workspace umbenennen' : 'Workspace anlegen'}</h1><label>Kennung (a-z, 0-9, _-; bleibt fest)</label><input name="name" required pattern="[a-z0-9][a-z0-9_\-]{0,31}" value="${esc(w?.name || '')}" ${w ? 'readonly' : ''} placeholder="shop">
+    <label>Titel</label><input name="title" value="${esc(w?.title || '')}" placeholder="Webshop (Microservices)">`, async d => { await api(`/workspaces/${d.name}`, { method: 'PUT', body: { title: d.title } }); await loadWs(); toast('gespeichert'); route(); });
+}
+
+// ---------- Runs ----------
 async function viewRuns() {
   shell('#/runs', '<div class="head"><h1>Runs</h1></div><div class="empty">lädt …</div>');
-  const runs = await api('/runs?limit=100');
+  const runs = await api('/runs?limit=100' + wsq('&'));
   document.getElementById('main').innerHTML = `<div class="head"><h1>Runs</h1><span class="sub">die letzten ${runs.length}</span></div>
     <div class="card" style="padding:4px 8px">${runs.length ? `<table class="runs"><thead><tr><th>Status</th><th>Pipeline</th><th>#</th><th>Quelle</th><th>Commit</th><th>Dauer</th><th>Gestartet</th></tr></thead><tbody>
     ${runs.map(r => `<tr class="click" data-go="#/runs/${r.id}"><td>${st(r.status)}</td><td><b>${esc(r.pipeline)}</b></td><td>${r.number}</td>
-      <td>${esc(r.source)}${r.agent ? ` · <span class="sub">${esc(r.agent)}</span>` : r.meta.host ? ` · <span class="sub">${esc(r.meta.host)}</span>` : ''}</td>
+      <td>${esc(r.source)}${r.meta.route ? ` · <b>${esc(ROUTE[r.meta.route] || r.meta.route)}</b>` : ''}${r.agent ? ` · <span class="sub">${esc(r.agent)}</span>` : r.meta.host ? ` · <span class="sub">${esc(r.meta.host)}</span>` : ''}</td>
       <td class="mono">${esc(r.meta.commit || '')} <span class="sub">${esc((r.meta.message || '').slice(0, 50))}</span></td>
       <td>${r.finished && r.started ? dur(r.finished - r.started) : '–'}</td><td>${ago(r.created)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Noch keine Runs.</div>'}</div>`;
 }
@@ -192,10 +235,11 @@ async function viewRun(id) {
 }
 async function refreshRun() {
   const id = RUN.id;
-  const [run, evs] = await Promise.all([api(`/runs/${id}`), api(`/runs/${id}/events?after=${RUN.after}`)]);
+  const [run, evs, appr, kids] = await Promise.all([api(`/runs/${id}`), api(`/runs/${id}/events?after=${RUN.after}`), api(`/runs/${id}/approvals`), api(`/runs?parent=${id}`)]);
   if (RUN.id !== id) return;
+  RUN.appr = appr; RUN.kids = kids;
   RUN.events.push(...evs); if (evs.length) RUN.after = evs.at(-1).seq;
-  const done = ['success', 'failed', 'cancelled'].includes(run.status);
+  const done = ['success', 'failed', 'cancelled'].includes(run.status) && !kids.some(k => !['success', 'failed', 'cancelled'].includes(k.status));
   if (done && !evs.length && document.getElementById('log')) { clearInterval(timer); return; }
   drawRun(run);
   if (done) clearInterval(timer);
@@ -230,7 +274,9 @@ function drawRun(run) {
     <div class="row" style="margin-top:8px"><h1>${esc(theme.title || run.pipeline)} <span class="sub">#${run.number}</span></h1>${st(run.status)}<span class="sp" style="flex:1"></span>
     ${run.status === 'queued' ? `<button class="btn sm danger" data-act="cancel" data-id="${run.id}">Abbrechen</button>` : ''}
     ${run.job ? `<button class="btn sm pri" data-act="trigger" data-id="${run.job}">↻ Erneut starten</button>` : ''}</div>
-    <div class="meta" style="margin-top:8px"><span>⏱ ${runtime}</span><span>${esc(run.source)}${run.agent ? ' · ' + esc(run.agent) : ''}</span>${m.host ? `<span>🖥 ${esc(m.host)}</span>` : ''}${m.branch ? `<span>⎇ ${esc(m.branch)}</span>` : ''}${m.commit ? `<span class="mono">${esc(m.commit)} ${esc(m.message || '')}</span>` : ''}<span>von ${esc(m.by || '?')}</span><span>${ago(run.created)}</span></div></div>
+    <div class="meta" style="margin-top:8px"><span>⏱ ${runtime}</span><span>${esc(run.source)}${run.agent ? ' · ' + esc(run.agent) : ''}</span>${m.host ? `<span>🖥 ${esc(m.host)}</span>` : ''}${m.branch ? `<span>⎇ ${esc(m.branch)}</span>` : ''}${m.commit ? `<span class="mono">${esc(m.commit)} ${esc(m.message || '')}</span>` : ''}<span>von ${esc(m.by || '?')}</span><span>${ago(run.created)}</span>${m.route ? `<span>Weg: <b>${esc(ROUTE[m.route] || m.route)}</b></span>` : ''}${m.parent ? `<span>↖ <a href="#/runs/${esc(m.parent)}">Release-Run</a></span>` : ''}${m.params && Object.keys(m.params).length ? `<span class="mono">${esc(Object.entries(m.params).map(([k, v]) => k + '=' + v).join(' '))}</span>` : ''}</div></div>
+    ${(RUN.appr || []).filter(a => a.status === 'pending').map(a => `<div class="card approval"><b>⏸ ${esc(a.step)}</b> wartet auf Freigabe: ${esc(a.message)} <span class="sp" style="flex:1"></span><button class="btn sm pri" data-act="approve" data-id="${run.id}" data-step="${esc(a.step)}">✓ Freigeben</button> <button class="btn sm danger" data-act="reject" data-id="${run.id}" data-step="${esc(a.step)}">Ablehnen</button></div>`).join('')}
+    ${RUN.kids?.length ? `<div class="card" style="margin-bottom:16px"><h2>Ausgelöste Pipelines</h2><table class="runs"><tbody>${RUN.kids.map(k => `<tr class="click" data-go="#/runs/${k.id}"><td>${st(k.status)}</td><td><b>${esc(k.pipeline)}</b> #${k.number}</td><td class="mono">${esc(Object.entries(k.meta.params || {}).map(([a, b]) => a + '=' + b).join(' '))}</td><td>${k.finished && k.started ? dur(k.finished - k.started) : '–'}</td></tr>`).join('')}</tbody></table></div>` : ''}
     <div class="card" style="margin-bottom:16px"><h2>Ablauf</h2><div class="graph">${graph || '<span class="sub">Steps erscheinen, sobald ein Agent den Run übernimmt …</span>'}</div></div>
     <div class="split"><div><div class="tabs"><button data-step="" class="${RUN.step ? '' : 'on'}">Alle Steps</button>${run.steps.map(s => `<button data-step="${esc(s.name)}" class="${RUN.step === s.name ? 'on' : ''}">${esc(s.name)}</button>`).join('')}</div>
       <div class="log" id="log">${lines || '<div class="l"><span></span><span></span><span class="ev">noch keine Ausgabe</span></div>'}</div></div>
@@ -259,14 +305,20 @@ function widget(w) {
 // ---------- Secrets ----------
 async function viewSecrets() {
   shell('#/secrets', '<div class="empty">lädt …</div>');
-  const rows = await api('/secrets');
+  const all = await api('/secrets');
+  const rows = all.filter(r => !r.name.includes('/') || (WS ? r.name.startsWith(WS + '/') : true))
+    .map(r => ({ ...r, ws: r.name.includes('/') ? r.name.split('/')[0] : '', short: r.name.split('/').pop() }))
+    .sort((a, b) => a.short.localeCompare(b.short) || a.ws.localeCompare(b.ws));
+  const shadowed = r => !r.ws && rows.some(x => x.ws && x.short === r.short);
   document.getElementById('main').innerHTML = `<div class="head"><h1>Secrets</h1><span class="sub">Werte sind hier nie lesbar, nur Runner mit Token holen sie ab: <code>ctx.secret("NAME")</code></span><span class="sp"></span><button class="btn pri" data-act="newsecret">+ Secret</button></div>
-    <div class="card" style="padding:4px 8px">${rows.length ? `<table><thead><tr><th>Name</th><th>Geändert</th><th>von</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td class="mono">${esc(r.name)}</td><td>${ago(r.updated)}</td><td>${esc(r.updated_by)}</td>
+    <div class="card" style="padding:4px 8px">${rows.length ? `<table><thead><tr><th>Name</th><th>Gültig für</th><th>Geändert</th><th>von</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td class="mono">${esc(r.short)}</td><td>${r.ws ? `<span class="tag on">${esc(r.ws)}</span>` : '<span class="sub">global</span>'}${shadowed(r) ? ' <span class="sub">(im Workspace überschrieben)</span>' : ''}</td><td>${ago(r.updated)}</td><td>${esc(r.updated_by)}</td>
       <td style="text-align:right"><button class="btn sm ghost" data-act="editsecret" data-id="${esc(r.name)}">Ersetzen</button> <button class="btn sm ghost danger" data-act="delsecret" data-id="${esc(r.name)}">Löschen</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Noch keine Secrets.</div>'}</div>`;
 }
 function editSecret(name) {
-  drawer(`<h1>${name ? 'Secret ersetzen' : 'Secret anlegen'}</h1><label>Name (A-Z, 0-9, _)</label><input name="name" required pattern="[A-Za-z0-9_]+" value="${esc(name || '')}" ${name ? 'readonly' : ''}>
-    <label>Wert</label><textarea name="value" rows="4" required autocomplete="off"></textarea>`, async d => { await api(`/secrets/${encodeURIComponent(d.name)}`, { method: 'PUT', body: { value: d.value } }); toast('gespeichert'); route(); });
+  const [ws, short] = name?.includes('/') ? name.split('/') : ['', name || ''];
+  drawer(`<h1>${name ? 'Secret ersetzen' : 'Secret anlegen'}</h1><label>Name (A-Z, 0-9, _)</label><input name="name" required pattern="[A-Za-z0-9_]+" value="${esc(short)}" ${name ? 'readonly' : ''}>
+    <label>Gültig für (Workspace-Secret geht vor dem globalen)</label><select name="ws" ${name ? 'disabled' : ''}><option value="">global</option>${WSLIST.map(w => `<option value="${esc(w.name)}" ${w.name === (name ? ws : WS) ? 'selected' : ''}>${esc(w.title || w.name)}</option>`).join('')}</select>
+    <label>Wert</label><textarea name="value" rows="4" required autocomplete="off"></textarea>`, async d => { const sc = name ? ws : d.ws; await api(`/secrets/${sc ? sc + '/' : ''}${encodeURIComponent(d.name)}`, { method: 'PUT', body: { value: d.value } }); toast('gespeichert'); route(); });
 }
 
 // ---------- Agents & Tokens ----------
@@ -393,10 +445,10 @@ function clusterCard(c, now) {
   const s = c.status, age = c.reported ? now - c.reported : null, stale = age == null || age > 60;
   const ci = Object.fromEntries(c.deploys.map(d => [`${d.namespace}/${d.job}`, d]));
   const jobs = s?.jobs || [];
-  const head = `<div class="row" style="gap:10px;flex-wrap:wrap"><h2 style="margin:0">⬡ ${esc(c.name)}</h2>
+  const head = `<div class="row" style="gap:10px;flex-wrap:wrap"><h2 style="margin:0">⬡ ${esc(c.name)}</h2>${!WS && c.workspace ? `<span class="tag">${esc(c.workspace)}</span>` : ''}
     ${!c.reported ? '<span class="st pending">noch kein Bericht</span>' : !s.ok ? `<span class="st failed">Abfrage fehlgeschlagen</span>` : stale ? `<span class="st allowed_failure">veraltet</span>` : '<span class="st running">live</span>'}
     <span class="sub">${c.reported ? `Stand ${ago(c.reported)} · ${esc(c.reporter)}` : ''} · Secrets <code>${esc(c.addr_secret)}</code>${c.token_secret ? ` / <code>${esc(c.token_secret)}</code>` : ' · ohne ACL-Token'}</span><span class="sp"></span>
-    <button class="btn sm ghost" data-act="editcluster" data-c="${esc(JSON.stringify({ name: c.name, addr_secret: c.addr_secret, token_secret: c.token_secret }))}">Bearbeiten</button>
+    <button class="btn sm ghost" data-act="editcluster" data-c="${esc(JSON.stringify({ name: c.name, addr_secret: c.addr_secret, token_secret: c.token_secret, workspace: c.workspace }))}">Bearbeiten</button>
     <button class="btn sm ghost danger" data-act="delcluster" data-id="${esc(c.name)}">Entfernen</button></div>`;
   const hint = !c.reported ? `<p class="sub">Ein Agent mit <code>python -m cicd agent --nomad</code> meldet den Zustand (er braucht Netzzugang zu Nomad und liest die beiden Secrets).</p>`
     : s && !s.ok ? `<p class="err" style="margin:8px 0 0">${esc(s.error)}</p>` : '';
@@ -414,7 +466,7 @@ function clusterCard(c, now) {
     ${nOther ? `<p class="sub" style="margin:6px 0 0">${nOther} weitere Jobs im Cluster (grau), nicht über cicd deployt.</p>` : ''}` : c.deploys.length && !c.reported ? `<table class="djobs"><tbody>${c.deploys.map(d => `<tr><td><b>${esc(d.job)}</b></td><td class="mono">${esc(d.image || '')}</td><td><a href="#/runs/${d.run}">${esc(d.pipeline)} #${d.number}</a> <span class="sub">${ago(d.t)}</span></td></tr>`).join('')}</tbody></table>` : ''}</div>`;
 }
 async function refreshDeploy() {
-  const v = await api('/deployments'), main = document.getElementById('main');
+  const v = await api('/deployments' + wsq()), main = document.getElementById('main');
   if (!main || location.hash !== '#/deploy') return;
   main.innerHTML = `<div class="head"><h1>Deployments</h1><span class="sub">Nomad-Cluster live (alle 5 s), gebaute Images</span><span class="sp"></span><button class="btn" data-act="newcluster">+ Cluster</button></div>
     <div class="stack">${v.clusters.map(c => clusterCard(c, v.now)).join('') || `<div class="card empty">Noch kein Cluster. Er entsteht beim ersten <code>kit.nomad_deploy(ctx, …, cluster="prod")</code> oder über „+ Cluster“.</div>`}
@@ -424,6 +476,7 @@ async function refreshDeploy() {
 }
 function editCluster(c) {
   drawer(`<h1>${c ? 'Cluster bearbeiten' : 'Nomad-Cluster anlegen'}</h1><label>Name (wie <code>cluster=</code> in der Pipeline)</label><input name="name" required pattern="[A-Za-z0-9_.\-]+" value="${esc(c?.name || '')}" ${c ? 'readonly' : ''}>
+    <label>Workspace (Secrets werden dort zuerst gesucht)</label><select name="workspace">${wsOpts(c?.workspace || WS)}</select>
     <label>Secret mit der Adresse (z. B. https://nomad.example:4646)</label><input name="addr_secret" required pattern="[A-Za-z0-9_]+" value="${esc(c?.addr_secret || 'NOMAD_ADDR')}">
     <label>Secret mit dem ACL-Token (nur Lesen reicht; leer = Nomad ohne ACLs)</label><input name="token_secret" pattern="[A-Za-z0-9_]*" value="${esc(c ? c.token_secret : 'NOMAD_TOKEN')}">`,
     async d => { await api(`/clusters/${encodeURIComponent(d.name)}`, { method: 'PUT', body: d }); toast('gespeichert'); route(); });
@@ -437,6 +490,7 @@ async function route() {
     const m = h.match(/^#\/runs\/([a-f0-9]{12})$/);
     if (m) return await viewRun(m[1]);
     if (h === '#/runs') return await viewRuns();
+    if (h === '#/ws') return await viewWs();
     if (h === '#/deploy') return await viewDeploy();
     if (h === '#/secrets') return await viewSecrets();
     if (h === '#/agents') return await viewAgents();
@@ -446,6 +500,7 @@ async function route() {
 }
 async function boot() {
   try { me = (await api('/whoami')).name; } catch { return; }
+  await loadWs();
   route();
 }
 window.addEventListener('hashchange', route);

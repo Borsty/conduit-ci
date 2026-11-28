@@ -58,6 +58,9 @@ CREATE TABLE IF NOT EXISTS deployments (id INTEGER PRIMARY KEY AUTOINCREMENT, ru
   step TEXT, cluster TEXT, namespace TEXT, job TEXT, image TEXT, t REAL);
 CREATE TABLE IF NOT EXISTS clusters (name TEXT PRIMARY KEY, addr_secret TEXT, token_secret TEXT,
   status TEXT, reported REAL, reporter TEXT);
+CREATE TABLE IF NOT EXISTS workspaces (name TEXT PRIMARY KEY, title TEXT, created REAL);
+CREATE TABLE IF NOT EXISTS approvals (run TEXT, step TEXT, status TEXT, message TEXT, asked REAL, decided REAL, by TEXT,
+  PRIMARY KEY (run, step));
 """
 
 _local = threading.local()
@@ -149,7 +152,40 @@ def init_db():
         for col, typ in (("folder", "TEXT DEFAULT ''"), ("tags", "TEXT DEFAULT '[]'")):   # Migration ab 2026-11-28
             if col not in cols:
                 db().execute(f"ALTER TABLE jobs ADD COLUMN {col} {typ}")
+        for t in ("jobs", "runs", "clusters"):   # Workspaces, Migration ab 2026-11-28
+            if "workspace" not in {r[1] for r in db().execute(f"PRAGMA table_info({t})")}:
+                db().execute(f"ALTER TABLE {t} ADD COLUMN workspace TEXT DEFAULT 'default'")
+        db().execute("INSERT OR IGNORE INTO workspaces VALUES ('default', 'Standard', ?)", (time.time(),))
         db().commit()
+
+
+def clean_ws(v) -> str:
+    """Workspace muss existieren; leer → default."""
+    w = str(v or "default").strip()
+    if not db().execute("SELECT 1 FROM workspaces WHERE name=?", (w,)).fetchone():
+        raise ValueError(f"Workspace {w!r} gibt es nicht")
+    return w
+
+
+def ws_of_pipeline(pl: str) -> str:
+    r = db().execute("SELECT workspace FROM jobs WHERE name=?", (pl,)).fetchone()
+    return r["workspace"] if r and r["workspace"] else "default"
+
+
+def secret_value(sname: str, ws: str | None):
+    """Workspace-Secret (gespeichert als ``ws/NAME``) vor globalem ``NAME``."""
+    for key in ([f"{ws}/{sname}"] if ws else []) + [sname]:
+        r = db().execute("SELECT value FROM secrets WHERE name=?", (key,)).fetchone()
+        if r:
+            return dec(key, r["value"])
+    raise KeyError(sname)
+
+
+def new_run(job, pipeline, source, meta, ws, steps="[]") -> str:
+    rid = uuid.uuid4().hex[:12]
+    write("INSERT INTO runs (id,job,pipeline,status,source,steps,meta,created,number,workspace) VALUES (?,?,?,?,?,?,?,?,?,?)",
+          (rid, job, pipeline, "queued", source, steps, json.dumps(meta), time.time(), next_number(pipeline), ws))
+    return rid
 
 
 def clean_folder(v) -> str:
@@ -219,7 +255,9 @@ def apply_events(run_id: str, events: list[dict]):
         raise KeyError(run_id)
     steps = {s["name"]: s for s in json.loads(r["steps"] or "[]")}
     status, started, finished = r["status"], r["started"], r["finished"]
-    rows, arts, deps, clus = [], [], [], []
+    route = None
+    rows, arts, deps, clus, appr = [], [], [], [], []
+    ws = r["workspace"] or "default"
     for ev in events[:5000]:
         kind = str(ev.get("kind", ""))[:32]
         t = float(ev.get("t", time.time()))
@@ -242,7 +280,12 @@ def apply_events(run_id: str, events: list[dict]):
             c = str(ev.get("cluster") or "default")[:64]
             deps.append((run_id, r["pipeline"], r["number"], str(step)[:64], c, str(ev.get("namespace") or "default")[:64],
                          str(ev.get("job", ""))[:200], str(ev.get("image") or "")[:300], t))
-            clus.append((c, str(ev.get("addr_secret") or "NOMAD_ADDR")[:64], str(ev.get("token_secret", "NOMAD_TOKEN") or "")[:64]))   # "" = ohne ACLs
+            clus.append((c, str(ev.get("addr_secret") or "NOMAD_ADDR")[:64], str(ev.get("token_secret", "NOMAD_TOKEN") or "")[:64], ws))   # "" = ohne ACLs
+        elif kind == "approval" and step in steps:
+            appr.append((run_id, str(step)[:64], str(ev.get("message") or "")[:500], t))
+            steps[step]["status"] = "waiting"
+        elif kind == "route":
+            route = str(ev.get("path") or "")[:20]
         rows.append((run_id, t, kind, str(step)[:64] if step else None, json.dumps(ev, ensure_ascii=False)[:20000]))
     with _lock:
         db().executemany("INSERT INTO events (run,t,kind,step,data) VALUES (?,?,?,?,?)", rows)
@@ -250,38 +293,46 @@ def apply_events(run_id: str, events: list[dict]):
         db().executemany("INSERT INTO deployments (run,pipeline,number,step,cluster,namespace,job,image,t) "
                          "VALUES (?,?,?,?,?,?,?,?,?)", deps)
         # Cluster werden beim ersten Deploy angelegt; Secret-Namen folgen dem letzten Deploy
-        db().executemany("INSERT INTO clusters (name,addr_secret,token_secret) VALUES (?,?,?) ON CONFLICT(name) DO UPDATE "
+        db().executemany("INSERT INTO clusters (name,addr_secret,token_secret,workspace) VALUES (?,?,?,?) ON CONFLICT(name) DO UPDATE "
                          "SET addr_secret=excluded.addr_secret, token_secret=excluded.token_secret", clus)
+        db().executemany("INSERT OR IGNORE INTO approvals (run,step,status,message,asked) VALUES (?,?,'pending',?,?)", appr)
+        if status in ("success", "failed", "cancelled"):   # offene Freigaben verfallen mit dem Run
+            db().execute("UPDATE approvals SET status='expired' WHERE run=? AND status='pending'", (run_id,))
+        if route:   # Weg aus der Entscheidungsmatrix (kit.route)
+            db().execute("UPDATE runs SET meta=json_set(COALESCE(meta,'{}'),'$.route',?) WHERE id=?", (route, run_id))
         db().execute("UPDATE runs SET status=?, started=?, finished=?, steps=? WHERE id=?",
                      (status, started, finished, json.dumps(list(steps.values())), run_id))
         db().commit()
 
 
-def monitor_data() -> dict:
+def monitor_data(ws=None) -> dict:
     """Pro markierter Pipeline: letzter Run (mit Steps), Verlauf, typische Dauer. Keine Logs, keine Secrets."""
     out = []
     for (pl,) in db().execute("SELECT pipeline FROM monitor ORDER BY pipeline").fetchall():
+        if ws and ws_of_pipeline(pl) != ws:
+            continue
         rows = [run_row(r) for r in db().execute("SELECT * FROM runs WHERE pipeline=? ORDER BY created DESC LIMIT 12", (pl,))]
         durs = sorted(r["finished"] - r["started"] for r in rows if r["status"] == "success" and r["started"] and r["finished"])
         last = rows[0] if rows else None
         if last:
             last = {k: last[k] for k in ("id", "number", "status", "created", "started", "finished", "steps", "source")} | {
-                "meta": {k: last["meta"].get(k, "") for k in ("branch", "commit", "message", "by")}}
+                "meta": {k: last["meta"].get(k, "") for k in ("branch", "commit", "message", "by", "route", "parent")}}
         out.append({"pipeline": pl, "last": last, "history": [r["status"] for r in rows],
                     "typical": durs[len(durs) // 2] if durs else None})
     return {"now": time.time(), "pipelines": out}
 
 
-def deploy_view() -> dict:
+def deploy_view(ws=None) -> dict:
     """Gebaute Images (letzte 50) und pro Nomad-Cluster: zuletzt gemeldeter Live-Zustand + letzte CI-Deploys je Job."""
-    arts = [dict(r) for r in db().execute("SELECT * FROM artifacts ORDER BY t DESC LIMIT 50")]
+    arts = [dict(r) for r in db().execute("SELECT a.* FROM artifacts a JOIN runs r ON r.id=a.run WHERE ?='' OR r.workspace=? "
+                                          "ORDER BY a.t DESC LIMIT 50", (ws or "", ws or ""))]
     clusters = []
-    for c in db().execute("SELECT * FROM clusters ORDER BY name"):
+    for c in db().execute("SELECT * FROM clusters WHERE ?='' OR workspace=? ORDER BY name", (ws or "", ws or "")):
         last = {}
         for d in db().execute("SELECT * FROM deployments WHERE cluster=? ORDER BY t DESC LIMIT 200", (c["name"],)):
             last.setdefault(f'{d["namespace"]}/{d["job"]}', dict(d))
         clusters.append({"name": c["name"], "addr_secret": c["addr_secret"], "token_secret": c["token_secret"],
-                         "reported": c["reported"], "reporter": c["reporter"],
+                         "reported": c["reported"], "reporter": c["reporter"], "workspace": c["workspace"],
                          "status": json.loads(c["status"]) if c["status"] else None, "deploys": list(last.values())})
     return {"now": time.time(), "artifacts": arts, "clusters": clusters}
 
@@ -418,7 +469,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.logout()
 
         if p == "/monitor" and m == "GET" and (self.cookie_session() or self.monitor_key_ok()):
-            return self.send(200, monitor_data())
+            return self.send(200, monitor_data(q.get("ws")))
 
         who = self.auth()
         if not who:
@@ -429,25 +480,69 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/whoami":
             return self.send(200, {"kind": kind, "name": name})
 
+        # --- Workspaces ---
+        if p == "/workspaces" and m == "GET":
+            out = []
+            for w in db().execute("SELECT * FROM workspaces ORDER BY name='default' DESC, name"):
+                jobs = []
+                for j in db().execute("SELECT id, name, tags FROM jobs WHERE workspace=? ORDER BY name", (w["name"],)):
+                    last = db().execute("SELECT id, status, number, created, meta FROM runs WHERE job=? ORDER BY created DESC LIMIT 1",
+                                        (j["id"],)).fetchone()
+                    jobs.append({"id": j["id"], "name": j["name"], "tags": json.loads(j["tags"] or "[]"),
+                                 "last": ({**dict(last), "meta": json.loads(last["meta"] or "{}")} if last else None)})
+                n = lambda sql: db().execute(sql, (w["name"],)).fetchone()[0]
+                out.append({**dict(w), "jobs": jobs,
+                            "clusters": n("SELECT COUNT(*) FROM clusters WHERE workspace=?"),
+                            "secrets": db().execute("SELECT COUNT(*) FROM secrets WHERE name LIKE ?", (w["name"] + "/%",)).fetchone()[0],
+                            "running": n("SELECT COUNT(*) FROM runs WHERE workspace=? AND status IN ('queued','starting','running')")})
+            return self.send(200, out)
+        mw = re.fullmatch(r"/workspaces/([a-z0-9][a-z0-9_-]{0,31})", p)
+        if mw and user_only and m == "PUT":
+            title = str(self.body().get("title") or mw.group(1))[:80]
+            write("INSERT INTO workspaces VALUES (?,?,?) ON CONFLICT(name) DO UPDATE SET title=excluded.title",
+                  (mw.group(1), title, time.time()))
+            return self.send(204)
+        if mw and user_only and m == "DELETE":
+            w = mw.group(1)
+            if w == "default" or db().execute("SELECT 1 FROM jobs WHERE workspace=?", (w,)).fetchone():
+                raise ValueError("Nur leere Workspaces (ohne Pipelines) lassen sich löschen; default nie")
+            write("DELETE FROM workspaces WHERE name=?", (w,))
+            write("DELETE FROM secrets WHERE name LIKE ?", (w + "/%",))
+            write("UPDATE clusters SET workspace='default' WHERE workspace=?", (w,))
+            return self.send(204)
+
         # --- Runs ---
         if p == "/runs" and m == "GET":
-            sql, args = "SELECT * FROM runs", []
+            sql, conds, args = "SELECT * FROM runs", [], []
             if q.get("pipeline"):
-                sql, args = sql + " WHERE pipeline=?", [q["pipeline"]]
+                conds, args = conds + ["pipeline=?"], args + [q["pipeline"]]
+            if q.get("ws"):
+                conds, args = conds + ["workspace=?"], args + [q["ws"]]
+            if q.get("parent"):
+                conds, args = conds + ["json_extract(meta,'$.parent')=?"], args + [q["parent"]]
+            if conds:
+                sql += " WHERE " + " AND ".join(conds)
             rows = db().execute(sql + " ORDER BY created DESC LIMIT ?", (*args, min(int(q.get("limit", 50)), 200))).fetchall()
             return self.send(200, [run_row(r) for r in rows])
         if p == "/runs" and m == "POST":   # lokaler Runner meldet einen Run an
             b = self.body()
             pl = str(b.get("pipeline", "unbenannt"))[:64]
-            rid = uuid.uuid4().hex[:12]
             steps = [{"name": s["name"], "needs": s.get("needs", []), "after": s.get("after", []), "image": s.get("image"), "status": "pending"}
                      for s in b.get("steps", [])][:100]
             meta = {**{k: str(v)[:200] for k, v in (b.get("meta") or {}).items()}, "by": name}
-            write("INSERT INTO runs (id,job,pipeline,status,source,steps,meta,created,number) VALUES (?,?,?,?,?,?,?,?,?)",
-                  (rid, None, pl, "queued", "lokal" if kind == "token" else "ui", json.dumps(steps), json.dumps(meta),
-                   time.time(), next_number(pl)))
+            rid = new_run(None, pl, "lokal" if kind == "token" else "ui", meta, ws_of_pipeline(pl), json.dumps(steps))
             return self.send(201, {"id": rid})
-        mt = re.fullmatch(r"/runs/([a-f0-9]{12})(/events|/cancel)?", p)
+        if p == "/trigger" and m == "POST":   # Release-Pipelines: ctx.trigger("dienst", params=…)
+            b = self.body()
+            j = db().execute("SELECT * FROM jobs WHERE name=?", (str(b.get("job", "")),)).fetchone()
+            if not j:
+                raise KeyError(b.get("job"))
+            params = {str(k)[:64]: str(v)[:500] for k, v in (b.get("params") or {}).items()}
+            meta = {"by": name, "ref": j["ref"], "params": params}
+            if re.fullmatch(r"[a-f0-9]{12}", str(b.get("parent", ""))):
+                meta["parent"] = b["parent"]
+            return self.send(201, {"id": new_run(j["id"], j["name"], "release" if meta.get("parent") else kind, meta, j["workspace"])})
+        mt = re.fullmatch(r"/runs/([a-f0-9]{12})(/events|/cancel|/approvals|/approvals/[A-Za-z0-9_.-]{1,64})?", p)
         if mt:
             rid, sub = mt.groups()
             if sub is None and m == "GET":
@@ -470,13 +565,36 @@ class Handler(BaseHTTPRequestHandler):
                     write("UPDATE runs SET steps=?, meta=? WHERE id=?", (json.dumps(steps), json.dumps(meta), rid))
                 apply_events(rid, b.get("events", []))
                 return self.send(204)
+            if sub == "/approvals" and m == "GET":
+                return self.send(200, [dict(a) for a in db().execute("SELECT * FROM approvals WHERE run=?", (rid,))])
+            if sub and sub.startswith("/approvals/"):
+                step = sub[11:]
+                a = db().execute("SELECT * FROM approvals WHERE run=? AND step=?", (rid, step)).fetchone()
+                if not a:
+                    raise KeyError(step)
+                if m == "GET":
+                    return self.send(200, dict(a))
+                if m == "POST" and user_only:   # Knopfdruck: nur Menschen geben frei, Tokens nie
+                    ok = bool(self.body().get("ok"))
+                    cur = write("UPDATE approvals SET status=?, decided=?, by=? WHERE run=? AND step=? AND status='pending'",
+                                ("approved" if ok else "rejected", time.time(), name, rid, step))
+                    if not cur.rowcount:
+                        raise ValueError("Freigabe ist nicht mehr offen")
+                    with _lock:   # Step zeigt wieder "running" statt "waiting"
+                        r = db().execute("SELECT steps FROM runs WHERE id=?", (rid,)).fetchone()
+                        st = [x | ({"status": "running"} if x["name"] == step and x.get("status") == "waiting" else {})
+                              for x in json.loads(r["steps"] or "[]")]
+                        db().execute("UPDATE runs SET steps=? WHERE id=?", (json.dumps(st), rid))
+                        db().commit()
+                    return self.send(204)
             if sub == "/cancel" and m == "POST" and user_only:
                 write("UPDATE runs SET status='cancelled', finished=? WHERE id=? AND status='queued'", (time.time(), rid))
                 return self.send(204)
 
         # --- Jobs (vom Server ausgelöste Pipelines) ---
         if p == "/jobs" and m == "GET":
-            jobs = [dict(r) for r in db().execute("SELECT * FROM jobs ORDER BY name")]
+            jobs = [dict(r) for r in db().execute("SELECT * FROM jobs WHERE ?='' OR workspace=? ORDER BY name",
+                                                  (q.get("ws", ""), q.get("ws", "")))]
             for j in jobs:
                 j["folder"], j["tags"] = j.get("folder") or "", json.loads(j.get("tags") or "[]")
                 last = db().execute("SELECT * FROM runs WHERE job=? ORDER BY created DESC LIMIT 1", (j["id"],)).fetchone()
@@ -488,9 +606,9 @@ class Handler(BaseHTTPRequestHandler):
             if not NAME_RE.match(jname) or not b.get("repo"):
                 raise ValueError("Name (A-Z, 0-9, _.-) und Repository nötig")
             jid = uuid.uuid4().hex[:12]
-            write("INSERT INTO jobs (id,name,repo,ref,file,created,folder,tags) VALUES (?,?,?,?,?,?,?,?)",
+            write("INSERT INTO jobs (id,name,repo,ref,file,created,folder,tags,workspace) VALUES (?,?,?,?,?,?,?,?,?)",
                   (jid, jname, str(b["repo"])[:500], str(b.get("ref") or "main")[:100], str(b.get("file") or "pipeline.py")[:200],
-                   time.time(), clean_folder(b.get("folder")), json.dumps(clean_tags(b.get("tags")))))
+                   time.time(), clean_folder(b.get("folder")), json.dumps(clean_tags(b.get("tags"))), clean_ws(b.get("workspace"))))
             return self.send(201, {"id": jid})
         mj = re.fullmatch(r"/jobs/([a-f0-9]{12})(/trigger)?", p)
         if mj and user_only:
@@ -499,11 +617,9 @@ class Handler(BaseHTTPRequestHandler):
             if not j:
                 raise KeyError(jid)
             if sub and m == "POST":
-                rid = uuid.uuid4().hex[:12]
-                write("INSERT INTO runs (id,job,pipeline,status,source,steps,meta,created,number) VALUES (?,?,?,?,?,?,?,?,?)",
-                      (rid, jid, j["name"], "queued", "ui", "[]", json.dumps({"by": name, "ref": j["ref"]}), time.time(),
-                       next_number(j["name"])))
-                return self.send(201, {"id": rid})
+                params = {str(k)[:64]: str(v)[:500] for k, v in (self.body().get("params") or {}).items()}
+                meta = {"by": name, "ref": j["ref"]} | ({"params": params} if params else {})
+                return self.send(201, {"id": new_run(jid, j["name"], "ui", meta, j["workspace"] or "default")})
             if not sub and m == "DELETE":
                 write("DELETE FROM jobs WHERE id=?", (jid,))
                 return self.send(204)
@@ -511,23 +627,26 @@ class Handler(BaseHTTPRequestHandler):
                 b = self.body()
                 if not str(b.get("repo", j["repo"])).strip():
                     raise ValueError("Repository nötig")
-                write("UPDATE jobs SET folder=?, tags=?, repo=?, ref=?, file=? WHERE id=?",
+                write("UPDATE jobs SET folder=?, tags=?, repo=?, ref=?, file=?, workspace=? WHERE id=?",
                       (clean_folder(b.get("folder", j["folder"])), json.dumps(clean_tags(b.get("tags", json.loads(j["tags"] or "[]")))),
-                       str(b.get("repo", j["repo"]))[:500], str(b.get("ref") or j["ref"])[:100], str(b.get("file") or j["file"])[:200], jid))
+                       str(b.get("repo", j["repo"]))[:500], str(b.get("ref") or j["ref"])[:100], str(b.get("file") or j["file"])[:200],
+                       clean_ws(b.get("workspace", j["workspace"])), jid))
+                write("UPDATE runs SET workspace=? WHERE job=?", (clean_ws(b.get("workspace", j["workspace"])), jid))
                 return self.send(204)
 
         # --- Agent ---
         if p == "/agent/claim" and m == "POST" and kind == "token":
             host = str(self.body().get("host", ""))[:64]
             with _lock:
-                r = db().execute("SELECT r.id, j.repo, j.ref, j.file FROM runs r JOIN jobs j ON j.id=r.job "
+                r = db().execute("SELECT r.id, r.meta, r.workspace, j.repo, j.ref, j.file FROM runs r JOIN jobs j ON j.id=r.job "
                                  "WHERE r.status='queued' ORDER BY r.created LIMIT 1").fetchone()
                 if not r:
                     db().commit()
                     return self.send(200, None)
                 db().execute("UPDATE runs SET status='starting', agent=? WHERE id=?", (f"{name}@{host}", r["id"]))
                 db().commit()
-            return self.send(200, {"run": r["id"], "repo": r["repo"], "ref": r["ref"], "file": r["file"]})
+            return self.send(200, {"run": r["id"], "repo": r["repo"], "ref": r["ref"], "file": r["file"], "workspace": r["workspace"],
+                                   "params": json.loads(r["meta"] or "{}").get("params") or {}})
         if p == "/agents" and m == "GET":
             rows = db().execute("SELECT name, created, last_used FROM tokens ORDER BY name").fetchall()
             return self.send(200, [dict(r) for r in rows])
@@ -561,10 +680,10 @@ class Handler(BaseHTTPRequestHandler):
 
         # --- Deployments / Nomad-Cluster ---
         if p == "/deployments" and m == "GET":
-            return self.send(200, deploy_view())
+            return self.send(200, deploy_view(q.get("ws")))
         if p == "/clusters" and m == "GET" and kind == "token":   # Auftrag für Agents mit --nomad
             out = []
-            for c in db().execute("SELECT name, addr_secret, token_secret FROM clusters ORDER BY name"):
+            for c in db().execute("SELECT name, addr_secret, token_secret, workspace FROM clusters ORDER BY name"):
                 jobs = sorted({(d["namespace"], d["job"]) for d in db().execute(
                     "SELECT DISTINCT namespace, job FROM deployments WHERE cluster=?", (c["name"],))})
                 out.append({**dict(c), "jobs": [{"namespace": n, "job": j} for n, j in jobs]})
@@ -577,9 +696,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(204)
         if mc and not mc.group(2) and m == "PUT" and user_only:   # Cluster von Hand anlegen/ändern
             b = self.body()
-            write("INSERT INTO clusters (name,addr_secret,token_secret) VALUES (?,?,?) ON CONFLICT(name) DO UPDATE "
-                  "SET addr_secret=excluded.addr_secret, token_secret=excluded.token_secret",
-                  (mc.group(1), str(b.get("addr_secret") or "NOMAD_ADDR")[:64], str(b.get("token_secret") or "")[:64]))
+            write("INSERT INTO clusters (name,addr_secret,token_secret,workspace) VALUES (?,?,?,?) ON CONFLICT(name) DO UPDATE "
+                  "SET addr_secret=excluded.addr_secret, token_secret=excluded.token_secret, workspace=excluded.workspace",
+                  (mc.group(1), str(b.get("addr_secret") or "NOMAD_ADDR")[:64], str(b.get("token_secret") or "")[:64],
+                   clean_ws(b.get("workspace"))))
             return self.send(204)
         if mc and not mc.group(2) and m == "DELETE" and user_only:
             write("DELETE FROM clusters WHERE name=?", (mc.group(1),))
@@ -590,14 +710,18 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/secrets" and m == "GET":
             rows = db().execute("SELECT name, updated, updated_by FROM secrets ORDER BY name").fetchall()
             return self.send(200, [dict(r) for r in rows])
-        ms = re.fullmatch(r"/secrets/([A-Za-z0-9_]{1,64})", p)
+        # /secrets/NAME global, /secrets/ws/NAME im Workspace (gespeichert als "ws/NAME")
+        ms = re.fullmatch(r"/secrets/(?:([a-z0-9][a-z0-9_-]{0,31})/)?([A-Za-z0-9_]{1,64})", p)
         if ms:
-            sname = ms.group(1)
             if m == "GET" and kind == "token":   # Klartext nur für Runner, nie für die UI
-                r = db().execute("SELECT value FROM secrets WHERE name=?", (sname,)).fetchone()
-                if not r:
-                    raise KeyError(sname)
-                return self.send(200, {"name": sname, "value": dec(sname, r["value"])})
+                ws = ms.group(1) or q.get("ws")
+                if not ws and q.get("run"):
+                    r = db().execute("SELECT workspace FROM runs WHERE id=?", (q["run"],)).fetchone()
+                    ws = r["workspace"] if r else None
+                return self.send(200, {"name": ms.group(2), "value": secret_value(ms.group(2), ws)})
+            if ms.group(1):
+                clean_ws(ms.group(1))
+            sname = f"{ms.group(1)}/{ms.group(2)}" if ms.group(1) else ms.group(2)
             if m == "PUT" and user_only:
                 v = self.body().get("value")
                 if not isinstance(v, str) or not v:
