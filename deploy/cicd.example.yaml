@@ -21,3 +21,4 @@ oidc:                                 # optional single sign-on (Keycloak or any
   allowed: []                         # CICD_OIDC_ALLOWED  groups/roles, one required; empty = every realm user
   label: Keycloak                     # CICD_OIDC_LABEL   login button text
   password_login: true                # CICD_OIDC_PASSWORD_LOGIN  false: SSO only
+  default_role: viewer                # CICD_OIDC_DEFAULT_ROLE  role on first SSO login: admin|dev|viewer

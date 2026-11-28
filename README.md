@@ -92,7 +92,7 @@ check out the repository, execute the pipeline and stream events back.
 ## Security notes
 
 - An agent with the Docker socket is **root on its host**. Run only pipelines you trust, ideally on a dedicated machine.
-- Every API token can read every secret (no scopes yet).
+- Users have a global role (admin, dev, viewer). Every API token can read every secret (no scopes yet).
 - Put the server behind HTTPS; cookies are `Secure` unless `insecure_cookie` is set.
 
 ## Naming

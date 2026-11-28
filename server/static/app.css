@@ -227,3 +227,10 @@ details.grp .dot::before { content: ""; width: 7px; height: 7px; border-radius: 
 details.grp > .grid { margin-bottom: 6px; }
 @media (max-width: 600px) { details.grp { margin-left: calc(var(--d, 0) * 8px); } .filters input[type=search] { width: 100%; } }
 @media (max-width: 900px) { .wssel { margin: 0 6px; max-width: 150px; } }
+
+/* Rollen: Server prüft, die UI blendet nur aus */
+body[data-role="viewer"] [data-act]:not([data-act="logout"]):not([data-act="mypw"]):not([data-act="pickws"]):not([data-act="groupby"]):not([data-act="tagfilter"]) { display: none !important; }
+body:not([data-role="admin"]) :is([data-act="newtoken"], [data-act="deltoken"], [data-act="monkey"], [data-act="delmonkey"], [data-act="newsecret"], [data-act="editsecret"], [data-act="delsecret"], [data-act="newws"], [data-act="editws"], [data-act="delws"]) { display: none !important; }
+.rolesel { background: var(--panel2); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
+.pill { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--panel2); color: var(--mute); }
+.pill.src-env { color: #f2b45a; } .pill.src-file { color: #7c8cff; }

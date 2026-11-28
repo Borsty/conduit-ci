@@ -2,7 +2,7 @@
 'use strict';
 const $app = document.getElementById('app');
 const API = 'api';
-let me = null, timer = null;
+let me = null, ROLE = null, timer = null;
 let WS = localStorage.getItem('cicd.ws') || '', WSLIST = [];   // '' = alle Workspaces
 const wsq = (pre = '?') => WS ? `${pre}ws=${encodeURIComponent(WS)}` : '';
 const wsOpts = cur => WSLIST.map(w => `<option value="${esc(w.name)}" ${w.name === (cur || 'default') ? 'selected' : ''}>${esc(w.title || w.name)}</option>`).join('');
@@ -61,11 +61,13 @@ async function renderLogin() {
 const NAV = [['#/ws', 'Workspaces', 'M3 7l9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4'], ['#/', 'Pipelines', 'M4 6h16M4 12h10M4 18h6'], ['#/runs', 'Runs', 'M5 4l14 8-14 8z'], ['#/deploy', 'Deployments', 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5'], ['#/secrets', 'Secrets', 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z'], ['#/agents', 'Agents & Tokens', 'M4 7h16v10H4zM8 21h8M12 17v4'], ['#/docs', 'Pipeline-Skript', 'M8 4H5v16h3M16 4h3v16h-3M10 9l-2 3 2 3M14 9l2 3-2 3']];
 const SHORT = { '#/ws': 'Spaces', '#/deploy': 'Deploy', '#/agents': 'Agents', '#/docs': 'Skript' };   // Beschriftung der Handy-Tableiste
 function shell(active, inner) {
+  const nav = ROLE === 'admin' ? [...NAV, ['#/admin', 'Admin', 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0-1.2-2.9H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 2.9-1.2V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z']] : NAV;
+  document.body.dataset.role = ROLE || '';
   const ic = d => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
   $app.innerHTML = `<div class="shell"><aside class="side"><div class="brand"><img src="favicon.svg" alt="">Conduit CI</div>
     <select id="wssel" class="wssel" aria-label="Workspace"><option value="">Alle Workspaces</option>${WSLIST.map(w => `<option value="${esc(w.name)}" ${w.name === WS ? 'selected' : ''}>${esc(w.title || w.name)}</option>`).join('')}</select>
-    <nav class="nav">${NAV.map(([h, t, d]) => `<a href="${h}" class="${active === h ? 'on' : ''}">${ic(d)}<span class="l">${t}</span><span class="s">${SHORT[h] || t}</span></a>`).join('')}<a href="monitor.html${WS ? '#ws=' + encodeURIComponent(WS) : ''}" target="_blank" rel="noopener">${ic('M3 5h18v12H3zM8 21h8M12 17v4M7 13l3-3 2 2 4-4')}<span class="l">Build-Monitor ↗</span><span class="s">Monitor</span></a></nav>
-    <div class="foot"><span>${esc(me)}</span><button class="btn sm ghost" data-act="logout">Abmelden</button></div></aside>
+    <nav class="nav">${nav.map(([h, t, d]) => `<a href="${h}" class="${active === h ? 'on' : ''}">${ic(d)}<span class="l">${t}</span><span class="s">${SHORT[h] || t}</span></a>`).join('')}<a href="monitor.html${WS ? '#ws=' + encodeURIComponent(WS) : ''}" target="_blank" rel="noopener">${ic('M3 5h18v12H3zM8 21h8M12 17v4M7 13l3-3 2 2 4-4')}<span class="l">Build-Monitor ↗</span><span class="s">Monitor</span></a></nav>
+    <div class="foot"><span title="Rolle ${esc(ROLE)}">${esc(me)} <span class="sub">· ${esc(ROLE)}</span></span>${me.startsWith('sso:') ? '' : '<button class="btn sm ghost" data-act="mypw">Passwort</button>'}<button class="btn sm ghost" data-act="logout">Abmelden</button></div></aside>
     <main id="main">${inner}</main></div>`;
   document.getElementById('wssel').addEventListener('change', e => { WS = e.target.value; localStorage.setItem('cicd.ws', WS); route(); });
 }
@@ -73,6 +75,10 @@ document.addEventListener('click', async e => {
   const a = e.target.closest('[data-act]'); if (!a) return;
   const act = a.dataset.act, id = a.dataset.id;
   try {
+    if (act === 'mypw') myPassword();
+    if (act === 'newuser') editUser();
+    if (act === 'pwuser') editUser(id, true);
+    if (act === 'deluser' && confirm(`Nutzer ${id} löschen? Seine Sessions enden sofort.`)) { await api(`/users/${encodeURIComponent(id)}`, { method: 'DELETE' }); toast('gelöscht'); route(); }
     if (act === 'logout') { await api('/logout', { method: 'POST' }); me = null; renderLogin(); }
     if (act === 'trigger') { const r = await api(`/jobs/${id}/trigger`, { method: 'POST' }); location.hash = `#/runs/${r.id}`; }
     if (act === 'triggerp') triggerParams(id);
@@ -500,6 +506,36 @@ function editCluster(c) {
     async d => { await api(`/clusters/${encodeURIComponent(d.name)}`, { method: 'PUT', body: d }); toast('gespeichert'); route(); });
 }
 
+// ---------- Admin ----------
+const ROLE_TXT = { admin: 'Admin: alles, inkl. Nutzer, Tokens, Secrets, Workspaces', dev: 'Entwickler: Pipelines starten, bearbeiten, freigeben', viewer: 'Nur lesen' };
+async function viewAdmin() {
+  shell('#/admin', '<div class="empty">lädt …</div>');
+  const [users, cfg] = await Promise.all([api('/users'), api('/config')]);
+  const src = { env: 'Umgebung', file: 'YAML', default: 'Standard' };
+  document.getElementById('main').innerHTML = `<div class="head"><h1>Admin</h1><span class="sp"></span><button class="btn pri" data-act="newuser">+ Nutzer</button></div>
+    <div class="card" style="padding:4px 8px;margin-bottom:16px"><h2 style="padding:10px 8px 0">Nutzer & Rollen</h2><table><thead><tr><th>Nutzer</th><th>Art</th><th>Rolle</th><th>Letzter Login</th><th></th></tr></thead><tbody>
+    ${users.map(u => `<tr><td><b>${esc(u.name)}</b>${u.name === me ? ' <span class="sub">(du)</span>' : ''}</td><td>${u.sso ? 'SSO' : 'lokal'}</td>
+      <td><select class="rolesel" data-user="${esc(u.name)}" title="${esc(ROLE_TXT[u.role] || '')}">${['admin', 'dev', 'viewer'].map(r => `<option ${r === u.role ? 'selected' : ''}>${r}</option>`).join('')}</select></td>
+      <td>${u.last_login ? ago(u.last_login) : '–'}</td><td style="text-align:right">${u.sso ? '' : `<button class="btn sm ghost" data-act="pwuser" data-id="${esc(u.name)}">Passwort setzen</button>`}${u.name === me ? '' : ` <button class="btn sm ghost danger" data-act="deluser" data-id="${esc(u.name)}">Löschen</button>`}</td></tr>`).join('')}</tbody></table>
+    <p class="sub" style="padding:0 8px">${Object.entries(ROLE_TXT).map(([r, t]) => `<b>${r}</b>: ${esc(t.split(': ')[1] || t)}`).join(' · ')}. SSO-Nutzer erscheinen nach ihrem ersten Login mit der Standardrolle (<code>oidc.default_role</code>). API-Tokens und den Monitor-Link verwaltest du unter <a href="#/agents">Agents & Tokens</a>.</p></div>
+    <div class="card" style="padding:4px 8px"><h2 style="padding:10px 8px 0">Server-Konfiguration</h2><p class="sub" style="padding:0 8px">Nur Anzeige: die Werte kommen aus der YAML-Datei oder der Umgebung und lassen sich hier bewusst nicht ändern (Env &gt; YAML &gt; Standard).</p>
+    <table><thead><tr><th>Schlüssel</th><th>Variable</th><th>Wert</th><th>Quelle</th></tr></thead><tbody>${cfg.map(e => `<tr><td class="mono">${esc(e.key)}</td><td class="mono sub">${esc(e.env)}</td><td class="mono">${esc(e.value || '–')}</td><td><span class="pill src-${esc(e.source)}">${esc(src[e.source] || e.source)}</span></td></tr>`).join('')}</tbody></table></div>`;
+  document.querySelectorAll('.rolesel').forEach(s => s.addEventListener('change', async () => {
+    try { await api(`/users/${encodeURIComponent(s.dataset.user)}`, { method: 'PUT', body: { role: s.value } }); toast(`${s.dataset.user}: ${s.value}`); }
+    catch (e) { toast(e.message); }
+    route();
+  }));
+}
+function editUser(name, pwOnly) {
+  drawer(pwOnly ? `<h1>Passwort für ${esc(name)}</h1><p class="sub">Laufende Sessions des Nutzers werden beendet.</p><label>Neues Passwort (mind. 12 Zeichen)</label><input name="password" type="password" minlength="12" required autocomplete="new-password">`
+    : `<h1>Lokalen Nutzer anlegen</h1><label>Name</label><input name="name" required pattern="[A-Za-z0-9_.\\-]+"><label>Rolle</label><select name="role"><option>dev</option><option>viewer</option><option>admin</option></select><label>Passwort (mind. 12 Zeichen)</label><input name="password" type="password" minlength="12" required autocomplete="new-password">`,
+    async d => { await api(`/users/${encodeURIComponent(name || d.name)}`, { method: 'PUT', body: pwOnly ? { password: d.password } : { role: d.role, password: d.password } }); toast('gespeichert'); route(); });
+}
+function myPassword() {
+  drawer(`<h1>Eigenes Passwort ändern</h1><label>Altes Passwort</label><input name="old" type="password" required autocomplete="current-password"><label>Neues Passwort (mind. 12 Zeichen)</label><input name="new" type="password" minlength="12" required autocomplete="new-password">`,
+    async d => { await api('/me/password', { method: 'POST', body: d }); toast('Passwort geändert'); });
+}
+
 // ---------- Router ----------
 async function route() {
   clearInterval(timer); stopStream();
@@ -513,11 +549,12 @@ async function route() {
     if (h === '#/secrets') return await viewSecrets();
     if (h === '#/agents') return await viewAgents();
     if (h === '#/docs') return viewDocs();
+    if (h === '#/admin' && ROLE === 'admin') return await viewAdmin();
     return await viewPipelines();
   } catch (e) { if (me) toast(e.message); }
 }
 async function boot() {
-  try { me = (await api('/whoami')).name; } catch { return; }
+  try { const w = await api('/whoami'); me = w.name; ROLE = w.role; } catch { return; }
   await loadWs();
   route();
 }

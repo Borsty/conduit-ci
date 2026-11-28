@@ -1,7 +1,7 @@
 """cicd-Server: Web-UI, API für Runner/Agents, Secrets. Nur Python-Standardbibliothek + SQLite.
 
     python3 server.py serve                 # Port 8000, Daten in $CICD_DATA (Standard ./data)
-    python3 server.py adduser <name>        # Passwort von stdin
+    python3 server.py adduser <name> [admin|dev|viewer]   # Passwort von stdin, Standard admin
     python3 server.py token <name>          # Runner-/Agent-Token anlegen, wird einmal ausgegeben
     python3 server.py setsecret <NAME>      # Secret-Wert von stdin (z. B. für Skripte ohne UI-Login)
     python3 server.py rotate-key <neu.key>  # alle Secrets auf neuen Master-Schlüssel umschlüsseln
@@ -28,7 +28,7 @@ import uuid
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import unquote, parse_qs, urlparse
 
 import cicd_config
 
@@ -163,6 +163,10 @@ def init_db():
         for t in ("jobs", "runs", "clusters"):   # Workspaces, Migration ab 2026-11-28
             if "workspace" not in {r[1] for r in db().execute(f"PRAGMA table_info({t})")}:
                 db().execute(f"ALTER TABLE {t} ADD COLUMN workspace TEXT DEFAULT 'default'")
+        ucols = {r[1] for r in db().execute("PRAGMA table_info(users)")}
+        for col, typ in (("role", "TEXT DEFAULT 'admin'"), ("sso", "INTEGER DEFAULT 0"), ("last_login", "REAL")):   # Rollen ab 2026-11-28;
+            if col not in ucols:                                                                                     # Bestandsnutzer bleiben Admin
+                db().execute(f"ALTER TABLE users ADD COLUMN {col} {typ}")
         db().execute("INSERT OR IGNORE INTO workspaces VALUES ('default', 'Standard', ?)", (time.time(),))
         commit()
 
@@ -267,6 +271,28 @@ _changed = threading.Condition()   # weckt SSE-Streams nach jedem Schreibzugriff
 _gen = 0
 STREAM_SLOTS = threading.BoundedSemaphore(int(os.environ.get("CICD_MAX_STREAMS", 64)))   # je Stream ein Thread
 DONE = ("success", "failed", "cancelled")
+
+
+ROLES = ("admin", "dev", "viewer")
+SSO_DEFAULT_ROLE = os.environ.get("CICD_OIDC_DEFAULT_ROLE", "viewer")
+if SSO_DEFAULT_ROLE not in ROLES:
+    sys.exit(f"oidc.default_role muss {'/'.join(ROLES)} sein, nicht {SSO_DEFAULT_ROLE!r}")
+
+
+def role_of(user: str) -> str | None:
+    r = db().execute("SELECT role FROM users WHERE name=?", (user,)).fetchone()
+    return r["role"] if r and r["role"] in ROLES else None
+
+
+def admin_count() -> int:
+    return db().execute("SELECT COUNT(*) FROM users WHERE role='admin'").fetchone()[0]
+
+
+def admin_only(m: str, p: str) -> bool:
+    """Routen, die nur Admins dürfen (Tokens erreichen sie nie, siehe user_only)."""
+    if p.startswith(("/users", "/config", "/tokens")) or p == "/monitor/key":
+        return True
+    return m in ("PUT", "DELETE") and p.startswith(("/workspaces/", "/secrets/"))
 
 
 def commit():
@@ -446,7 +472,7 @@ class Handler(BaseHTTPRequestHandler):
     def auth(self, allow_token=True):
         """Nutzer (Cookie) oder Token. Schreibende Cookie-Requests brauchen X-CICD (CSRF-Schutz)."""
         u = self.cookie_session()
-        if u:
+        if u and role_of(u):
             if self.command != "GET" and self.headers.get("X-CICD") != "1":
                 return None
             return ("user", u)
@@ -581,9 +607,65 @@ class Handler(BaseHTTPRequestHandler):
             return self.err(401, "nicht angemeldet")
         kind, name = who
         user_only = kind == "user"
+        role = role_of(name) if user_only else "token"   # Tokens: Pipeline-Rechte wie bisher, nie Admin-Routen
+        if role == "viewer" and m not in ("GET", "HEAD") and p != "/me/password":
+            return self.err(403, "nur Lesezugriff (Rolle viewer)")
+        if admin_only(m, p) and role != "admin":
+            return self.err(403, "nur für Admins")
 
         if p == "/whoami":
-            return self.send(200, {"kind": kind, "name": name})
+            return self.send(200, {"kind": kind, "name": name, "role": role})
+
+        # --- Admin: Nutzer, Rollen, Konfiguration ---
+        if p == "/users" and m == "GET":
+            rows = db().execute("SELECT name, role, sso, created, last_login FROM users ORDER BY sso, name").fetchall()
+            return self.send(200, [dict(r) for r in rows])
+        mu = re.fullmatch(r"/users/([^/]{1,200})", p)
+        if mu and m == "PUT":   # anlegen (lokal, mit Passwort) oder Rolle/Passwort ändern
+            uname, b = unquote(mu.group(1))[:68], self.body()
+            cur = db().execute("SELECT * FROM users WHERE name=?", (uname,)).fetchone()
+            new_role = b.get("role", cur["role"] if cur else "dev")
+            if new_role not in ROLES:
+                raise ValueError("Rolle: admin, dev oder viewer")
+            if cur and cur["role"] == "admin" and new_role != "admin" and admin_count() <= 1:
+                raise ValueError("Der letzte Admin kann nicht herabgestuft werden")
+            pw = b.get("password")
+            if pw is not None and (uname.startswith("sso:") or len(str(pw)) < 12):
+                raise ValueError("Passwort: mindestens 12 Zeichen, nur für lokale Nutzer")
+            if not cur:
+                if uname.startswith("sso:") or not pw:
+                    raise ValueError("Neue lokale Nutzer brauchen ein Passwort; SSO-Nutzer entstehen beim ersten Login")
+                if not NAME_RE.match(uname):
+                    raise ValueError("Name: A-Z, 0-9, _.-")
+                write("INSERT INTO users (name, pw, created, role, sso) VALUES (?,?,?,?,0)", (uname, hash_pw(str(pw)), time.time(), new_role))
+                return self.send(201, {"name": uname})
+            write("UPDATE users SET role=? WHERE name=?", (new_role, uname))
+            if pw is not None:
+                write("UPDATE users SET pw=? WHERE name=?", (hash_pw(str(pw)), uname))
+                write("DELETE FROM sessions WHERE user=? AND user!=?", (uname, name))   # fremde Sessions beenden
+            return self.send(204)
+        if mu and m == "DELETE":
+            uname = unquote(mu.group(1))[:68]
+            if uname == name:
+                raise ValueError("Sich selbst löschen geht nicht")
+            if role_of(uname) == "admin" and admin_count() <= 1:
+                raise ValueError("Der letzte Admin kann nicht gelöscht werden")
+            write("DELETE FROM users WHERE name=?", (uname,))
+            write("DELETE FROM sessions WHERE user=?", (uname,))
+            return self.send(204)
+        if p == "/me/password" and m == "POST" and user_only:   # eigenes Passwort, jede Rolle (auch viewer)
+            b = self.body()
+            r = db().execute("SELECT pw, sso FROM users WHERE name=?", (name,)).fetchone()
+            if r["sso"]:
+                raise ValueError("SSO-Konten ändern ihr Passwort beim Identity-Provider")
+            if not check_pw(str(b.get("old", "")), r["pw"]):
+                raise ValueError("Altes Passwort falsch")
+            if len(str(b.get("new", ""))) < 12:
+                raise ValueError("Passwort: mindestens 12 Zeichen")
+            write("UPDATE users SET pw=? WHERE name=?", (hash_pw(str(b["new"])), name))
+            return self.send(204)
+        if p == "/config" and m == "GET":   # nur lesen: Werte kommen aus YAML/Env und sind in der UI nicht änderbar
+            return self.send(200, cicd_config.entries())
 
         # --- Workspaces ---
         if p == "/workspaces" and m == "GET":
@@ -867,11 +949,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.err(429, "zu viele Fehlversuche, später erneut")
         b = self.body()
         r = db().execute("SELECT pw FROM users WHERE name=?", (str(b.get("user", "")),)).fetchone()
-        if not r or not check_pw(str(b.get("password", "")), r["pw"]):
+        if not r or not check_pw(str(b.get("password", "")), r["pw"]) or not role_of(str(b.get("user", ""))):
             _login_fail[ip] = fails + [now]
             time.sleep(0.5)
             return self.err(401, "Benutzername oder Passwort falsch")
         _login_fail.pop(ip, None)
+        write("UPDATE users SET last_login=? WHERE name=?", (time.time(), b["user"]))
         self.send(200, {"user": b["user"]}, headers={"Set-Cookie": new_session(b["user"])})
 
     def public_base(self):
@@ -906,6 +989,10 @@ class Handler(BaseHTTPRequestHandler):
             print(f"SSO-Fehler: {e}", flush=True)
             return self.send(302, None, headers={"Location": BASE + "/#sso=error", "Set-Cookie": clear})
         print(f"SSO-Login: {user}", flush=True)
+        # Konto beim ersten Login anlegen (Rolle aus oidc.default_role), danach vergibt ein Admin die Rolle in der UI
+        write("INSERT INTO users (name, pw, created, role, sso) VALUES (?, '', ?, ?, 1) ON CONFLICT(name) DO NOTHING",
+              (user, time.time(), SSO_DEFAULT_ROLE))
+        write("UPDATE users SET last_login=? WHERE name=?", (time.time(), user))
         # Handler.send kennt nur einen Wert je Header; zwei Set-Cookie daher von Hand
         self.send_response(302)
         self.send_header("Location", BASE + "/")
@@ -939,12 +1026,14 @@ def main(argv):
     elif cmd == "rotate-key" and len(argv) == 3:
         master_key()
         rotate_key(argv[2])
-    elif cmd == "adduser" and len(argv) == 3:
+    elif cmd == "adduser" and len(argv) in (3, 4) and (len(argv) == 3 or argv[3] in ROLES):
         pw = sys.stdin.readline().rstrip("\n")
         if len(pw) < 12:
             sys.exit("Passwort: mindestens 12 Zeichen")
-        write("INSERT OR REPLACE INTO users VALUES (?,?,?)", (argv[2], hash_pw(pw), time.time()))
-        print(f"Nutzer {argv[2]} gespeichert")
+        role = argv[3] if len(argv) == 4 else "admin"   # CLI = Zugriff auf den Server, daher Admin als Standard
+        write("INSERT INTO users (name, pw, created, role, sso) VALUES (?,?,?,?,0) ON CONFLICT(name) DO UPDATE "
+              "SET pw=excluded.pw, role=excluded.role", (argv[2], hash_pw(pw), time.time(), role))
+        print(f"Nutzer {argv[2]} gespeichert (Rolle {role})")
     elif cmd == "setsecret" and len(argv) == 3 and re.fullmatch(r"[A-Za-z0-9_]{1,64}", argv[2]):
         master_key()   # Wert auf stdin, nicht in argv (ps, Shell-History)
         v = sys.stdin.readline().rstrip("\n")

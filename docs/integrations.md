@@ -17,10 +17,25 @@ Server administration (`python server.py <command>`, inside the container `docke
 |---|---|
 | `serve` | Start the server (default) |
 | `config` | Show the effective configuration and the source of each value |
-| `adduser NAME` | Create a user or reset the password (password on stdin, min. 12 characters) |
+| `adduser NAME [admin\|dev\|viewer]` | Create a user or reset the password (password on stdin, min. 12 characters); role default `admin` |
 | `token NAME` | Create an API token; printed once |
 | `setsecret NAME` | Store a secret (value on stdin) |
 | `rotate-key NEW_KEY_FILE` | Re-encrypt all secrets with a new master key |
+
+## Roles
+
+Global roles, set per user on the **Admin** page (admins only) or with `server.py adduser NAME ROLE`:
+
+| Role | May |
+|---|---|
+| `admin` | Everything: users and roles, API tokens, monitor link, secrets, workspaces, config view |
+| `dev` | Create/edit jobs and clusters, start, cancel, approve runs |
+| `viewer` | Read only (and change the own password) |
+
+The server enforces this; the UI only hides buttons. Users that existed before roles were introduced are `admin`.
+The last admin can't be demoted or deleted. Endpoints: `GET /api/users`, `PUT /api/users/<name>` (`{role, password}`),
+`DELETE /api/users/<name>`, `POST /api/me/password` (`{old, new}`), `GET /api/config` (read-only; values from
+YAML/env are never editable in the UI).
 
 ## API tokens
 

@@ -30,6 +30,8 @@ KEYS = {
     "oidc.allowed": ("CICD_OIDC_ALLOWED", ""),
     "oidc.label": ("CICD_OIDC_LABEL", "Keycloak"),
     "oidc.password_login": ("CICD_OIDC_PASSWORD_LOGIN", "1"),
+    "oidc.default_role": ("CICD_OIDC_DEFAULT_ROLE", "viewer"),
+    "server.max_streams": ("CICD_MAX_STREAMS", "64"),
 }
 
 source: dict[str, str] = {}   # env name -> "env" | "file" (for `server.py config`)
@@ -79,6 +81,16 @@ def load(path: str | None = None) -> str | None:
             os.environ[env] = _str(value)
             source[env] = "file"
     return path
+
+
+def entries() -> list[dict]:
+    """Same as describe(), structured for the admin page (read-only)."""
+    out = []
+    for key, (env, default) in KEYS.items():
+        val = os.environ.get(env)
+        out.append({"key": key, "env": env, "value": val if val is not None else default,
+                    "source": source.get(env, "default")})
+    return out
 
 
 def describe() -> str:

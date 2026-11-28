@@ -43,7 +43,7 @@ A fully commented template: [`deploy/cicd.example.yaml`](../deploy/cicd.example.
 | `base_path` | `CICD_BASE` | `/CICD` | Path prefix of UI and API. Only prefixed setups are tested. |
 | `public_url` | `CICD_PUBLIC_URL` | derived | External URL **without** the base path, e.g. `https://ci.example.com`. Used for the OIDC redirect. If unset, built from `X-Forwarded-Proto` and `Host`. |
 | `data_dir` | `CICD_DATA` | `./data` (image: `/data`) | SQLite database. On NFS the server uses `journal_mode=DELETE`; run one instance only. |
-| – | `CICD_MAX_STREAMS` | `64` | Max. concurrent live streams (SSE) of the run view; env only. |
+| `max_streams` | `CICD_MAX_STREAMS` | `64` | Max. concurrent live streams (SSE) of the run view. |
 | `insecure_cookie` | `CICD_INSECURE_COOKIE` | `false` | `true` drops the `Secure` cookie flag. Only for plain-HTTP development. |
 
 ### `security`
@@ -70,7 +70,9 @@ Enabled when `issuer` and `client_id` are both set; the login page then shows an
 | `label` | `CICD_OIDC_LABEL` | `Keycloak` | Text of the login button. |
 | `password_login` | `CICD_OIDC_PASSWORD_LOGIN` | `true` | `false` hides the password form and rejects `/api/login` (SSO only). Keep one local admin around for emergencies by leaving it on until SSO works. |
 
-SSO users appear as `sso:<preferred_username>` and have the same rights as local users. The prefix keeps a Keycloak
+| `default_role` | `CICD_OIDC_DEFAULT_ROLE` | `viewer` | Role an SSO user gets on first login (`admin`, `dev`, `viewer`). Admins change it later on the *Admin* page. |
+
+SSO users appear as `sso:<preferred_username>`. The prefix keeps a Keycloak
 account named `admin` from becoming the local `admin`.
 
 #### Keycloak setup
