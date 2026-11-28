@@ -251,14 +251,14 @@ async function viewRun(id) {
   };
 }
 async function pollRun() { await refreshRun(); clearInterval(timer); timer = setInterval(refreshRun, 1500); }
-async function refreshRun() {
+async function refreshRun(force = false) {
   const id = RUN.id;
   const [run, evs, appr, kids] = await Promise.all([api(`/runs/${id}`), api(`/runs/${id}/events?after=${RUN.after}`), api(`/runs/${id}/approvals`), api(`/runs?parent=${id}`)]);
   if (RUN.id !== id) return;
   RUN.appr = appr; RUN.kids = kids; RUN.run = run;
   RUN.events.push(...evs); if (evs.length) RUN.after = evs.at(-1).seq;
   const done = ['success', 'failed', 'cancelled'].includes(run.status) && !kids.some(k => !['success', 'failed', 'cancelled'].includes(k.status));
-  if (done && !evs.length && document.getElementById('log')) { clearInterval(timer); return; }
+  if (done && !evs.length && !force && document.getElementById('log')) { clearInterval(timer); return; }
   drawRun(run);
   if (done) clearInterval(timer);
 }
@@ -302,7 +302,7 @@ function drawRun(run) {
   const nl = document.getElementById('log');
   if (stick) nl.scrollTop = nl.scrollHeight; else nl.scrollTop = logEl.scrollTop;
 }
-document.addEventListener('click', e => { const s = e.target.closest('[data-step]'); if (s && RUN.id && location.hash.startsWith('#/runs/')) { RUN.step = s.dataset.step === RUN.step ? null : (s.dataset.step || null); if (RUN.run) drawRun(RUN.run); else refreshRun(); } });
+document.addEventListener('click', e => { const s = e.target.closest('[data-step]'); if (s && !s.closest('[data-act]') && RUN.id && location.hash.startsWith('#/runs/')) { RUN.step = s.dataset.step === RUN.step ? null : (s.dataset.step || null); if (RUN.run) drawRun(RUN.run); else refreshRun(true); } });
 
 function md(t) { // bewusst klein: escapen, dann **fett**, `code`, Zeilen
   return esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>').split(/\n{2,}/).map(p => `<p>${p.replace(/\n/g, '<br>')}</p>`).join('');
