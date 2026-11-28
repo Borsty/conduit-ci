@@ -1,6 +1,6 @@
 # Deployment
 
-cicd has two parts:
+Conduit has two parts:
 
 - the **server** (UI, API, database). One instance; it needs no Docker socket and no outbound network.
 - one or more **agents** (the SDK in `agent` mode). They need Docker and network access to your repositories,
@@ -10,8 +10,8 @@ All variants below use the same two images:
 
 | Image | Build | Contents |
 |---|---|---|
-| `cicd-server` | `docker build -t cicd-server server/` | Python 3.13 alpine, server, UI, default config `/etc/cicd/cicd.yaml` |
-| `cicd-agent` | `docker build -t cicd-agent sdk/` | Python 3.13 alpine, docker-cli, git, SDK; entrypoint `python -m cicd agent` |
+| `conduit-server` | `docker build -t conduit-server server/` | Python 3.13 alpine, server, UI, default config `/etc/cicd/cicd.yaml` |
+| `conduit-agent` | `docker build -t conduit-agent sdk/` | Python 3.13 alpine, docker-cli, git, SDK; entrypoint `python -m cicd agent` |
 
 ## How agents run steps (read this once)
 
@@ -58,28 +58,28 @@ docker compose exec -T server python server.py adduser admin    # password on st
 Server, hardened (read-only root, unprivileged user, no capabilities):
 
 ```sh
-mkdir -p /srv/cicd/data /srv/cicd/keys
-python3 -c 'import secrets;print(secrets.token_hex(32))' > /srv/cicd/keys/master.key
-chown -R 99:100 /srv/cicd && chmod 600 /srv/cicd/keys/master.key
+mkdir -p /srv/conduit/data /srv/conduit/keys
+python3 -c 'import secrets;print(secrets.token_hex(32))' > /srv/conduit/keys/master.key
+chown -R 99:100 /srv/conduit && chmod 600 /srv/conduit/keys/master.key
 
-docker run -d --name cicd --restart unless-stopped \
+docker run -d --name conduit --restart unless-stopped \
   --user 99:100 --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
   -p 8000:8000 \
-  -v /srv/cicd/data:/data \
-  -v /srv/cicd/keys/master.key:/run/cicd/master.key:ro \
-  cicd-server
-docker exec -i cicd python server.py adduser admin
-docker exec cicd python server.py token agent-1      # prints the token once
+  -v /srv/conduit/data:/data \
+  -v /srv/conduit/keys/master.key:/run/cicd/master.key:ro \
+  conduit-server
+docker exec -i conduit python server.py adduser admin
+docker exec conduit python server.py token agent-1      # prints the token once
 ```
 
 Agent on a build host:
 
 ```sh
-docker run -d --name cicd-agent --restart unless-stopped \
+docker run -d --name conduit-agent --restart unless-stopped \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v /var/lib/cicd-work:/var/lib/cicd-work -e TMPDIR=/var/lib/cicd-work \
   -e CICD_TOKEN=<token> \
-  cicd-agent --server https://ci.example.com/CICD --parallel 3
+  conduit-agent --server https://ci.example.com/CICD --parallel 3
 ```
 
 Add `--nomad` to the agent arguments if it should report the live status of your Nomad clusters
@@ -87,10 +87,10 @@ Add `--nomad` to the agent arguments if it should report the live status of your
 
 ## Nomad
 
-[`deploy/nomad/cicd.nomad.hcl`](../deploy/nomad/cicd.nomad.hcl) runs server and agent as one group:
+[`deploy/nomad/conduit.nomad.hcl`](../deploy/nomad/conduit.nomad.hcl) runs server and agent as one group:
 
 - `server` task: config rendered from a `template` into `local/cicd.yaml` (`CICD_CONFIG`), OIDC client secret from
-  the Nomad Variable `nomad/jobs/cicd` into `secrets/`. Service `cicd` with an HTTP check and Traefik tags.
+  the Nomad Variable `nomad/jobs/conduit` into `secrets/`. Service `cicd` with an HTTP check and Traefik tags.
 - `agent` task: `poststart` sidecar, host network, reaches the server on `127.0.0.1:8000`, reads the bootstrap token
   from the shared keys directory.
 - `count = 1`: SQLite and the in-memory OIDC state are single-instance.
@@ -106,22 +106,22 @@ plugin "docker" {
 ```
 
 ```sh
-sudo mkdir -p /srv/cicd/data /srv/cicd/keys /var/lib/cicd-work
-docker build -t registry.example.com/cicd-server:1.0 server/ && docker push registry.example.com/cicd-server:1.0
-docker build -t registry.example.com/cicd-agent:1.0  sdk/    && docker push registry.example.com/cicd-agent:1.0
+sudo mkdir -p /srv/conduit/data /srv/conduit/keys /var/lib/cicd-work
+docker build -t registry.example.com/conduit-server:1.0 server/ && docker push registry.example.com/conduit-server:1.0
+docker build -t registry.example.com/conduit-agent:1.0  sdk/    && docker push registry.example.com/conduit-agent:1.0
 
-nomad var put nomad/jobs/cicd oidc_client_secret=…     # optional, only with SSO
+nomad var put nomad/jobs/conduit oidc_client_secret=…     # optional, only with SSO
 nomad job run \
   -var image_registry=registry.example.com/ -var image_tag=1.0 \
   -var public_url=https://ci.example.com \
   -var oidc_issuer=https://sso.example.com/realms/main \
-  deploy/nomad/cicd.nomad.hcl
+  deploy/nomad/conduit.nomad.hcl
 
-alloc=$(nomad job allocs -t '{{range .}}{{if eq .ClientStatus "running"}}{{.ID}}{{end}}{{end}}' cicd)
+alloc=$(nomad job allocs -t '{{range .}}{{if eq .ClientStatus "running"}}{{.ID}}{{end}}{{end}}' conduit)
 nomad alloc exec -i -task server "$alloc" python server.py adduser admin
 ```
 
-Pin the job to the host that holds `/srv/cicd` (a `constraint` on `${node.unique.name}`) if you have more than one
+Pin the job to the host that holds `/srv/conduit` (a `constraint` on `${node.unique.name}`) if you have more than one
 client, or replace the bind mounts with a CSI volume for the data. More agents: copy the `agent` task into a separate
 group or job with `count = N`, give each a token (`server.py token …`) via a Nomad Variable instead of the shared file.
 
@@ -135,9 +135,9 @@ The server is designed to sit behind a TLS-terminating proxy under a path prefix
   ```yaml
   http:
     routers:
-      cicd: { rule: "Host(`ci.example.com`) && PathPrefix(`/CICD`)", service: cicd, tls: { certResolver: le } }
+      conduit: { rule: "Host(`ci.example.com`) && PathPrefix(`/CICD`)", service: conduit, tls: { certResolver: le } }
     services:
-      cicd: { loadBalancer: { servers: [ { url: "http://10.0.0.10:8000" } ] } }
+      conduit: { loadBalancer: { servers: [ { url: "http://10.0.0.10:8000" } ] } }
   ```
 
 ## Backups

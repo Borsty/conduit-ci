@@ -6,7 +6,7 @@
 services:
   server:
     build: ./server
-    image: sjandt-cicd
+    image: conduit-server
     ports: ["${CICD_PORT:-8000}:8000"]
     environment:
       CICD_MASTER_KEY_FILE: /keys/master.key
@@ -19,7 +19,7 @@ services:
 
   agent:
     build: ./sdk
-    image: sjandt-cicd-agent
+    image: conduit-agent
     command: ["--server", "http://server:8000/CICD", "--parallel", "${CICD_PARALLEL:-2}"]
     environment:
       CICD_TOKEN_FILE: /keys/agent.token

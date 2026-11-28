@@ -3,20 +3,20 @@
 # Prerequisites (see docs/deployment.md#nomad):
 #   * Nomad client with the Docker driver and bind mounts allowed:
 #       plugin "docker" { config { volumes { enabled = true } } }
-#   * Images cicd-server and cicd-agent in a registry the client can pull from (or built locally on the client).
+#   * Images conduit-server and conduit-agent in a registry the client can pull from (or built locally on the client).
 #   * Host directories on the client (created by you, owned by root):
-#       /srv/cicd/data   database           /srv/cicd/keys   master key + agent token (back this up!)
+#       /srv/conduit/data   database           /srv/conduit/keys   master key + agent token (back this up!)
 #       /var/lib/cicd-work  agent workspaces (same path inside and outside the container)
 #   * Optional OIDC client secret as Nomad Variable:
-#       nomad var put nomad/jobs/cicd oidc_client_secret=…
+#       nomad var put nomad/jobs/conduit oidc_client_secret=…
 #
-# Run:  nomad job run -var image_registry=registry.example.com/ deploy/nomad/cicd.nomad.hcl
+# Run:  nomad job run -var image_registry=registry.example.com/ deploy/nomad/conduit.nomad.hcl
 # Then: nomad alloc exec -task server <alloc> sh -c 'python server.py adduser admin'   (password on stdin)
 
 variable "image_registry" {
   type        = string
   default     = ""                       # e.g. "registry.example.com/" (trailing slash); empty = local images
-  description = "Registry prefix for the cicd-server and cicd-agent images"
+  description = "Registry prefix for the conduit-server and conduit-agent images"
 }
 
 variable "image_tag" {
@@ -34,7 +34,7 @@ variable "oidc_issuer" {
   default = ""                           # empty = password login only
 }
 
-job "cicd" {
+job "conduit" {
   datacenters = ["*"]
   type        = "service"
 
@@ -73,11 +73,11 @@ job "cicd" {
       driver = "docker"
 
       config {
-        image   = "${var.image_registry}cicd-server:${var.image_tag}"
+        image   = "${var.image_registry}conduit-server:${var.image_tag}"
         ports   = ["http"]
         volumes = [
-          "/srv/cicd/data:/data",
-          "/srv/cicd/keys:/keys",
+          "/srv/conduit/data:/data",
+          "/srv/conduit/keys:/keys",
         ]
       }
 
@@ -108,7 +108,7 @@ job "cicd" {
         destination = "secrets/oidc_client_secret"
         perms       = "0400"
         data        = <<-EOT
-          {{- with nomadVar "nomad/jobs/cicd" }}{{ .oidc_client_secret }}{{ end }}
+          {{- with nomadVar "nomad/jobs/conduit" }}{{ .oidc_client_secret }}{{ end }}
         EOT
       }
 
@@ -131,13 +131,13 @@ job "cicd" {
       }
 
       config {
-        image        = "${var.image_registry}cicd-agent:${var.image_tag}"
+        image        = "${var.image_registry}conduit-agent:${var.image_tag}"
         network_mode = "host"                 # reach the server on 127.0.0.1:8000
         args         = ["--server", "http://127.0.0.1:8000/CICD", "--parallel", "2"]
         volumes = [
           "/var/run/docker.sock:/var/run/docker.sock",   # steps run as sibling containers: root on the host!
           "/var/lib/cicd-work:/var/lib/cicd-work",        # same path inside/outside, see docs/deployment.md
-          "/srv/cicd/keys:/keys:ro",
+          "/srv/conduit/keys:/keys:ro",
         ]
       }
 

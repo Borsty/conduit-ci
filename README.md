@@ -1,4 +1,4 @@
-# cicd
+# Conduit
 
 **A small, self-hosted CI/CD server where pipelines are plain Python.**
 Steps run in Docker containers, the same pipeline runs on your laptop and on a build agent, and a fast web UI
@@ -47,7 +47,7 @@ python -m cicd run            # runs locally, in Docker, exactly like the agent 
 ## Quick start (Docker Compose)
 
 ```sh
-git clone <this repo> cicd && cd cicd
+git clone <this repo> conduit && cd conduit
 docker compose up -d --build
 docker compose exec -T server python server.py adduser admin    # type the password (min. 12 chars), Enter
 ```
@@ -84,7 +84,7 @@ check out the repository, execute the pipeline and stream events back.
 |---|---|
 | `server/` | Server, web UI (`static/`), MCP and OIDC modules, Dockerfile |
 | `sdk/cicd/` | Python SDK and CLI (standard library only): DSL, runner, agent, kit |
-| `deploy/` | Example config (`cicd.example.yaml`) and Nomad job (`nomad/cicd.nomad.hcl`) |
+| `deploy/` | Example config (`cicd.example.yaml`) and Nomad job (`nomad/conduit.nomad.hcl`) |
 | `examples/` | Example pipelines: basics, Spring Boot, Nomad demo, a two-service shop with a release pipeline |
 
 ## Security notes
@@ -92,6 +92,12 @@ check out the repository, execute the pipeline and stream events back.
 - An agent with the Docker socket is **root on its host**. Run only pipelines you trust, ideally on a dedicated machine.
 - Every API token can read every secret (no scopes yet).
 - Put the server behind HTTPS; cookies are `Secure` unless `insecure_cookie` is set.
+
+## Naming
+
+The project is called **Conduit**. Technical identifiers keep the original short name `cicd`: the Python package
+(`python -m cicd`), the `CICD_*` environment variables, the default base path `/CICD` and the config path
+`/etc/cicd/cicd.yaml`.
 
 ## Status
 
