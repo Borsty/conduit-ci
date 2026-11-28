@@ -68,7 +68,7 @@ class Mcp:
                 return self._ok(mid, {
                     "protocolVersion": v if v in PROTOCOLS else PROTOCOLS[0],
                     "capabilities": {"tools": {"listChanged": False}},
-                    "serverInfo": {"name": "cicd", "title": "Conduit (sjandt.de/CICD)", "version": "1.0"},
+                    "serverInfo": {"name": "cicd", "title": "Conduit CI (sjandt.de/CICD)", "version": "1.0"},
                     "instructions": "CI/CD-Server: Pipelines in Python, Runs auf Agents, Workspaces je App. "
                                     "Lesen frei; trigger_pipeline startet echte Builds und Deploys. "
                                     "Freigaben (Knopfdruck) kann nur ein Mensch in der Web-UI erteilen."})

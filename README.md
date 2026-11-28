@@ -1,4 +1,6 @@
-# Conduit
+<img src="server/static/favicon.svg" width="64" alt="" align="right">
+
+# Conduit CI
 
 **A small, self-hosted CI/CD server where pipelines are plain Python.**
 Steps run in Docker containers, the same pipeline runs on your laptop and on a build agent, and a fast web UI
@@ -95,7 +97,7 @@ check out the repository, execute the pipeline and stream events back.
 
 ## Naming
 
-The project is called **Conduit**. Technical identifiers keep the original short name `cicd`: the Python package
+The project is called **Conduit CI**. Technical identifiers keep the original short name `cicd`: the Python package
 (`python -m cicd`), the `CICD_*` environment variables, the default base path `/CICD` and the config path
 `/etc/cicd/cicd.yaml`.
 

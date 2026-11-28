@@ -43,7 +43,7 @@ async function renderLogin() {
   const sso = (location.hash.match(/^#sso=(\w+)/) || [])[1];
   if (sso) history.replaceState(null, '', location.pathname);
   $app.innerHTML = `<div class="login"><form class="card" id="lf">
-    <div class="brand"><img src="favicon.svg" alt="">Conduit</div>
+    <div class="brand"><img src="favicon.svg" alt="">Conduit CI</div>
     <div class="sub" style="text-align:center">Pipelines in Python, Builds in Docker</div>
     ${info.password ? `<label>Benutzername</label><input name="user" autocomplete="username" required>
     <label>Passwort</label><input name="password" type="password" autocomplete="current-password" required>
@@ -62,7 +62,7 @@ const NAV = [['#/ws', 'Workspaces', 'M3 7l9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4
 const SHORT = { '#/ws': 'Spaces', '#/deploy': 'Deploy', '#/agents': 'Agents', '#/docs': 'Skript' };   // Beschriftung der Handy-Tableiste
 function shell(active, inner) {
   const ic = d => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
-  $app.innerHTML = `<div class="shell"><aside class="side"><div class="brand"><img src="favicon.svg" alt="">Conduit</div>
+  $app.innerHTML = `<div class="shell"><aside class="side"><div class="brand"><img src="favicon.svg" alt="">Conduit CI</div>
     <select id="wssel" class="wssel" aria-label="Workspace"><option value="">Alle Workspaces</option>${WSLIST.map(w => `<option value="${esc(w.name)}" ${w.name === WS ? 'selected' : ''}>${esc(w.title || w.name)}</option>`).join('')}</select>
     <nav class="nav">${NAV.map(([h, t, d]) => `<a href="${h}" class="${active === h ? 'on' : ''}">${ic(d)}<span class="l">${t}</span><span class="s">${SHORT[h] || t}</span></a>`).join('')}<a href="monitor.html${WS ? '#ws=' + encodeURIComponent(WS) : ''}" target="_blank" rel="noopener">${ic('M3 5h18v12H3zM8 21h8M12 17v4M7 13l3-3 2 2 4-4')}<span class="l">Build-Monitor ↗</span><span class="s">Monitor</span></a></nav>
     <div class="foot"><span>${esc(me)}</span><button class="btn sm ghost" data-act="logout">Abmelden</button></div></aside>
