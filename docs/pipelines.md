@@ -251,7 +251,9 @@ a later step that needs a file from an earlier one should `ctx.upload` it.
 The run view reads the step logs and shows a progress panel for each `docker build` (BuildKit steps with
 done/cached/error and their times, or `Step n/m` of the legacy builder), each Maven build (module n/m of the
 reactor, current plugin goal, test counts, reactor summary) and each `nomad job plan`/`nomad job run` (plan changes,
-evaluation → deployment, desired/placed/healthy per task group). Nothing to configure: `ctx.sh`, `docker_build`,
+evaluation → deployment, desired/placed/healthy per task group) and each `apidog run` (Apidog CLI test scenarios:
+requests and assertions passed/failed, current folder and request, failed checks per request, iteration n/m, and the
+summary table at the end; keep the default `cli` reporter). Nothing to configure: `ctx.sh`, `docker_build`,
 `kit.maven` and `kit.nomad_deploy` all produce output it recognises. **▤ Console** hides or shows the raw log (kept
 per browser).
 
