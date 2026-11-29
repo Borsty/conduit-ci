@@ -142,7 +142,7 @@ def init_db():
         for table, col, typ in MIGRATIONS:
             if col not in {r[1] for r in c.execute(f"PRAGMA table_info({table})")}:
                 c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
-        c.execute("INSERT OR IGNORE INTO workspaces VALUES ('default', 'Standard', ?)", (time.time(),))
+        c.execute("INSERT OR IGNORE INTO workspaces VALUES ('default', 'Default', ?)", (time.time(),))
         # build monitor: drop flags of pipelines that no longer exist (no job, no runs), e.g. deleted before this was handled
         n = c.execute("DELETE FROM monitor WHERE pipeline NOT IN (SELECT name FROM jobs) "
                       "AND pipeline NOT IN (SELECT DISTINCT pipeline FROM runs)").rowcount

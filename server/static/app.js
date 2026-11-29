@@ -64,9 +64,9 @@ function shell(active, inner) {
   const nav = ROLE === 'admin' ? [...NAV, ['#/admin', 'Admin', 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0-1.2-2.9H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 2.9-1.2V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z']] : NAV;
   document.body.dataset.role = ROLE || '';
   const ic = d => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
-  $app.innerHTML = `<div class="shell"><aside class="side"><div class="brand"><img src="favicon.svg" alt="">Conduit CI</div>
+  $app.innerHTML = `<div class="shell"><aside class="side"><div class="brand"><img src="favicon.svg" alt=""><span class="bt">Conduit CI</span></div>
     <select id="wssel" class="wssel" aria-label="Workspace"><option value="">All workspaces</option>${WSLIST.map(w => `<option value="${esc(w.name)}" ${w.name === WS ? 'selected' : ''}>${esc(w.title || w.name)}</option>`).join('')}</select>
-    <nav class="nav">${nav.map(([h, t, d]) => `<a href="${h}" class="${active === h ? 'on' : ''}">${ic(d)}<span class="l">${t}</span><span class="s">${SHORT[h] || t}</span></a>`).join('')}<a href="monitor.html${WS ? '#ws=' + encodeURIComponent(WS) : ''}" target="_blank" rel="noopener">${ic('M3 5h18v12H3zM8 21h8M12 17v4M7 13l3-3 2 2 4-4')}<span class="l">Build-Monitor ↗</span><span class="s">Monitor</span></a></nav>
+    <nav class="nav">${nav.map(([h, t, d]) => `<a href="${h}" class="${active === h ? 'on' : ''}${h === '#/docs' ? ' nophone' : ''}">${ic(d)}<span class="l">${t}</span><span class="s">${SHORT[h] || t}</span></a>`).join('')}<a href="monitor.html${WS ? '#ws=' + encodeURIComponent(WS) : ''}" target="_blank" rel="noopener">${ic('M3 5h18v12H3zM8 21h8M12 17v4M7 13l3-3 2 2 4-4')}<span class="l">Build-Monitor ↗</span><span class="s">Monitor</span></a></nav>
     <div class="foot"><span title="Role ${esc(ROLE)}">${esc(me)} <span class="sub">· ${esc(ROLE)}</span></span>${me.startsWith('sso:') ? '' : '<button class="btn sm ghost" data-act="mypw">Password</button>'}<button class="btn sm ghost" data-act="logout">Sign out</button></div></aside>
     <main id="main">${inner}</main></div>`;
   document.getElementById('wssel').addEventListener('change', e => { WS = e.target.value; localStorage.setItem('conduit.ws', WS); route(); });
@@ -235,10 +235,10 @@ function newJob() {
 }
 function editJob(id) {
   const j = pipeData.jobs.find(x => x.id === id);
-  drawer(`<h1>${esc(j.name)}</h1><p class="sub">The name stays fixed, its runs are attached to it.</p>${jobForm(j)}
+  drawer(`<h1>${esc(j.name)}</h1><p class="sub">The name stays fixed, its runs are attached to it.</p>
     <label>Repository</label><input name="repo" required value="${esc(j.repo)}">
     <label>Branch</label><input name="ref" value="${esc(j.ref)}">
-    <label>Pipeline file</label><input name="file" value="${esc(j.file)}">
+    <label>Pipeline file</label><input name="file" value="${esc(j.file)}">${jobForm(j)}
     ${ROLE === 'admin' ? `<label>GitHub webhook</label><div class="acts" style="justify-content:flex-start">${j.hook ? '<span class="sub">active</span>' : '<span class="sub">off</span>'}
       <button class="btn sm" type="button" data-act="hook" data-id="${id}" data-on="${j.hook ? 1 : 0}">${j.hook ? 'Rotate secret' : 'Create webhook'}</button>
       ${j.hook ? `<button class="btn sm ghost danger" type="button" data-act="delhook" data-id="${id}">Remove</button>` : ''}</div>` : ''}
@@ -279,11 +279,11 @@ async function viewRuns() {
   document.getElementById('main').innerHTML = `<div class="head"><h1>Runs</h1><span class="sub">the last ${runs.length}</span><span style="flex:1"></span>
     <form id="logsearch" class="row" style="gap:6px"><input name="q" minlength="3" maxlength="200" placeholder="Search logs (last 500 runs)" value="${esc(LOGQ)}" style="width:280px"><button class="btn">Search</button></form></div>
     <div id="loghits"></div>
-    <div class="card" style="padding:4px 8px">${runs.length ? `<table class="runs"><thead><tr><th>Status</th><th>Pipeline</th><th>#</th><th>Source</th><th>Commit</th><th>Duration</th><th>Started</th></tr></thead><tbody>
-    ${runs.map(r => `<tr class="click" data-go="#/runs/${r.id}"><td>${st(r.status)}</td><td><b>${esc(r.pipeline)}</b></td><td>${r.number}</td>
+    <div class="card" style="padding:4px 8px">${runs.length ? `<table class="runs"><thead><tr><th>Status</th><th>Pipeline</th><th>Source</th><th>Commit</th><th>Duration</th><th>Started</th></tr></thead><tbody>
+    ${runs.map(r => `<tr class="click" data-go="#/runs/${r.id}"><td>${st(r.status)}</td><td><b>${esc(r.pipeline)}</b> <span class="sub">#${r.number}</span></td>
       <td>${esc(r.source)}${r.meta.route ? ` · <b>${esc(ROUTE[r.meta.route] || r.meta.route)}</b>` : ''}${r.agent ? ` · <span class="sub">${esc(r.agent)}</span>` : r.meta.host ? ` · <span class="sub">${esc(r.meta.host)}</span>` : ''}</td>
       <td class="mono">${esc(r.meta.commit || '')} <span class="sub">${esc((r.meta.message || '').slice(0, 50))}</span></td>
-      <td>${r.finished && r.started ? dur(r.finished - r.started) : '–'}</td><td>${ago(r.created)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No runs yet.</div>'}</div>`;
+      <td class="nw">${r.finished && r.started ? dur(r.finished - r.started) : '–'}</td><td class="nw">${ago(r.created)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No runs yet.</div>'}</div>`;
   const f = document.getElementById('logsearch');
   f.addEventListener('submit', e => { e.preventDefault(); LOGQ = f.q.value.trim(); searchLogs(); });
   if (LOGQ) searchLogs();
@@ -373,7 +373,7 @@ function drawRun(run) {
     <div class="card" style="margin-bottom:16px"><h2>Flow</h2><div class="graph">${graph || '<span class="sub">Steps appear once an agent picks up the run …</span>'}</div></div>
     <div class="split"><div><div class="tabs"><button data-step="" class="${RUN.step ? '' : 'on'}">All steps</button>${run.steps.map(s => `<button data-step="${esc(s.name)}" class="${RUN.step === s.name ? 'on' : ''}">${esc(s.name)}</button>`).join('')}<button class="tgl ${CONSOLE ? 'on' : ''}" data-act="console" title="Show or hide the raw log">▤ Console</button></div>
       ${activityHtml(run)}${CONSOLE ? `<div class="log" id="log">${lines || '<div class="l"><span></span><span></span><span class="ev">no output yet</span></div>'}</div>` : RUN.act.length ? '' : '<div class="empty">Console hidden. Docker builds, Maven and Nomad deploys show up here as progress panels.</div>'}</div>
-      <div class="widgets"><h2>Results</h2>${widgets || '<div class="sub">The pipeline can show badges, metrics, links, tables and text here with <code>ctx.ui.*</code>.</div>'}${artCard(run)}</div></div>`;
+      <div class="widgets${widgets || artCard(run) ? '' : ' none'}"><h2>Results</h2>${widgets || '<div class="sub">The pipeline can show badges, metrics, links, tables and text here with <code>ctx.ui.*</code>.</div>'}${artCard(run)}</div></div>`;
   const nl = document.getElementById('log');
   if (nl) nl.scrollTop = stick || !logEl ? nl.scrollHeight : logEl.scrollTop;
 }

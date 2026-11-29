@@ -77,7 +77,6 @@ def agent(ctx):
     tree = subprocess.run(["git", "rev-parse", "--short=7", "HEAD:sdk"], cwd=ctx.workspace, capture_output=True,
                           text=True).stdout.strip() or ctx.vars["tag"]
     tag = f"sdk-{tree}"
-    ctx.docker_build(f"conduit-agent:{tag}", context="../sdk")
     vars_ = {"image_tag": tag, "server": ctx.server, "work_dir": work_dir}
     if ctx.params.get("agent_steps_nomad"):
         vars_["steps_nomad"] = ctx.params["agent_steps_nomad"]
@@ -90,6 +89,7 @@ def agent(ctx):
         return
     if rc != 1:
         raise StepFailed(f"nomad job plan: exit code {rc}")
+    ctx.docker_build(f"conduit-agent:{tag}", context="../sdk")   # only when the job changes (plan needs no image)
     ctx.deployed("conduit-agent", cluster=ctx.params.get("cluster", "default"), image=f"conduit-agent:{tag}")
     ctx.sh(f"nomad job run -detach {args} {job}", env=env)
     ctx.ui.badge("Agent", f"conduit-agent:{tag} rolling out (replaces the agent running this build)", tone="ok")

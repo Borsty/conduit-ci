@@ -31,7 +31,7 @@ main { padding: 26px 32px 60px; max-width: 1400px; width: 100%; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 18px; }
 .grid { display: grid; gap: 16px; }
 .g2 { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
-.btn { border: 1px solid var(--line); background: var(--panel2); padding: 7px 14px; border-radius: 8px; cursor: pointer; display: inline-flex; gap: 8px; align-items: center; }
+.btn { white-space: nowrap; border: 1px solid var(--line); background: var(--panel2); padding: 7px 14px; border-radius: 8px; cursor: pointer; display: inline-flex; gap: 8px; align-items: center; }
 .btn:hover { border-color: var(--dim); }
 .btn.pri { background: var(--acc); border-color: var(--acc); color: #0b0d12; font-weight: 600; }
 .btn.pri:hover { filter: brightness(1.1); }
@@ -172,7 +172,9 @@ pre.code { background: #0a0c10; border: 1px solid var(--line); border-radius: 10
   .btn.mon { padding: 5px 9px; }
   input, select, textarea { font-size: 16px; }   /* otherwise the browser zooms on focus */
   td, th { padding: 9px 6px; }
-  table.runs tr > :nth-child(3), table.runs tr > :nth-child(4), table.runs tr > :nth-child(5) { display: none; }   /* #, source, commit */
+  table.runs tr > :nth-child(3), table.runs tr > :nth-child(4) { display: none; }   /* source, commit */
+  .nav a.nophone, .brand .bt, .side .foot > span { display: none; }
+  .side .foot { gap: 6px; }
   .runhead { padding: 14px; }
   .runhead .row { gap: 8px; }
   .runhead .meta { gap: 6px 12px; }
@@ -262,3 +264,6 @@ table.acts tr.cached { opacity: .6; } table.acts tr.err td { color: var(--err); 
 .pbar i { position: relative; }
 .pbar i.live { transition: width 1s linear; background-image: linear-gradient(90deg, transparent, rgba(255,255,255,.25), transparent); background-size: 200% 100%; animation: pbar 1.6s linear infinite; }
 @keyframes pbar { from { background-position: 100% 0 } to { background-position: -100% 0 } }
+
+td.nw { white-space: nowrap; }
+@media (max-width: 1300px) { .widgets.none { display: none; } }
