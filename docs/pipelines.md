@@ -66,7 +66,7 @@ Cycles and unknown dependencies are reported before anything runs.
 | `ctx.sh(cmd, env=None, check=True, image=None)` | Run a shell command in the step's container. Returns the exit code; raises on failure if `check`. |
 | `ctx.log(text)` | Write a line to the step log. |
 | `ctx.secret(name)` | Secret value: `CONDUIT_SECRET_<NAME>` from the environment first, then the server. Masked as `•••` in all logs. |
-| `ctx.vars` | Dict shared between steps of the run. Parallel steps must not write the same key. |
+| `ctx.vars` | Dict shared between steps of the run. Parallel steps must not write the same key. JSON values are kept with each passed step (secrets masked, up to 64 KB) for a re-run from the failed step. |
 | `ctx.params` | Run parameters (`-p k=v`, UI, `ctx.trigger`). |
 | `ctx.server` | URL of the server the run reports to (`None` locally). |
 | `ctx.local` | `True` when the run does not report to a server. |
@@ -169,3 +169,17 @@ service configuration; check the output of your first runs.
 | `examples/springboot-demo/` | Spring Boot app: Maven → image → Snyk → test deploy → Apidog → prod |
 | `examples/nomad-demo/` | nginx on Nomad with a rolling update |
 | `examples/shop/` | Two services plus a release pipeline with approvals and the decision matrix |
+
+## Re-run from the failed step
+
+A failed or cancelled run of a job has a **↻ From failed step** button (signed-in users; `POST /api/runs/<id>/rerun`).
+It starts a new run that:
+
+* builds the **same commit** as the original (the agent fetches its sha, even if the branch moved on) with the same params,
+* marks the steps that passed as success ("passed in #N") without running them,
+* gets their `ctx.upload` files back into the workspace and `ctx.vars` as of the last passed step.
+
+Everything else runs normally, including steps that were skipped because of the failure. Anything a passed step left
+outside the workspace and the uploads (a pushed image, a started service, files it never uploaded) is not restored:
+a later step that needs a file from an earlier one should `ctx.upload` it.
+

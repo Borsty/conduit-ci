@@ -193,11 +193,17 @@ def run_job(client, job, no_docker):
             shutil.copytree(job["repo"], tmp, dirs_exist_ok=True, ignore=shutil.ignore_patterns("node_modules", ".venv"))
         else:
             subprocess.run(["git", "clone", "-q", "--depth", "1", "--branch", job["ref"], job["repo"], tmp], check=True)
+            if job.get("sha"):   # re-run: the commit of the original run, even if the branch moved on
+                head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=tmp, capture_output=True, text=True).stdout.strip()
+                if head != job["sha"]:
+                    subprocess.run(["git", "fetch", "-q", "--depth", "1", "origin", job["sha"]], cwd=tmp, check=True)
+                    subprocess.run(["git", "checkout", "-q", "FETCH_HEAD"], cwd=tmp, check=True)
         pl = load_pipeline(os.path.join(tmp, job["file"]))
         client.post(ev, {"events": [], "steps": pl.describe(), "meta": git_meta(tmp)})
         beat.set()
         Run(pl, os.path.dirname(os.path.join(tmp, job["file"])), client, server_run=job["run"], no_docker=no_docker,
-            params=job.get("params"), attempt=job.get("attempt")).execute()
+            params=job.get("params"), attempt=job.get("attempt"), skip=job.get("skip"),
+            rerun_number=job.get("rerun_number"), vars=job.get("vars")).execute()
     except Exception as e:
         client.post(ev, {"events": [
             {"t": time.time(), "kind": "log", "step": "agent", "text": f"✗ {e}"},

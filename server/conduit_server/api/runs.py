@@ -106,6 +106,11 @@ def decide_approval(req, rid, step):
     runs.decide(rid, step, bool(req.body().get("ok")), req.name)
 
 
+@route("POST", RUN + "/rerun", by="user")
+def rerun(req, rid):
+    return created({"id": runs.rerun(rid, req.name)})
+
+
 @route("POST", RUN + "/cancel", by="user")
 def cancel_run(req, rid):
     if not runs.cancel(rid, req.name):

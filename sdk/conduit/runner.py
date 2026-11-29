@@ -8,6 +8,7 @@ The workspace (project folder) is mounted at ``/workspace`` in every container.
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import re
 import signal
@@ -447,10 +448,12 @@ class Secrets:
 class Run:
     def __init__(self, pipeline: Pipeline, workspace: str, client: Client | None = None, server_run: str | None = None,
                  only: list[str] | None = None, no_docker=False, quiet=False, meta: dict | None = None,
-                 params: dict | None = None, attempt: int | None = None):
+                 params: dict | None = None, attempt: int | None = None, skip: list[str] | None = None,
+                 rerun_number: int | None = None, vars: dict | None = None):
         self.pipeline, self.workspace = pipeline, os.path.abspath(workspace)
         self.client, self.no_docker, self.only = client, no_docker, only
-        self.vars, self.containers, self.services = {}, {}, {}
+        self.vars, self.containers, self.services = dict(vars or {}), {}, {}
+        self.skip, self.rerun_number = set(skip or ()), rerun_number   # re-run: steps that passed in run #rerun_number
         self.nomad_env: dict[str, list[str]] = {}   # container -> NOMAD_* variables Nomad injected
         self.procs: set = set()   # host processes of running steps (own process group, paused with SIGSTOP)
         self.server_run = server_run
@@ -633,8 +636,29 @@ class Run:
             res = "allowed_failure" if s.allow_failure else "failed"
             if self.reporter.cancel.is_set():   # killed by an abort, not a real failure
                 res = "cancelled"
-        self.reporter.emit("step_end", step=s.name, status=res, duration=time.time() - st)
+        extra = {"vars": self._vars()} if res == "success" and self.vars else {}
+        self.reporter.emit("step_end", step=s.name, status=res, duration=time.time() - st, **extra)
         return res
+
+    def _vars(self) -> dict:
+        """ctx.vars for a later re-run: JSON values only, secrets masked, at most 64 KB."""
+        out = {}
+        for k, v in self.vars.items():
+            try:
+                out[str(k)] = json.loads(self.reporter.mask(json.dumps(v)))
+            except (TypeError, ValueError):
+                continue
+        return out if len(json.dumps(out)) <= 65536 else {}
+
+    def _restore(self):
+        """Re-run: put the files the skipped steps uploaded back into the workspace."""
+        c, root = self.client, Path(self.workspace).resolve()
+        for a in c.get(f"/api/runs/{self.server_run}/artifacts"):
+            out = (root / a["name"]).resolve()
+            if a.get("step") in self.skip and out.is_relative_to(root):
+                out.parent.mkdir(parents=True, exist_ok=True)
+                c.get_file(f"/api/runs/{self.server_run}/artifacts/{a['id']}", out)
+                self.reporter.emit("log", step="conduit", text=f"restored {a['name']} ({a['step']})")
 
     def execute(self) -> bool:
         """Starts each step as soon as all its ``needs`` and ``after`` are done; up to ``parallel`` at once."""
@@ -645,6 +669,10 @@ class Run:
             if missing:
                 raise SystemExit(f"unknown steps: {', '.join(sorted(missing))}")
         self.reporter.emit("run_start", pipeline=self.pipeline.name, steps=self.pipeline.describe())
+        if self.skip and self.client and self.server_run:
+            self.reporter.emit("log", step="conduit", text=f"↻ re-run of #{self.rerun_number}: skipping "
+                               + ", ".join(sorted(self.skip)))
+            self._restore()
         pool = ThreadPoolExecutor(max_workers=self.pipeline.parallel, thread_name_prefix="step")
         pending, running = list(steps), {}
         try:
@@ -659,6 +687,11 @@ class Run:
                             continue
                         pending.remove(s)
                         progressed = True
+                        if s.name in self.skip:
+                            state[s.name] = "success"
+                            self.reporter.emit("step_end", step=s.name, status="success", duration=0,
+                                               reason=f"passed in #{self.rerun_number}" if self.rerun_number else "passed before")
+                            continue
                         ctx = Context(self, s)
                         skip = self._skip_reason(s, state, ctx)
                         if skip:
@@ -701,7 +734,7 @@ def git_meta(workspace) -> dict:
         return r.stdout.strip() if r.returncode == 0 else None
     return {k: v for k, v in {"branch": g("rev-parse", "--abbrev-ref", "HEAD"), "commit": g("rev-parse", "--short", "HEAD"), "sha": g("rev-parse", "HEAD"),
                               "message": g("log", "-1", "--format=%s"), "host": os.uname().nodename,
-                              "user": os.environ.get("USER")}.items() if v}
+                              "user": os.environ.get("USER")}.items() if v and v != "HEAD"}
 
 
 def workspace_of(pipeline_file: str) -> str:

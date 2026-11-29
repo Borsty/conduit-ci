@@ -36,6 +36,28 @@ def new_run(job, pipeline, source, meta, ws, steps="[]") -> str:
     return rid
 
 
+def rerun(rid: str, by: str) -> str:
+    """New run of a failed/cancelled run that skips the steps that passed: same commit, params and ctx.vars (as of
+    the last passed step), and the files those steps uploaded."""
+    old = get_run(rid)
+    if old["status"] not in ("failed", "cancelled"):
+        raise ValueError("only failed or cancelled runs can be re-run from the failed step")
+    if not old["job"] or not one("SELECT 1 FROM jobs WHERE id=?", (old["job"],)):
+        raise ValueError("run has no job (started from the command line)")
+    passed = [s["name"] for s in old["steps"] if s.get("status") == "success"]
+    if not passed:
+        raise ValueError("no step passed: use Run again")
+    last = one("SELECT data FROM events WHERE run=? AND kind='step_end' AND data LIKE '%\"vars\"%' "
+               "ORDER BY seq DESC LIMIT 1", (rid,))
+    vars_ = (json.loads(last["data"]).get("vars") if last else None) or {}
+    om = old["meta"]
+    meta = {"by": by, "ref": om.get("ref"), "rerun_of": rid, "rerun_number": old["number"], "skip": passed,
+            **{k: om[k] for k in ("params", "sha", "branch") if om.get(k)}, **({"vars": vars_} if vars_ else {})}
+    new = new_run(old["job"], old["pipeline"], "rerun", meta, old["workspace"] or "default")
+    artifacts.copy(rid, new, passed)
+    return new
+
+
 def cancel(rid: str, by: str) -> str | None:
     """Queued runs end at once. Starting/running ones belong to their agent: they get a request the agent reads
     from its next events POST (it stops the containers and reports 'cancelled'). Returns the resulting state."""
@@ -65,8 +87,11 @@ def claim_next(agent: str, labels=()) -> dict | None:
             c.execute("UPDATE runs SET status='starting', agent=?, seen=? WHERE id=?", (agent, time.time(), r["id"]))
     if not r:
         return None
+    m = json.loads(r["meta"] or "{}")
     return {"run": r["id"], "repo": r["repo"], "ref": r["ref"], "file": r["file"], "workspace": r["workspace"],
-            "params": json.loads(r["meta"] or "{}").get("params") or {}, "attempt": r["attempt"] or 1}
+            "params": m.get("params") or {}, "attempt": r["attempt"] or 1,
+            **({"skip": m["skip"], "rerun_number": m.get("rerun_number"), "vars": m.get("vars") or {}} if m.get("skip") else {}),
+            **({"sha": m["sha"]} if m.get("sha") and m.get("rerun_of") else {})}
 
 
 def set_steps(rid: str, steps: list[dict], meta: dict):
