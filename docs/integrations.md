@@ -21,7 +21,8 @@ Server administration (`python server.py <command>`, inside the container `docke
 | `adduser NAME [admin\|dev\|viewer]` | Create a user or reset the password (password on stdin, min. 12 characters); role default `admin` |
 | `token NAME` | Create an API token; printed once |
 | `setsecret NAME` | Store a secret (value on stdin) |
-| `rotate-key NEW_KEY_FILE` | Re-encrypt all secrets with a new master key |
+| `rotate-key NEW_KEY_FILE` | Re-encrypt all secrets (and the OIDC signing keys) with a new master key |
+| `idp-rotate` | New OIDC signing key for step tokens; the previous one stays published ([Cloud access](cloud-auth.md)) |
 
 ## Roles
 

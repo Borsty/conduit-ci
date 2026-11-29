@@ -5,6 +5,7 @@
     python3 server.py token <name> [scope] [trigger]  # API token, printed once; scope: secret globs (* = all), trigger: pipeline globs (default - = none)
     python3 server.py setsecret <NAME>      # secret value from stdin (e.g. for scripts without a UI login)
     python3 server.py rotate-key <new.key> # re-encrypt all secrets with a new master key
+    python3 server.py idp-rotate            # new OIDC signing key for pipeline ID tokens (previous one stays in the JWKS)
     python3 server.py cleanup [--dry-run]   # apply the retention policy now (also runs hourly)
     python3 server.py config                # show the effective configuration (YAML + environment)
 
@@ -15,7 +16,7 @@ import re
 import sys
 from http.server import ThreadingHTTPServer
 
-from conduit_server import accounts, config, metrics, poller, retention, runs, store, vault
+from conduit_server import accounts, config, idp, metrics, poller, retention, runs, store, vault
 from conduit_server.settings import AGENT_TIMEOUT, BASE, DATA, PORT, ROLES
 import conduit_server.api  # noqa: F401  (registers the routes)
 from conduit_server.web import Handler
@@ -70,6 +71,9 @@ def main(argv):
     elif cmd == "cleanup" and args in ([], ["--dry-run"]):
         vault.master_key()
         print(retention.cleanup(dry_run=bool(args)))
+    elif cmd == "idp-rotate" and not args:
+        vault.master_key()
+        print(f"new OIDC signing key {idp.rotate()}")
     elif cmd == "config":
         print(config.describe())
     elif cmd == "token" and len(args) in (1, 2, 3):

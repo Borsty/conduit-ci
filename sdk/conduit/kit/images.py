@@ -12,3 +12,4 @@ SNYK_IMAGE = "snyk/snyk:alpine"              # code, container, iac
 SNYK_MAVEN_IMAGE = "snyk/snyk:maven-3-jdk-21"
 SNYK_GRADLE_IMAGE = "snyk/snyk:gradle-8-jdk21"
 SNYK_NODE_IMAGE = "snyk/snyk:node"
+TERRAFORM_IMAGE = "hashicorp/terraform:1.10"

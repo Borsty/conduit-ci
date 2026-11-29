@@ -41,7 +41,7 @@ A fully commented template: [`deploy/conduit.example.yaml`](../deploy/conduit.ex
 |---|---|---|---|
 | `port` | `PORT` | `8000` | HTTP port. The image's `HEALTHCHECK` assumes 8000 and an empty base path; change it too if you change these. |
 | `base_path` | `CONDUIT_BASE` | `""` (root) | Optional path prefix of UI and API, e.g. `/ci`. |
-| `public_url` | `CONDUIT_PUBLIC_URL` | derived | External URL **without** the base path, e.g. `https://ci.example.com`. Used for the OIDC redirect. If unset, built from `X-Forwarded-Proto` and `Host`. |
+| `public_url` | `CONDUIT_PUBLIC_URL` | derived | External URL **without** the base path, e.g. `https://ci.example.com`. Used for the OIDC redirect and **required for the step token issuer** ([Cloud access](cloud-auth.md)): without it the issuer is off. If unset, built from `X-Forwarded-Proto` and `Host`. |
 | `data_dir` | `CONDUIT_DATA` | `./data` (image: `/data`) | SQLite database. On NFS the server uses `journal_mode=DELETE`; run one instance only. |
 | `max_streams` | `CONDUIT_MAX_STREAMS` | `64` | Max. concurrent live streams (SSE): run views plus one per connected agent. |
 | `agent_timeout` | `CONDUIT_AGENT_TIMEOUT` | `120` | Seconds without a sign of life from its agent before a running run is marked failed. |

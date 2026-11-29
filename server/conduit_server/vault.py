@@ -115,4 +115,6 @@ def rotate_key(new_path):
     with transaction() as c:
         for n, v in plain.items():
             c.execute("UPDATE secrets SET value=? WHERE name=?", (encrypt(n, v, new), n))
-    print(f"{len(plain)} secrets encrypted with the new key. Now install {new_path} as the master key.")
+    from . import idp
+    n = idp.reencrypt(new)
+    print(f"{len(plain)} secrets and {n} OIDC signing key(s) encrypted with the new key. Now install {new_path} as the master key.")

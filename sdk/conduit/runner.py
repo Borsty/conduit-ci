@@ -234,14 +234,42 @@ class Context:
         """A secret written to a file (mode 600) in the workspace, e.g. a Maven ``settings.xml``: returns its path
         relative to the workspace (the working directory of ``ctx.sh`` on the host and in containers).
         Deleted when the run ends. Its lines are not masked: do not print the file."""
-        v = self.run.secrets.get(name)
+        return self.write_secret_file(name, self.run.secrets.get(name))
+
+    def write_secret_file(self, name: str, v: str) -> str:
+        """Like ``secret_file`` for a value the step made itself (e.g. an OIDC token)."""
         d = os.path.join(self.workspace, SECRET_DIR)
         os.makedirs(d, mode=0o700, exist_ok=True)
         path = os.path.join(d, name)
-        with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        tmp = path + ".tmp"   # replaced atomically: a reader (e.g. an AWS SDK re-reading a token) never sees half a file
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
             f.write(v)
-        os.chmod(path, 0o644 if not self.run.no_docker else 0o600)   # steps may run as another user in containers
+        os.chmod(tmp, 0o644 if not self.run.no_docker else 0o600)   # steps may run as another user in containers
+        os.replace(tmp, path)
         return f"{SECRET_DIR}/{name}"
+
+    def id_token(self, audience: str, environment: str | None = None, ttl: int | None = None) -> str:
+        """Short-lived OIDC token (JWT) signed by the server, for cloud web identity federation (AWS
+        AssumeRoleWithWebIdentity, GCP, Azure). Only for runs an agent claimed, while this step runs.
+        ``environment`` (e.g. "prod") lands in ``sub`` and needs a ``ctx.approve`` in this step first."""
+        c = self.run.client
+        if not c or not self.run.server_run:
+            raise StepFailed("ctx.id_token needs the server (a run started by an agent)")
+        self.reporter.flush()   # the server must know that this step is running (and approved)
+        body = {"step": self.step, "audience": audience, **({"environment": environment} if environment else {}),
+                **({"ttl": ttl} if ttl else {})}
+        try:
+            t = c.post(f"/api/runs/{self.run.server_run}/id-token", body)
+        except RuntimeError as e:
+            raise StepFailed(f"OIDC token refused: {e}") from None
+        self.reporter.masks.append(t["token"])
+        return t["token"]
+
+    def path(self, rel: str, image: str | None = None) -> str:
+        """Absolute path of a workspace file as ``ctx.sh(..., image=image)`` sees it (``/workspace/...`` in containers)."""
+        image = image or self.step_obj.image or self.run.pipeline.image or "host"
+        root = self.workspace if self.run.no_docker or image == "host" else "/workspace"
+        return f"{root}/{rel}"
 
     def login(self, name: str) -> tuple[str, str]:
         """A username/password secret (stored as ``user:password``) → (user, password); the password is masked."""

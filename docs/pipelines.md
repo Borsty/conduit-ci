@@ -127,6 +127,8 @@ Cycles and unknown dependencies are reported before anything runs.
 | `ctx.sh(cmd, env=None, check=True, image=None)` | Run a shell command in the step's container. Returns the exit code; raises on failure if `check`. |
 | `ctx.log(text)` | Write a line to the step log. |
 | `ctx.secret_file(name)` | Writes a secret (e.g. type *Config file*: a Maven `settings.xml`, `.npmrc`, kubeconfig) to `.conduit-secrets/<name>` in the workspace and returns that relative path, valid in `ctx.sh` on the host and in containers: `ctx.sh(f"mvn -s {ctx.secret_file('MAVEN_SETTINGS')} deploy")`. Deleted when the run ends; its content is not masked line by line, so don't print it, and keep `.conduit-secrets/` out of anything you commit or archive. |
+| `ctx.id_token(audience, environment=None, ttl=None)` | Short-lived OIDC token signed by the server for cloud federation (AWS, …); only in runs an agent claimed. Usually via `kit.cloud_auth`, see [Cloud access](cloud-auth.md). |
+| `ctx.path(rel, image=None)` | Absolute path of a workspace file as a command in `image` sees it (`/workspace/…` in containers). |
 | `ctx.login(name)` | A *Username / password* secret as `(user, password)`; the password is masked in the log. |
 | `ctx.secret(name)` | Secret value: `CONDUIT_SECRET_<NAME>` from the environment first, then the server. Masked as `•••` in all logs. |
 | `ctx.vars` | Dict shared between steps of the run. Parallel steps must not write the same key. JSON values are kept with each passed step (secrets masked, up to 64 KB) for a re-run from the failed step. |
@@ -217,6 +219,8 @@ from the secrets named on the cluster. Which Nomad ACL policy the token needs: [
 | `kit.snyk(ctx, mode, threshold="high")` | Snyk `test` / `code` / `container` / `iac`, secret `SNYK_TOKEN`; fails at `threshold` |
 | `kit.apidog(ctx, scenario=…, environment=…)` | Apidog CLI run, secret `APIDOG_ACCESS_TOKEN`, JUnit report |
 | `kit.nomad_deploy(...)` | See above |
+| `kit.terraform(ctx, dir, auth=…, apply_auth=…)` | init → plan → summary → approval → apply of the saved plan, outputs; see [Cloud access & Terraform](cloud-auth.md) |
+| `kit.cloud_auth(ctx, "aws", role_arn=…)` | Environment for AWS via OIDC (no stored keys) |
 | `kit.route`, `kit.gate`, `kit.not_manual` | Release decision matrix |
 
 Own helpers and new kit modules: see [Extending](extending.md).
@@ -253,7 +257,9 @@ done/cached/error and their times, or `Step n/m` of the legacy builder), each Ma
 reactor, current plugin goal, test counts, reactor summary) and each `nomad job plan`/`nomad job run` (plan changes,
 evaluation → deployment, desired/placed/healthy per task group) and each `apidog run` (Apidog CLI test scenarios:
 requests and assertions passed/failed, current folder and request, failed checks per request, iteration n/m, and the
-summary table at the end; keep the default `cli` reporter). Nothing to configure: `ctx.sh`, `docker_build`,
+summary table at the end; keep the default `cli` reporter) and each `terraform plan`/`apply`/`destroy` (resources
+to create/update/destroy/replace, the plan counts, then per resource running/done with its time, `Apply complete!`
+and the first error; `kit.terraform` runs with `-no-color`). Nothing to configure: `ctx.sh`, `docker_build`,
 `kit.maven` and `kit.nomad_deploy` all produce output it recognises. **▤ Console** hides or shows the raw log (kept
 per browser).
 

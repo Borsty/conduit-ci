@@ -45,11 +45,12 @@ python -m conduit run            # runs locally, in Docker, exactly like the age
 - **Login**: local users (scrypt) and optional **OIDC single sign-on** (Keycloak or any OIDC provider).
 - **Built-in MCP server** so AI assistants can list runs, read logs and trigger pipelines.
 - **Kit** for Java shops: Maven, Gradle, JUnit reports, Snyk, Apidog, Nomad deploys.
+- **Terraform and cloud access via OIDC**: `kit.terraform` (plan → summary → approval → apply of the saved plan); Conduit is an OIDC identity provider for steps, so AWS roles are assumed with short-lived tokens (`AssumeRoleWithWebIdentity`) instead of stored keys, and a `prod` role can require a human approval.
 - **Artifacts**: upload files per run (`ctx.upload`), content-addressed store on the data volume or S3, download
   in the run view.
 - **Test reports**: JUnit, Surefire and Apidog results via `ctx.test_report`, failing cases, a trend per pipeline and
   flaky-test detection. Log search over recent runs.
-  Live progress panels for docker build, Maven, Nomad deploys and Apidog CLI test runs (raw console toggleable), ETA from recent step times.
+  Live progress panels for docker build, Maven, Nomad deploys, Apidog CLI test runs and Terraform plan/apply (raw console toggleable), ETA from recent step times.
 - **Build parameters** per job: text, multi-line, dropdown, number and checkbox fields with scripted defaults (`R-{next}`, `{inc:revision}`, `{date}`, `{branch}`, `{branch~main|release/.*}`), validated on the server.
 - **Multibranch jobs**: a branch regex per job; new branches are discovered by the poller and webhooks, each built on its own, branch chosen when triggering.
 - **Re-run from the failed step**: same commit and parameters, passed steps skipped, their uploads and `ctx.vars`
@@ -77,6 +78,7 @@ without the key, stored secrets cannot be decrypted.
 | | |
 |---|---|
 | [Pipelines](docs/pipelines.md) | Writing pipelines: steps, containers, services, secrets, UI widgets, release flows, the kit |
+| [Cloud access & Terraform](docs/cloud-auth.md) | OIDC tokens for steps, AWS role setup, `kit.terraform`, key rotation |
 | [Extending](docs/extending.md) | Own helpers, new kit modules, new `ctx` methods, widgets and event kinds |
 | [Configuration](docs/configuration.md) | YAML config file, environment overrides, every option, OIDC/Keycloak |
 | [Deployment](docs/deployment.md) | Docker, Docker Compose, Nomad, reverse proxy, agents, backups |
