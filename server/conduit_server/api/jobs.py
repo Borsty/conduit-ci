@@ -4,7 +4,7 @@ import time
 import uuid
 
 from .. import accounts, params as P, scm, views
-from ..inputs import clean_folder, clean_params, clean_tags, clean_ws
+from ..inputs import clean_secret_name, clean_folder, clean_params, clean_tags, clean_ws
 from ..runs import new_run
 from ..settings import NAME_RE
 from ..store import db, one, write
@@ -46,12 +46,12 @@ def create_job(req):
     if not NAME_RE.match(name) or not b.get("repo"):
         raise ValueError("name (A-Z, 0-9, _.-) and repository required")
     jid = uuid.uuid4().hex[:12]
-    write("INSERT INTO jobs (id,name,repo,ref,file,created,folder,tags,workspace,poll,labels,max_parallel,params) "
-          "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    write("INSERT INTO jobs (id,name,repo,ref,file,created,folder,tags,workspace,poll,labels,max_parallel,params,git_secret) "
+          "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
           (jid, name, str(b["repo"])[:500], str(b.get("ref") or "main")[:100], str(b.get("file") or "pipeline.py")[:200],
            time.time(), clean_folder(b.get("folder")), json.dumps(clean_tags(b.get("tags"))), clean_ws(b.get("workspace")),
            _flag(b.get("poll")), json.dumps(clean_tags(b.get("labels"))), _limit(b.get("max_parallel")),
-           json.dumps(P.clean_defs(b.get("params")))))
+           json.dumps(P.clean_defs(b.get("params"))), clean_secret_name(b.get("git_secret"))))
     return created({"id": jid})
 
 
@@ -101,11 +101,12 @@ def update_job(req, jid):
     labels = json.dumps(clean_tags(b.get("labels", json.loads(j["labels"] or "[]"))))
     limit = _limit(b.get("max_parallel", j["max_parallel"]))
     defs = json.dumps(P.clean_defs(b["params"])) if "params" in b else j["params"]
-    write("UPDATE jobs SET folder=?, tags=?, repo=?, ref=?, file=?, workspace=?, poll=?, labels=?, max_parallel=?, params=? "
+    write("UPDATE jobs SET folder=?, tags=?, repo=?, ref=?, file=?, workspace=?, poll=?, labels=?, max_parallel=?, params=?, git_secret=? "
           "WHERE id=?",
           (clean_folder(b.get("folder", j["folder"])), json.dumps(clean_tags(b.get("tags", json.loads(j["tags"] or "[]")))),
            repo[:500], str(b.get("ref") or j["ref"])[:100], str(b.get("file") or j["file"])[:200], ws,
-           _flag(b.get("poll", j["poll"])), labels, limit, defs, jid))
+           _flag(b.get("poll", j["poll"])), labels, limit, defs,
+           clean_secret_name(b.get("git_secret", j["git_secret"])), jid))
     write("UPDATE runs SET workspace=? WHERE job=?", (ws, jid))
 
 

@@ -17,6 +17,14 @@ def clean_ws(v) -> str:
     return w
 
 
+def clean_secret_name(v) -> str:
+    """Name of a secret (or empty), e.g. the Git credentials of a job."""
+    v = str(v or "").strip()
+    if v and not re.fullmatch(r"[A-Za-z0-9_]{1,64}", v):
+        raise ValueError("secret name: A-Z, 0-9, _ (max. 64)")
+    return v
+
+
 def clean_folder(v) -> str:
     """Folder path ``team/backend``: segments like names, no empty ones, at most 5 levels."""
     parts = [x.strip() for x in str(v or "").strip("/").split("/") if x.strip()]

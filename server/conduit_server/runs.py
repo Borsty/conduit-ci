@@ -91,7 +91,7 @@ def claim_next(agent: str, labels=()) -> dict | None:
         if MAX_RUNS and c.execute(f"SELECT COUNT(*) FROM runs WHERE status IN {ACTIVE}").fetchone()[0] >= MAX_RUNS:
             return None
         busy = {x[0]: x[1] for x in c.execute(f"SELECT job, COUNT(*) FROM runs WHERE status IN {ACTIVE} GROUP BY job")}
-        for q in c.execute("SELECT r.id, r.job, r.meta, r.workspace, r.attempt, j.repo, j.ref, j.file, j.labels, "
+        for q in c.execute("SELECT r.id, r.job, r.meta, r.workspace, r.attempt, j.repo, j.ref, j.file, j.labels, j.git_secret, "
                            "j.max_parallel FROM runs r JOIN jobs j ON j.id=r.job WHERE r.status='queued' "
                            "ORDER BY r.created LIMIT 200"):
             if q["max_parallel"] and busy.get(q["job"], 0) >= q["max_parallel"]:
@@ -106,6 +106,7 @@ def claim_next(agent: str, labels=()) -> dict | None:
     m = json.loads(r["meta"] or "{}")
     return {"run": r["id"], "repo": r["repo"], "ref": r["ref"], "file": r["file"], "workspace": r["workspace"],
             "params": m.get("params") or {}, "attempt": r["attempt"] or 1,
+            **({"git_secret": r["git_secret"]} if r["git_secret"] else {}),
             **({"skip": m["skip"], "rerun_number": m.get("rerun_number"), "vars": m.get("vars") or {}} if m.get("skip") else {}),
             **({"sha": m["sha"]} if m.get("sha") and m.get("rerun_of") else {})}
 

@@ -35,6 +35,17 @@ python -m conduit agent                          # pick up runs started in the U
 python -m conduit trigger <pipeline> -p k=v --wait   # start a pipeline on the server (token with trigger scope)
 ```
 
+### Private repositories
+
+A job's **Git credentials** field names a secret (scope of the job's workspace) that the agent uses for the clone:
+
+- **SSH private key** (value starts with `-----BEGIN`): use a `git@host:owner/repo.git` URL. The host key is accepted
+  on first contact (no pinning). The poller cannot use SSH keys, so "watch branch" does not work: use a webhook.
+- **Token** (anything else): use an `https://` URL; sent as `x-access-token:<token>` Basic auth, which GitHub,
+  Gitea and GitLab accept. Also used by the poller.
+
+The agent's token needs read access to that secret. Leave the field empty for public repositories.
+
 ## Build parameters
 
 A job can define typed parameters (job drawer → *Build parameters*): text, multi-line text, dropdown, number

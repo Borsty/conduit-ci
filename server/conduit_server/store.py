@@ -62,6 +62,7 @@ MIGRATIONS = [
     ("jobs", "hook", "TEXT"),                    # encrypted webhook secret, NULL = no webhook
     ("jobs", "labels", "TEXT DEFAULT '[]'"),     # agent labels a run of this job needs
     ("jobs", "max_parallel", "INTEGER"),         # runs of this job at once (NULL/0 = no limit)
+    ("jobs", "git_secret", "TEXT DEFAULT ''"),   # name of the secret with the SSH key / HTTPS token for cloning
     ("tokens", "secrets", "TEXT DEFAULT '*'"),
     ("tokens", "trigger", "TEXT DEFAULT '-'"),   # pipelines the token may start: comma-separated name globs, - = none   # secret names the token may read: comma-separated globs
     ("runs", "attempt", "INTEGER DEFAULT 1"),

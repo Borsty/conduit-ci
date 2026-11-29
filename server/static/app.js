@@ -179,12 +179,15 @@ function drawPipelines() {
   document.querySelectorAll('details.grp').forEach(d => d.addEventListener('toggle', () => localStorage.setItem('conduit.closed.' + d.dataset.key, d.open ? '0' : '1')));
 }
 function jobForm(j = {}) {
+  api('/secrets').then(l => { const d = document.getElementById('dl-secrets'); if (d) d.innerHTML = [...new Set(l.map(x => x.name.split('/').pop()))].map(n => `<option value="${esc(n)}">`).join(''); }).catch(() => {});
   const folders = [...new Set((pipeData?.jobs || []).map(x => x.folder).filter(Boolean))].sort();
   return `<label>Workspace</label><select name="workspace">${wsOpts(j.workspace || WS)}</select><label>Folder (optional, nest with /)</label><input name="folder" list="dl-folders" value="${esc(j.folder || '')}" placeholder="team-a/backend">
     <datalist id="dl-folders">${folders.map(f => `<option value="${esc(f)}">`).join('')}</datalist>
     <label>Tags (comma-separated)</label><input name="tags" value="${esc((j.tags || []).join(', '))}" placeholder="java, nomad, demo">
     <label>Agent labels (comma-separated; only agents with all of them take this job)</label><input name="labels" value="${esc((j.labels || []).join(', '))}" placeholder="docker, arm64">
     <label>Max. parallel runs (empty = no limit; 1 = one after the other, e.g. for deploys)</label><input name="max_parallel" type="number" min="0" max="1000" value="${j.max_parallel || ''}">
+    <label>Git credentials (optional: name of a secret with an SSH private key or an HTTPS access token)</label><input name="git_secret" list="dl-secrets" value="${esc(j.git_secret || '')}" placeholder="GIT_DEPLOY_KEY" pattern="[A-Za-z0-9_]{1,64}">
+    <datalist id="dl-secrets"></datalist><p class="sub">SSH key → use a <code>git@host:owner/repo.git</code> URL; the host key is accepted on first contact. Token → https URL; "watch branch" uses it too (SSH repositories need a webhook instead).</p>
     <input type="hidden" name="poll" value="0"><label class="check"><input type="checkbox" name="poll" value="1"${j.poll ? ' checked' : ''}> Watch branch: run automatically on a new commit (http(s) repositories only)</label>
     <label>Build parameters (<code>ctx.params</code>)</label><p class="sub">Defaults may use placeholders: <code>{next}</code> new build number, <code>{last}</code>, <code>{date}</code>, <code>{datetime}</code>, <code>{ref}</code>, <code>{prev:NAME}</code> last value, <code>{inc:NAME|R-1}</code> last value + 1. Example: <code>R-{next}</code>.</p>
     <div id="prows">${(j.params || []).map(paramRow).join('')}</div><button class="btn sm ghost" type="button" data-pact="add">+ Parameter</button>`;

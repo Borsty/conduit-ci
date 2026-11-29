@@ -5,6 +5,7 @@ Only http(s) repositories; the first look at a job only remembers the commit.
 """
 from __future__ import annotations
 
+import base64
 import os
 import sys
 import threading
@@ -13,16 +14,20 @@ import urllib.request
 
 from .runs import new_run
 from .store import one, rows, write
+from .vault import secret_value
 
 INTERVAL = max(30, int(os.environ.get("CONDUIT_POLL_INTERVAL", 120)))
 
 
-def remote_head(repo: str, ref: str, timeout: float = 15) -> str | None:
-    """Commit the branch ``ref`` points to, or None (unknown branch, non-HTTP repo)."""
+def remote_head(repo: str, ref: str, timeout: float = 15, token: str = "") -> str | None:
+    """Commit the branch ``ref`` points to, or None (unknown branch, non-HTTP repo). ``token``: HTTPS access token."""
     if not repo.startswith(("https://", "http://")):
         return None
     url = repo.rstrip("/") + ("" if repo.rstrip("/").endswith(".git") else ".git") + "/info/refs?service=git-upload-pack"
-    req = urllib.request.Request(url, headers={"User-Agent": "conduit-ci", "Git-Protocol": "version=1"})
+    h = {"User-Agent": "conduit-ci", "Git-Protocol": "version=1"}
+    if token:
+        h["Authorization"] = "Basic " + base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    req = urllib.request.Request(url, headers=h)
     with urllib.request.urlopen(req, timeout=timeout) as r:
         body = r.read(4_000_000)
     want = f"refs/heads/{ref}".encode()
@@ -33,10 +38,18 @@ def remote_head(repo: str, ref: str, timeout: float = 15) -> str | None:
     return None
 
 
+def git_token(j) -> str:
+    """HTTPS token from the job's Git credentials secret ('' without one, or if it holds an SSH key)."""
+    if not j["git_secret"]:
+        return ""
+    v = secret_value(j["git_secret"], j["workspace"]).strip()
+    return "" if v.startswith("-----BEGIN") else v
+
+
 def poll_once():
-    for j in rows("SELECT id, name, repo, ref, workspace, polled_sha FROM jobs WHERE poll=1"):
+    for j in rows("SELECT id, name, repo, ref, workspace, polled_sha, git_secret FROM jobs WHERE poll=1"):
         try:
-            sha = remote_head(j["repo"], j["ref"])
+            sha = remote_head(j["repo"], j["ref"], token=git_token(j))
         except Exception as e:   # network trouble: try again next round
             print(f"poll {j['name']}: {e}", file=sys.stderr, flush=True)
             continue
