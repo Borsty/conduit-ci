@@ -384,12 +384,21 @@ function drawRun(run) {
   const graph = levels(run.steps).map(col => `<div class="col">${col.map(s => `<div class="node ${esc(s.status)} ${RUN.step === s.name ? 'sel' : ''}" data-step="${esc(s.name)}">
       <div class="n"><span title="${esc(s.name)}">${esc(s.title || s.name)}</span>${st(s.status || 'pending')}</div>${s.description ? `<div class="desc" title="${esc(s.description)}">${esc(s.description)}</div>` : ''}<div class="img" title="${esc(s.image)}${s.after?.length ? ' · after: ' + esc(s.after.join(', ')) : ''}">${esc(s.image || '')} · ${nodeTime(s)}</div><div class="bar"${nodeBar(s)}></div></div>`).join('')}</div>`).join('');
   const logs = RUN.events.filter(e => (e.kind === 'log' || e.kind === 'step_end') && (!RUN.step || e.step === RUN.step));
-  let ln = 0;
+  let ln = 0, prev = null;
+  const byName = Object.fromEntries(run.steps.map(x => [x.name, x])), t0 = run.started || run.created;
+  const ts = e => e.t ? `<span class="ts" title="+${dur(Math.max(0, e.t - t0))} after start">${new Date(e.t * 1000).toLocaleTimeString([], { hour12: false })}</span>` : '<span class="ts"></span>';
   const lines = logs.map(e => {
-    if (e.kind === 'step_end') return `<div class="l"><span class="ln"></span><span class="sn">${esc(e.step)}</span><span class="ev">■ ${esc(ST[e.status] || e.status)}${e.duration ? ` in ${dur(e.duration)}` : ''}${e.reason ? ` (${esc(e.reason)})` : ''}</span></div>`;
+    let sep = '';
+    if (!RUN.step && e.step !== prev) {   // section header whenever the output switches to another step (parallel steps interleave)
+      const x = byName[e.step] || {};
+      sep = `<div class="lsec" data-step="${esc(e.step)}"><b>${esc(x.title || e.step)}</b>${x.title ? ` <span class="sub">${esc(e.step)}</span>` : ''}${x.description ? ` <span class="sub">· ${esc(x.description)}</span>` : ''}</div>`;
+      prev = e.step;
+    }
+    if (e.kind === 'step_end') return sep + `<div class="l">${ts(e)}<span class="ln"></span><span class="ev">■ ${esc(ST[e.status] || e.status)}${e.duration ? ` in ${dur(e.duration)}` : ''}${e.reason ? ` (${esc(e.reason)})` : ''}</span></div>`;
     const cls = e.cmd ? 'cmd' : e.text.startsWith('✗') ? 'bad' : '';
-    return `<div class="l"><span class="ln">${++ln}</span><span class="sn">${esc(e.step)}</span><span class="${cls}">${esc(e.text)}</span></div>`;
+    return sep + `<div class="l">${ts(e)}<span class="ln">${++ln}</span><span class="${cls}">${esc(e.text)}</span></div>`;
   }).join('');
+  const sel = RUN.step && byName[RUN.step], selHead = sel && (sel.title || sel.description) ? `<div class="stephead"><b>${esc(sel.title || sel.name)}</b>${sel.title ? ` <span class="sub mono">${esc(sel.name)}</span>` : ''}${sel.description ? `<div class="sub">${esc(sel.description)}</div>` : ''}</div>` : '';
   const widgets = RUN.events.filter(e => e.kind === 'ui' && e.widget.type !== 'theme' && (!RUN.step || e.widget.step === RUN.step)).map(e => widget(e.widget)).join('');
   const m = run.meta;
   main.innerHTML = `<div class="runhead"><div class="row"><a href="#/runs" class="sub">← Runs</a></div>
@@ -402,8 +411,8 @@ function drawRun(run) {
     ${RUN.kids?.length ? `<div class="card" style="margin-bottom:16px"><h2>Triggered pipelines</h2><table class="runs"><tbody>${RUN.kids.map(k => `<tr class="click" data-go="#/runs/${k.id}"><td>${st(k.status)}</td><td><b>${esc(k.pipeline)}</b> #${k.number}</td><td class="mono">${esc(Object.entries(k.meta.params || {}).map(([a, b]) => a + '=' + b).join(' '))}</td><td>${k.finished && k.started ? dur(k.finished - k.started) : '–'}</td></tr>`).join('')}</tbody></table></div>` : ''}
     ${testCard()}
     <div class="card" style="margin-bottom:16px"><h2>Flow</h2><div class="graph">${graph || '<span class="sub">Steps appear once an agent picks up the run …</span>'}</div></div>
-    <div class="split"><div><div class="tabs"><button data-step="" class="${RUN.step ? '' : 'on'}">All steps</button>${run.steps.map(s => `<button data-step="${esc(s.name)}" class="${RUN.step === s.name ? 'on' : ''}">${esc(s.name)}</button>`).join('')}<button class="tgl ${CONSOLE ? 'on' : ''}" data-act="console" title="Show or hide the raw log">▤ Console</button></div>
-      ${activityHtml(run)}${CONSOLE ? `<div class="log" id="log">${lines || '<div class="l"><span></span><span></span><span class="ev">no output yet</span></div>'}</div>` : RUN.act.length ? '' : '<div class="empty">Console hidden. Docker builds, Maven and Nomad deploys show up here as progress panels.</div>'}</div>
+    <div class="split"><div><div class="tabs"><button data-step="" class="${RUN.step ? '' : 'on'}">All steps</button>${run.steps.map(s => `<button data-step="${esc(s.name)}" class="${RUN.step === s.name ? 'on' : ''}" title="${esc(s.name + (s.description ? ' · ' + s.description : ''))}">${esc(s.title || s.name)}</button>`).join('')}<button class="tgl ${CONSOLE ? 'on' : ''}" data-act="console" title="Show or hide the raw log">▤ Console</button></div>
+      ${selHead}${activityHtml(run)}${CONSOLE ? `<div class="log" id="log">${lines || '<div class="l"><span></span><span></span><span class="ev">no output yet</span></div>'}</div>` : RUN.act.length ? '' : '<div class="empty">Console hidden. Docker builds, Maven and Nomad deploys show up here as progress panels.</div>'}</div>
       <div class="widgets${widgets || artCard(run) ? '' : ' none'}"><h2>Results</h2>${widgets || '<div class="sub">The pipeline can show badges, metrics, links, tables and text here with <code>ctx.ui.*</code>.</div>'}${artCard(run)}</div></div>`;
   const nl = document.getElementById('log');
   if (nl) nl.scrollTop = stick || !logEl ? nl.scrollHeight : logEl.scrollTop;
