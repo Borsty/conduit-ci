@@ -37,7 +37,7 @@ def make(svc: str, test_port: int) -> Pipeline:
     def apidog(ctx):
         url = f"{HOST}:{test_port}"
         ctx.sh(f"for i in $(seq 60); do wget -qO- {url}/health | grep -q {version(ctx)} && exit 0; sleep 2; done; exit 1")
-        kit.apidog(ctx, env_vars={"baseUrl": url}, fake=True)
+        kit.apidog(ctx, base_url=url, fake=True)
         ctx.vars["tested"] = True
 
     @p.step(after=[apidog], image="host", when=lambda ctx: target(ctx) == "" and ctx.params.get("gated") != "1")

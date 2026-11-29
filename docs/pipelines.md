@@ -217,7 +217,7 @@ from the secrets named on the cluster. Which Nomad ACL policy the token needs: [
 | `kit.maven(ctx, goals="verify", args="")`, `kit.gradle(ctx, tasks="build")` | Build with caches; JUnit results as widgets |
 | `kit.junit(ctx, pattern)` | Parse JUnit XML into badge + table |
 | `kit.snyk(ctx, mode, threshold="high")` | Snyk `test` / `code` / `container` / `iac`, secret `SNYK_TOKEN`; fails at `threshold` |
-| `kit.apidog(ctx, scenario=…, environment=…)` | Apidog CLI run, secret `APIDOG_ACCESS_TOKEN`, JUnit report |
+| `kit.apidog(ctx, suite=…/scenario=…/folder=…/case=…/collection=…, environment=…, base_url=…, env_vars=…)` | Apidog CLI run: token secret `APIDOG_ACCESS_TOKEN`, project/branch, target host and variables (also from secrets), JUnit report and live panel; see [API tests with Apidog](apidog.md) |
 | `kit.nomad_deploy(...)` | See above |
 | `kit.terraform(ctx, dir, auth=…, apply_auth=…)` | init → plan → summary → approval → apply of the saved plan, outputs; see [Cloud access & Terraform](cloud-auth.md) |
 | `kit.cloud_auth(ctx, "aws", role_arn=…)` | Environment for AWS via OIDC (no stored keys) |

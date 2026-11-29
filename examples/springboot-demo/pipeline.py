@@ -37,7 +37,7 @@ def deploy_test(ctx):
 def apidog(ctx):
     # Nomad reports "healthy" as soon as the task runs (no Consul): wait for the new version's health endpoint
     ctx.sh(f"for i in $(seq 60); do wget -qO- {TEST_URL}/actuator/health | grep -q UP && exit 0; sleep 2; done; exit 1")
-    kit.apidog(ctx, scenario=APIDOG_SCENARIO, environment=APIDOG_ENV, env_vars={"baseUrl": TEST_URL}, fake="auto")
+    kit.apidog(ctx, scenario=APIDOG_SCENARIO, environment=APIDOG_ENV, base_url=TEST_URL, fake="auto")
 
 
 @p.step(image=kit.SNYK_MAVEN_IMAGE)   # no needs: parallel to the build

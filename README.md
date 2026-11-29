@@ -78,6 +78,7 @@ without the key, stored secrets cannot be decrypted.
 | | |
 |---|---|
 | [Pipelines](docs/pipelines.md) | Writing pipelines: steps, containers, services, secrets, UI widgets, release flows, the kit |
+| [API tests with Apidog](docs/apidog.md) | `kit.apidog`: token, choosing scenario/suite/project/branch, target host, variables and secrets, run options |
 | [Cloud access & Terraform](docs/cloud-auth.md) | OIDC tokens for steps, AWS role setup, `kit.terraform`, key rotation |
 | [Extending](docs/extending.md) | Own helpers, new kit modules, new `ctx` methods, widgets and event kinds |
 | [Configuration](docs/configuration.md) | YAML config file, environment overrides, every option, OIDC/Keycloak |

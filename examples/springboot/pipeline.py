@@ -32,7 +32,7 @@ def services(ctx):
 
 @p.step(needs=[services], image=kit.NODE_IMAGE)
 def apidog(ctx):
-    kit.apidog(ctx, scenario="123456", environment="7890", env_vars={"baseUrl": "http://app:8080"})
+    kit.apidog(ctx, scenario="123456", environment="7890", base_url="http://app:8080")
 
 
 @p.step(image=kit.SNYK_MAVEN_IMAGE)   # no needs: runs parallel to the build

@@ -10,30 +10,87 @@ from .fake import use_fake
 from .images import NODE_IMAGE, PYTHON_IMAGE
 
 
+TARGETS = {"scenario": "-t", "folder": "-f", "suite": "--test-suite", "case": "--test-case"}
+
+
 def apidog(ctx, scenario: str | None = None, folder: str | None = None, environment: str | None = None,
            env_vars: dict | None = None, token_secret: str = "APIDOG_ACCESS_TOKEN", out: str = "reports/apidog",
            image: str = NODE_IMAGE, extra: str = "", check: bool = True, fake: bool | str = False,
-           cases: str = "apidog/cases.json") -> dict:
-    """Apidog CLI (``npx apidog-cli run``) against a service; ``env_vars`` e.g. {"baseUrl": "http://app:8080"}.
+           cases: str = "apidog/cases.json", *, suite: str | None = None, case: str | None = None,
+           collection: str | None = None, project: str | None = None, branch: str | None = None,
+           base_url: str | None = None, base_url_var: str = "baseUrl", global_vars: dict | None = None,
+           secret_vars: dict | None = None, variables: str | None = None, iterations: int | None = None,
+           iteration_data: str | None = None, on_error: str | None = None, timeout: int | None = None,
+           insecure: bool = False, ca_cert: str | None = None, upload_report: bool = False, html: bool = False,
+           version: str = "2") -> dict:
+    """Apidog API tests with the Apidog CLI (``apidog run``), result as JUnit widgets. Full guide: docs/apidog.md.
 
-    ``scenario`` = test scenario ID (-t), ``folder`` = folder ID (-f), ``environment`` = environment ID (-e).
-    Result: a JUnit report in ``out``, evaluated as widgets.
-    ``fake=True`` (or ``"auto"`` and no token secret): instead of the Apidog CLI, real HTTP checks from ``cases``
-    (JSON in the repo, see ``fake_apidog.py``) against ``env_vars["baseUrl"]``, same JUnit evaluation."""
-    if use_fake(ctx, fake, token_secret):
-        return _fake_apidog(ctx, cases, (env_vars or {}).get("baseUrl", ""), out, check)
-    if not (scenario or folder):
-        raise StepFailed("apidog: pass a scenario or folder")
-    parts = ["npx -y apidog-cli@latest run --access-token \"$APIDOG_ACCESS_TOKEN\""]
-    parts.append(f"-t {shlex.quote(scenario)}" if scenario else f"-f {shlex.quote(folder)}")
+    What to run, exactly one of:
+      ``scenario`` (-t) | ``folder`` (-f, all scenarios in a folder) | ``suite`` (--test-suite) | ``case`` (--test-case)
+      IDs from the Apidog app, need the access token (secret ``token_secret``), optionally ``project`` and
+      ``branch`` (sprint branch name) | ``collection``: an exported ``*.apidog-cli.json`` in the repo (no token).
+    Where: ``environment`` (Apidog environment ID) and/or ``base_url`` (sets the variable ``base_url_var``,
+      default ``baseUrl``; the requests or the environment must use ``{{baseUrl}}``).
+    Variables: ``env_vars`` (--env-var), ``global_vars`` (--global-var), ``secret_vars`` {"apiKey": "SECRET_NAME"}
+      (environment variables from Conduit secrets, never in the command line), ``variables`` (a JSON file).
+    Run: ``iterations``, ``iteration_data`` (CSV/JSON file or test data ID), ``on_error`` (ignore|continue|end),
+      ``timeout`` (ms per request), ``insecure``, ``ca_cert`` (PEM file), ``upload_report`` (overview to Apidog cloud),
+      ``html`` (HTML report kept as run artifact), ``extra`` (more CLI options), ``version`` (apidog-cli npm version).
+    ``fake=True`` (or ``"auto"`` without the token secret): own HTTP checks from ``cases`` instead (fake_apidog.py)."""
+    env_vars = dict(env_vars or {})
+    if base_url:
+        env_vars[base_url_var] = base_url
+    if not collection and use_fake(ctx, fake, token_secret):   # a collection needs no token
+        return _fake_apidog(ctx, cases, env_vars.get(base_url_var, ""), out, check)
+    picked = {k: v for k, v in {"scenario": scenario, "folder": folder, "suite": suite, "case": case,
+                                "collection": collection}.items() if v}
+    if len(picked) != 1:
+        raise StepFailed("apidog: pass exactly one of scenario, folder, suite, case or collection"
+                         + (f" (got {', '.join(picked)})" if picked else ""))
+    if on_error not in (None, "ignore", "continue", "end"):
+        raise StepFailed("apidog: on_error must be ignore, continue or end")
+    q = shlex.quote
+    parts = [f"npx -y apidog-cli@{q(version)} run"]
+    env = {}
+    if collection:
+        parts.append(q(collection))
+    else:
+        parts.append('--access-token "$APIDOG_ACCESS_TOKEN"')
+        env["APIDOG_ACCESS_TOKEN"] = ctx.secret(token_secret)
+        k, v = next(iter(picked.items()))
+        parts.append(f"{TARGETS[k]} {q(str(v))}")
+        if project:
+            parts.append(f"--project {q(str(project))}")
+        if branch:
+            parts.append(f"--branch {q(str(branch))}")
     if environment:
-        parts.append(f"-e {shlex.quote(environment)}")
-    for k, v in (env_vars or {}).items():
-        parts.append(f"--env-var {shlex.quote(f'{k}={v}')}")
-    parts += ["-r cli,junit", f"--out-dir {shlex.quote(out)}", extra]
-    rc = ctx.sh(" ".join(p for p in parts if p), env={"APIDOG_ACCESS_TOKEN": ctx.secret(token_secret)},
-                check=False, image=image)
+        parts.append(f"-e {q(str(environment))}")
+    parts += [f"--env-var {q(f'{k}={v}')}" for k, v in env_vars.items()]
+    parts += [f"--global-var {q(f'{k}={v}')}" for k, v in (global_vars or {}).items()]
+    for i, (k, sec) in enumerate((secret_vars or {}).items()):   # value only in the environment, masked in the log
+        env[f"APIDOG_SV{i}"] = ctx.secret(sec)
+        parts.append(f'--env-var {q(k)}="$APIDOG_SV{i}"')
+    if variables:
+        parts.append(f"--variables {q(variables)}")
+    if iterations:
+        parts.append(f"-n {int(iterations)}")
+    if iteration_data:
+        parts.append(f"-d {q(str(iteration_data))}")
+    if on_error:
+        parts.append(f"--on-error {on_error}")
+    if timeout:
+        parts.append(f"--timeout-request {int(timeout)}")
+    if insecure:
+        parts.append("-k")
+    if ca_cert:
+        parts.append(f"--ssl-extra-ca-certs {q(ca_cert)}")
+    if upload_report:
+        parts.append("--upload-report")
+    parts += [f"-r cli,junit{',html' if html else ''}", f"--out-dir {q(out)}", extra]
+    rc = ctx.sh(" ".join(p for p in parts if p), env=env, check=False, image=image)
     res = junit(ctx, f"{out}/**/*.xml", "Apidog")
+    if html:
+        ctx.upload(f"{out}/**/*.html", required=False)
     if rc and check:
         raise StepFailed(f"Apidog: Exit-Code {rc}")
     return res
