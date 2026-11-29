@@ -258,7 +258,7 @@ details.grp > .grid { margin-bottom: 6px; }
 @media (max-width: 900px) { .wssel { margin: 0 6px; max-width: 150px; } }
 
 /* roles: the server enforces, the UI only hides */
-body[data-role="viewer"] [data-act]:not([data-act="logout"]):not([data-act="mypw"]):not([data-act="pickws"]):not([data-act="groupby"]):not([data-act="tagfilter"]) { display: none !important; }
+body[data-role="viewer"] [data-act]:not([data-act="logout"]):not([data-act="mypw"]):not([data-act="pickws"]):not([data-act="groupby"]):not([data-act="tagfilter"]):not([data-act="layout"]) { display: none !important; }
 body:not([data-role="admin"]) :is([data-act="newtoken"], [data-act="deltoken"], [data-act="monkey"], [data-act="delmonkey"], [data-act="newsecret"], [data-act="editsecret"], [data-act="delsecret"], [data-act="newws"], [data-act="editws"], [data-act="delws"]) { display: none !important; }
 .rolesel { background: var(--panel2); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
 .pill { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--panel2); color: var(--mute); }
@@ -304,3 +304,27 @@ td.nw { white-space: nowrap; }
 .combo button:hover, .combo button:focus { background: var(--hover, rgba(127,127,127,.15)); }
 @media (max-width: 700px) { th.wide, td.wide { display: none; } }
 #main .tiles ~ h2 { margin-top: 22px; }
+/* "Jenkins" layout */
+.crumbs { margin: -10px 0 14px; font-size: 13px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.crumbs a { color: var(--mute); text-decoration: none; } .crumbs a:hover { color: var(--ink); text-decoration: underline; }
+.card.jk { padding: 0; overflow: hidden; }
+.jkt td, .jkt th { vertical-align: middle; } .jkt th:nth-child(-n+2), .jkt td:nth-child(-n+2) { width: 28px; text-align: center; padding-right: 0; }
+.jkt td a { color: inherit; } .jkt tbody tr { cursor: pointer; }
+.jkt td:nth-child(3) a { font-weight: 600; text-decoration: none; } .jkt td:nth-child(3) a:hover { text-decoration: underline; }
+.jkt td:last-child { text-align: right; width: 1%; }
+.ball { display: inline-block; width: 14px; height: 14px; border-radius: 50%; background: var(--c); box-shadow: inset 0 -2px 3px rgba(0,0,0,.35); vertical-align: middle; flex: none; }
+.ball.blink { animation: jkblink 1s ease-in-out infinite alternate; }
+@keyframes jkblink { to { opacity: .3; } }
+.wx { font-size: 16px; }
+.jklegend { margin-top: 8px; font-size: 12px; }
+.jkjob { display: grid; grid-template-columns: 220px 1fr; gap: 14px; align-items: start; }
+.hist { display: flex; align-items: center; gap: 8px; padding: 5px 2px; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; }
+.hist .sub { margin-left: auto; font-size: 12px; }
+.jkstage { min-width: 0; } .jkstage .scroll { overflow-x: auto; }
+.stv { border-collapse: separate; border-spacing: 2px; font-size: 12px; }
+.stv th { font-weight: 600; padding: 4px 10px; text-align: center; min-width: 90px; color: var(--mute); }
+.stv .avg td { text-align: center; padding: 3px; color: var(--dim); }
+.stv .bh { white-space: nowrap; padding: 4px 10px 4px 0; } .stv .bh a { color: inherit; text-decoration: none; font-weight: 600; display: flex; gap: 6px; align-items: center; } .stv .bh .sub { display: block; font-size: 11px; }
+.stc { text-align: center; padding: 8px 6px; border-radius: 3px; background: color-mix(in srgb, var(--c) 28%, transparent); border-left: 3px solid var(--c); }
+.stc a { color: inherit; text-decoration: none; display: block; } .stc.none { background: none; border: 0; }
+@media (max-width: 700px) { .jkjob { grid-template-columns: 1fr; } .jkhist { max-height: 180px; overflow-y: auto; } }

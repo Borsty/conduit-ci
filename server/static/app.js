@@ -76,6 +76,7 @@ document.addEventListener('click', async e => {
   const a = e.target.closest('[data-act]'); if (!a) return;
   const act = a.dataset.act, id = a.dataset.id;
   if (act === 'fav') { e.preventDefault(); e.stopPropagation(); }
+  if (act === 'layout') { LAYOUT = id; localStorage.setItem('conduit.layout', id); location.hash = id === 'jenkins' ? '#/jk' : '#/'; route(); return; }
   try {
     if (act === 'fav') { await api('/favs', { method: 'PUT', body: { kind: a.dataset.kind, key: id, on: a.dataset.on === '1' } }); route(); }
     if (act === 'mypw') myPassword();
@@ -83,6 +84,7 @@ document.addEventListener('click', async e => {
     if (act === 'pwuser') editUser(id, true);
     if (act === 'deluser' && confirm(`Delete user ${id}? Their sessions end immediately.`)) { await api(`/users/${encodeURIComponent(id)}`, { method: 'DELETE' }); toast('deleted'); route(); }
     if (act === 'logout') { await api('/logout', { method: 'POST' }); me = null; renderLogin(); }
+    if (act === 'trigger' && a.dataset.ref) return buildForm(id, a.dataset.ref);
     if (act === 'trigger') { const j = pipeData?.jobs.find(x => x.id === id); if (j ? j.params?.length || j.branches : (await api(`/jobs/${id}/params`)).params.length) return buildForm(id); const r = await api(`/jobs/${id}/trigger`, { method: 'POST' }); location.hash = `#/runs/${r.id}`; }
     if (act === 'rerun') { const r = await api(`/runs/${id}/rerun`, { method: 'POST' }); location.hash = `#/runs/${r.id}`; }
     if (act === 'approve' || act === 'reject') { await api(`/runs/${id}/approvals/${encodeURIComponent(a.dataset.step)}`, { method: 'POST', body: { ok: act === 'approve' } }); toast(act === 'approve' ? 'Approved' : 'Rejected'); if (!es) refreshRun(); }
@@ -146,12 +148,95 @@ async function viewHome() {
 }
 async function viewHomeQuiet() { const y = scrollY; clearInterval(timer); await viewHome(); scrollTo(0, y); }
 
+// ---------- "Jenkins" layout: job table with status ball and weather, multibranch branches, stage view ----------
+let LAYOUT = localStorage.getItem('conduit.layout') || 'conduit';
+const layoutSwitch = () => `<div class="seg" role="group" aria-label="Layout"><button class="${LAYOUT === 'conduit' ? 'on' : ''}" data-act="layout" data-id="conduit">Cards</button><button class="${LAYOUT === 'jenkins' ? 'on' : ''}" data-act="layout" data-id="jenkins" title="Jenkins-like layout: job table, branches, stage view">Jenkins</button></div>`;
+const FIN = ['success', 'failed', 'error', 'allowed_failure', 'cancelled'];
+const ball = r => `<span class="ball${r && ACTIVE.includes(r.status) ? ' blink' : ''}" style="--c:${r ? COL[r.status] || (r.status === 'error' ? 'var(--err)' : 'var(--dim)') : 'var(--dim)'}" title="${esc(r ? ST[r.status] || r.status : 'not built')}"></span>`;
+function weather(rs) {
+  const f = rs.filter(r => FIN.includes(r.status)).slice(0, 5);
+  if (!f.length) return '<span class="wx" title="no finished builds">–</span>';
+  const ok = f.filter(r => r.status === 'success').length, pc = Math.round(100 * ok / f.length);
+  const ic = pc >= 80 ? '☀️' : pc >= 60 ? '🌤️' : pc >= 40 ? '☁️' : pc >= 20 ? '🌧️' : '⛈️';
+  return `<span class="wx" title="Build stability: ${f.length - ok} of the last ${f.length} builds failed (${pc} %)">${ic}</span>`;
+}
+const lastOf = (rs, ok) => rs.find(r => ok ? r.status === 'success' : ['failed', 'error'].includes(r.status));
+const since = r => r ? `<a href="#/runs/${r.id}">${ago(r.created)} · #${r.number}</a>` : '<span class="sub">N/A</span>';
+const took = r => r?.finished && r.started ? dur(r.finished - r.started) : '<span class="sub">N/A</span>';
+function crumbs(parts) {
+  return `<div class="crumbs"><a href="#/jk">Dashboard</a>${parts.map(([t, h]) => ` <span class="sub">›</span> ${h ? `<a href="${h}">${esc(t)}</a>` : `<b>${esc(t)}</b>`}`).join('')}</div>`;
+}
+const jkTable = (head, rows) => `<div class="card jk"><table class="tbl jkt"><thead><tr>${head.map(h => `<th${h[1] ? ` class="${h[1]}"` : ''}>${h[0]}</th>`).join('')}</tr></thead><tbody>${rows.join('') || `<tr><td colspan="${head.length}" class="sub">nothing here</td></tr>`}</tbody></table></div>`;
+const HEAD = [['S'], ['W'], ['Name'], ['Last success', 'wide'], ['Last failure', 'wide'], ['Last duration', 'wide'], ['']];
+async function viewJenkins(h) {
+  if (LAYOUT !== 'jenkins') { LAYOUT = 'jenkins'; localStorage.setItem('conduit.layout', LAYOUT); }   // a Jenkins URL (bookmark, link) switches too
+  const [jobs, runs, favs] = await Promise.all([api('/jobs' + wsq()), api('/runs?limit=500' + wsq('&')), api('/favs')]);
+  pipeData = { jobs, runs, flags: [], favs };
+  const byPipe = {};
+  for (const r of runs) (byPipe[r.pipeline] ??= []).push(r);
+  const jm = h.match(/^#\/jk\/j\/([a-f0-9]{12})(?:\/(.+))?$/);
+  if (jm) return jkJob(jobs.find(j => j.id === jm[1]), jm[2] ? decodeURIComponent(jm[2]) : null, favs);
+  const path = h.startsWith('#/jk/f/') ? decodeURIComponent(h.slice(7)) : '';
+  const names = [...new Set([...jobs.map(j => j.name), ...Object.keys(byPipe)])];
+  const folderOf = n => jobs.find(j => j.name === n)?.folder || '';
+  const sub = new Set(), here = [];
+  for (const n of names) {
+    const f = folderOf(n);
+    if (f === path) here.push(n);
+    else if (!path || f.startsWith(path + '/')) { const rest = path ? f.slice(path.length + 1) : f; if (rest) sub.add(rest.split('/')[0]); }
+  }
+  const folderRow = k => {
+    const p = path ? `${path}/${k}` : k, inside = names.filter(n => { const f = folderOf(n); return f === p || f.startsWith(p + '/'); });
+    const rs = inside.flatMap(n => byPipe[n] || []).sort((a, b) => b.created - a.created);
+    return `<tr data-go="#/jk/f/${encodeURIComponent(p)}"><td>📁</td><td>${weather(rs)}</td><td><a href="#/jk/f/${encodeURIComponent(p)}">${esc(k)}</a> <span class="sub">${inside.length} job${inside.length === 1 ? '' : 's'}</span> ${star(favs, 'folder', p)}</td><td class="wide">${since(lastOf(rs, true))}</td><td class="wide">${since(lastOf(rs, false))}</td><td class="wide">${took(rs.find(r => r.finished))}</td><td></td></tr>`;
+  };
+  const jobRow = n => {
+    const j = jobs.find(x => x.name === n), rs = byPipe[n] || [];
+    const link = j ? `#/jk/j/${j.id}` : (rs[0] ? `#/runs/${rs[0].id}` : '#/jk');
+    return `<tr data-go="${link}"><td>${ball(rs[0])}</td><td>${weather(rs)}</td><td><a href="${link}">${esc(n)}</a>${j?.branches ? ' <span class="tag">multibranch</span>' : ''} ${star(favs, 'pipeline', n)}</td><td class="wide">${since(lastOf(rs, true))}</td><td class="wide">${since(lastOf(rs, false))}</td><td class="wide">${took(rs.find(r => r.finished))}</td><td>${j ? `<button class="btn sm ghost" data-act="trigger" data-id="${j.id}" title="Build">▶</button>` : ''}</td></tr>`;
+  };
+  shell('#/', `<div class="head"><h1>${esc(path.split('/').pop() || 'Dashboard')}</h1><span class="sp"></span>${layoutSwitch()}<button class="btn pri" data-act="newjob">+ New job</button></div>
+    ${crumbs(path ? path.split('/').map((seg, i, a) => [seg, i < a.length - 1 ? '#/jk/f/' + encodeURIComponent(a.slice(0, i + 1).join('/')) : null]) : [])}
+    ${jkTable(HEAD, [...[...sub].sort().map(folderRow), ...here.sort().map(jobRow)])}
+    <div class="sub jklegend">S: last build · W: weather, share of failures in the last 5 builds</div>`);
+  timer = setInterval(() => { if (location.hash.startsWith('#/jk') || location.hash === '#/' || !location.hash) if (!document.hidden && !document.querySelector('.drawer')) viewJenkins(location.hash || '#/jk'); }, 15000);
+}
+async function jkJob(j, branch, favs) {
+  if (!j) { shell('#/', crumbs([['unknown job']]) + '<div class="empty">This job does not exist (any more).</div>'); return; }
+  const rs = await api(`/runs?limit=200&pipeline=${encodeURIComponent(j.name)}`);
+  const path = j.folder ? j.folder.split('/').map((seg, i, a) => [seg, '#/jk/f/' + encodeURIComponent(a.slice(0, i + 1).join('/'))]) : [];
+  const mine = j.branches ? (branch ? rs.filter(r => (r.meta.ref || '') === branch) : null) : rs;
+  if (!mine) {   // multibranch job: the branches table
+    const by = {};
+    for (const r of rs) (by[r.meta.ref || '?'] ??= []).push(r);
+    for (const b of j.known_branches || []) by[b] ??= [];
+    const row = b => { const l = `#/jk/j/${j.id}/${encodeURIComponent(b)}`, x = by[b]; return `<tr data-go="${l}"><td>${ball(x[0])}</td><td>${weather(x)}</td><td><a href="${l}">⎇ ${esc(b)}</a></td><td class="wide">${since(lastOf(x, true))}</td><td class="wide">${since(lastOf(x, false))}</td><td class="wide">${took(x.find(r => r.finished))}</td><td><button class="btn sm ghost" data-act="trigger" data-id="${j.id}" data-ref="${esc(b)}" title="Build ${esc(b)}">▶</button></td></tr>`; };
+    shell('#/', `<div class="head"><h1>${esc(j.name)} ${star(favs, 'pipeline', j.name)}</h1><span class="sp"></span><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm ghost" data-act="editjob" data-id="${j.id}">Configure</button>${layoutSwitch()}</div></div>
+      ${crumbs([...path, [j.name]])}<div class="sub" style="margin:0 0 8px">Branches matching <code>${esc(j.branches)}</code> · ${esc(j.file)}</div>
+      ${jkTable(HEAD, Object.keys(by).sort((a, b) => (by[b][0]?.created || 0) - (by[a][0]?.created || 0) || a.localeCompare(b)).map(row))}`);
+  } else {   // one branch (or a single-branch job): build history + stage view
+    const builds = mine.slice(0, 12);
+    const stages = [];
+    for (const r of [...builds].reverse()) for (const s of r.steps || []) if (!stages.includes(s.name)) stages.push(s.name);
+    const avg = n => { const d = builds.flatMap(r => (r.steps || []).filter(s => s.name === n && s.status === 'success' && s.duration != null).map(s => s.duration)); return d.length ? dur(d.reduce((a, b) => a + b, 0) / d.length) : '–'; };
+    const cell = (r, n) => { const s = (r.steps || []).find(x => x.name === n); if (!s) return '<td class="stc none"></td>'; return `<td class="stc" style="--c:${COL[s.status] || (s.status === 'error' ? 'var(--err)' : 'var(--dim)')}" title="${esc(ST[s.status] || s.status)}"><a href="#/runs/${r.id}">${s.duration != null ? dur(s.duration) : esc(ST[s.status] || s.status)}</a></td>`; };
+    const hist = builds.map(r => `<a class="hist" href="#/runs/${r.id}">${ball(r)}<b>#${r.number}</b><span class="sub">${ago(r.created)}</span></a>`).join('') || '<div class="sub">no builds</div>';
+    const title = branch || j.name;
+    shell('#/', `<div class="head"><h1>${branch ? '⎇ ' : ''}${esc(title)}</h1><span class="sp"></span><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm pri" data-act="trigger" data-id="${j.id}"${branch ? ` data-ref="${esc(branch)}"` : ''}>▶ Build${branch ? '' : ' now'}</button><button class="btn sm ghost" data-act="editjob" data-id="${j.id}">Configure</button>${layoutSwitch()}</div></div>
+      ${crumbs(branch ? [...path, [j.name, `#/jk/j/${j.id}`], [branch]] : [...path, [j.name]])}
+      <div class="jkjob"><div class="card jkhist"><div class="sub" style="margin-bottom:6px">Build history</div>${hist}</div>
+      <div class="card jkstage"><div class="sub" style="margin-bottom:6px">Stage view</div>${stages.length ? `<div class="scroll"><table class="stv"><thead><tr><th></th>${stages.map(n => `<th>${esc(n)}</th>`).join('')}</tr><tr class="avg"><td class="sub">Average stage times</td>${stages.map(n => `<td>${avg(n)}</td>`).join('')}</tr></thead>
+        <tbody>${builds.map(r => `<tr><td class="bh"><a href="#/runs/${r.id}">${ball(r)} #${r.number}</a><span class="sub">${new Date(r.created * 1000).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}${r.meta.commit ? ' · ' + esc(String(r.meta.commit).slice(0, 7)) : ''}</span></td>${stages.map(n => cell(r, n)).join('')}</tr>`).join('')}</tbody></table></div>` : '<div class="empty">No stages yet: build once.</div>'}</div></div>`);
+  }
+  timer = setInterval(() => { if (location.hash.startsWith('#/jk/j/') && !document.hidden && !document.querySelector('.drawer')) viewJenkins(location.hash); }, 15000);
+}
+
 // ---------- Pipelines (folders, tags, grouping) ----------
 const view = { group: localStorage.getItem('conduit.group') || 'folder', tag: '', q: '' };
 const NOFOLDER = '(no folder)';
 let pipeData = null;
 async function viewPipelines() {
-  shell('#/', '<div class="head"><h1>Pipelines</h1></div><div class="empty">loading …</div>');
+  shell('#/', `<div class="head"><h1>Pipelines</h1>${layoutSwitch()}</div><div class="empty">loading …</div>`);
   const [jobs, runs, flags, favs] = await Promise.all([api('/jobs' + wsq()), api('/runs?limit=200' + wsq('&')), api('/monitor/flags'), api('/favs')]);
   pipeData = { jobs, runs, flags, favs };
   drawPipelines();
@@ -204,7 +289,7 @@ function drawPipelines() {
     if (none.length) body += section('t:', '(no tag)', none, grid(none));
   } else body = grid(shown);
   const seg = (v, t) => `<button class="${view.group === v ? 'on' : ''}" data-act="groupby" data-id="${v}">${t}</button>`;
-  document.getElementById('main').innerHTML = `<div class="head"><h1>Pipelines${curWs ? ` <span class="sub">· ${esc(curWs.title || curWs.name)}</span>` : ''}</h1><span class="sub">${items.length} Pipelines · ${runs.length} Runs</span><span class="sp"></span><button class="btn pri" data-act="newjob">+ New job</button></div>
+  document.getElementById('main').innerHTML = `<div class="head"><h1>Pipelines${curWs ? ` <span class="sub">· ${esc(curWs.title || curWs.name)}</span>` : ''}</h1><span class="sub">${items.length} Pipelines · ${runs.length} Runs</span><span class="sp"></span>${layoutSwitch()}<button class="btn pri" data-act="newjob">+ New job</button></div>
     ${items.length ? `<div class="filters"><div class="seg" role="group" aria-label="Group by">${seg('folder', 'Folders')}${seg('tag', 'Tags')}${seg('none', 'List')}</div>
       <input type="search" id="pq" placeholder="Search …" value="${esc(view.q)}" aria-label="Search pipelines">
       ${allTags.length ? `<div class="tags">${allTags.map(t => tagChip(t, t === view.tag)).join('')}${view.tag ? `<button class="tag clr" data-act="tagfilter" data-id="">× Filter</button>` : ''}</div>` : ''}</div>
@@ -751,6 +836,7 @@ async function route() {
     const m = h.match(/^#\/runs\/([a-f0-9]{12})$/);
     if (m) return await viewRun(m[1]);
     if (h === '#/home') return await viewHome();
+    if (h.startsWith('#/jk') || (h === '#/' && LAYOUT === 'jenkins')) return await viewJenkins(h === '#/' ? '#/jk' : h);
     if (h === '#/runs') return await viewRuns();
     if (h === '#/ws') { location.hash = '#/'; return; }
     if (h === '#/deploy') return await viewDeploy();

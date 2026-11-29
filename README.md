@@ -37,7 +37,7 @@ python -m conduit run            # runs locally, in Docker, exactly like the age
   Service containers (databases, the app under test) in a per-run network, named build caches, `docker build`.
 - **Local first**: `python -m conduit run` works offline; `--report` streams the run into the UI.
 - **Server**: Python standard library + SQLite, one dependency for crypto. Web UI, workspaces (defined in the config, switched in the nav), folders and tags,
-  build monitor for wall screens, a Home page (24 h / 7 d numbers, runs per day, failing pipelines) with per-user favourites (star pipelines and folders), deployments page with live Nomad status.
+  build monitor for wall screens, a Home page (24 h / 7 d numbers, runs per day, failing pipelines) with per-user favourites (star pipelines and folders), a switchable Jenkins-like layout (job table with status ball and weather, multibranch branches, stage view), deployments page with live Nomad status.
 - **Secrets**: typed (private key, token, username/password, config file such as Maven `settings.xml`, text), AES-256-GCM encrypted at rest, master key kept apart from the database, masked in every log,
   write-only in the UI.
 - **Release flows**: trigger other pipelines (`ctx.trigger`), human approvals (`ctx.approve`), a decision matrix
