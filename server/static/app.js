@@ -230,6 +230,7 @@ async function buildForm(id, ref) {
     const body = Object.fromEntries(Object.entries(d).filter(([k]) => k.startsWith('v_')).map(([k, v]) => [k.slice(2), v]));
     const r = await api(`/jobs/${id}/trigger`, { method: 'POST', body: { params: body, ...(d.ref ? { ref: d.ref } : {}) } }); location.hash = `#/runs/${r.id}`;
   }).querySelector('[type=submit]').textContent = 'Build';
+  if (j?.branches) api(`/jobs/${id}/branches`).then(r => { const d = document.getElementById('dl-br'); if (d) d.innerHTML = r.branches.map(b => `<option value="${esc(b)}">`).join(''); }).catch(() => {});
   document.getElementById('bref')?.addEventListener('change', e => { if (e.target.value && e.target.value !== ref) { e.target.closest('.scrim').remove(); buildForm(id, e.target.value).catch(err => toast(err.message)); } });
 }
 function newJob() {

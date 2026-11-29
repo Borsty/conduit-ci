@@ -70,6 +70,20 @@ def run_job(req, jid):
     return created({"id": new_run(jid, j["name"], "ui" if req.is_user else "api", meta, j["workspace"] or "default")})
 
 
+@route("GET", JOB + "/branches")
+def job_branches(req, jid):
+    """Branches a multibranch job can build: live from the remote (HTTPS), else the ones the poller remembered."""
+    from .. import poller
+    j = _job(jid)
+    live = None
+    try:
+        live = poller.remote_heads(j["repo"], 10, poller.git_token(j))
+    except Exception:   # unreachable remote, bad token: fall back to what is known
+        pass
+    names = list(live) if live is not None else [r["branch"] for r in db().execute("SELECT branch FROM job_branches WHERE job=?", (jid,))]
+    return {"branches": sorted(b for b in names if branch_ok(j, b)), "live": live is not None}
+
+
 @route("GET", JOB + "/params")
 def job_params(req, jid):
     """Parameter definitions with the values their defaults would get now (for the Build form)."""

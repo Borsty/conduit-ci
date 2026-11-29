@@ -71,6 +71,8 @@ are refused with HTTP 400 and no run is created. Parameters without a definition
 ### Multibranch
 
 A job's *Multibranch* field takes a regex (e.g. `main|release/.*|feature/.*`); the whole branch name must match.
+**Build** offers a searchable list of the matching branches, read live from the remote for HTTPS repos (with the job's
+token, if any); for SSH repos it lists the branches the poller or webhooks have seen.
 Then "watch branch" and the GitHub webhook build every matching branch, each on its own (a queued run per branch
 absorbs further pushes to it). The poller's first look only remembers the branches; branches that appear later are
 built right away, deleted ones are forgotten. **Build** asks for the branch (the job's branch is the default) and
