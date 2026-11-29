@@ -243,6 +243,31 @@ The server is designed to sit behind a TLS-terminating proxy at the root of its 
       conduit: { loadBalancer: { servers: [ { url: "http://10.0.0.10:8000" } ] } }
   ```
 
+### Encryption between agent and server
+
+Agent tokens and every secret a run reads (`GET /api/secrets/NAME`) travel over the agent's connection, so:
+
+- The SDK client **refuses plain `http://`** unless the server is `localhost`/`127.0.0.1`/`::1`, or
+  `CONDUIT_ALLOW_HTTP=1` is set (only for a private network where agent and server share a host, as in the
+  Compose file). Python verifies the server certificate; there is no switch to turn that off.
+- Encrypt **every hop** behind the public TLS endpoint too, if a proxy chain crosses the LAN. With a second proxy
+  using a self-signed certificate, pin that certificate on the front proxy instead of skipping verification:
+  ```yaml
+  http:
+    services:
+      conduit:
+        loadBalancer:
+          servers: [ { url: "https://10.0.0.10:8443" } ]
+          serversTransport: backend-tls
+    serversTransports:
+      backend-tls:
+        serverName: 10.0.0.10            # must match a SAN of the backend certificate
+        rootCAs: [ /etc/traefik/backend.crt ]
+  ```
+- What stays unencrypted is host-local only: the agent talking to the Nomad API for step jobs
+  (`CONDUIT_STEPS_NOMAD` on the Docker bridge of the same host) and `docker exec` environment passing.
+  Point `CONDUIT_STEPS_NOMAD` at `https://` with a CA (`SSL_CERT_FILE`) when Nomad is on another machine.
+
 ## Agents on demand (provisioner)
 
 `python -m conduit provision` starts agents only while runs wait. It polls `GET /api/agent/queue` (any API token)

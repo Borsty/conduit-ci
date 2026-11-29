@@ -23,6 +23,7 @@ services:
     command: ["--server", "http://server:8000", "--parallel", "${CONDUIT_PARALLEL:-2}"]
     environment:
       CONDUIT_TOKEN_FILE: /keys/agent.token
+      CONDUIT_ALLOW_HTTP: "1"   # internal Compose network, server and agent on one host
       # Work directories live on the host under the same path as in the container,
       # so the bind mounts of the step containers (-v <workspace>:/workspace) resolve on the host.
       TMPDIR: /var/lib/conduit-work

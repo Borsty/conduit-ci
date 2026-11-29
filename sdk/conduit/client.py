@@ -4,14 +4,30 @@ from __future__ import annotations
 import json
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "conduit" / "config.json"
 
 
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def check_transport(server: str):
+    """The token and every secret travel over this connection: refuse plain HTTP except to the own machine, or
+    when CONDUIT_ALLOW_HTTP=1 says the network is private (e.g. the Compose network)."""
+    u = urllib.parse.urlsplit(server)
+    if u.scheme == "https" or (u.scheme == "http" and (u.hostname in LOCAL_HOSTS
+                                                       or os.environ.get("CONDUIT_ALLOW_HTTP") == "1")):
+        return
+    raise SystemExit(f"[conduit] refusing {server!r}: use https:// (plain http only to localhost, "
+                     "or set CONDUIT_ALLOW_HTTP=1 on a private network)")
+
+
 class Client:
     def __init__(self, server: str, token: str):
+        check_transport(server)
         self.server, self.token = server.rstrip("/"), token
 
     @classmethod
