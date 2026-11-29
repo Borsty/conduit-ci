@@ -58,7 +58,7 @@ async function renderLogin() {
 }
 
 // ---------- Shell ----------
-const NAV = [['#/', 'Pipelines', 'M4 6h16M4 12h10M4 18h6'], ['#/runs', 'Runs', 'M5 4l14 8-14 8z'], ['#/deploy', 'Deployments', 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5'], ['#/secrets', 'Secrets', 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z'], ['#/agents', 'Agents & Tokens', 'M4 7h16v10H4zM8 21h8M12 17v4'], ['#/docs', 'Pipeline script', 'M8 4H5v16h3M16 4h3v16h-3M10 9l-2 3 2 3M14 9l2 3-2 3']];
+const NAV = [['#/home', 'Home', 'M3 11l9-7 9 7M5 10v10h14V10M10 20v-6h4v6'], ['#/', 'Pipelines', 'M4 6h16M4 12h10M4 18h6'], ['#/runs', 'Runs', 'M5 4l14 8-14 8z'], ['#/deploy', 'Deployments', 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5'], ['#/secrets', 'Secrets', 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z'], ['#/agents', 'Agents & Tokens', 'M4 7h16v10H4zM8 21h8M12 17v4'], ['#/docs', 'Pipeline script', 'M8 4H5v16h3M16 4h3v16h-3M10 9l-2 3 2 3M14 9l2 3-2 3']];
 const SHORT = { '#/deploy': 'Deploy', '#/agents': 'Agents', '#/docs': 'Script' };   // labels of the phone tab bar
 function shell(active, inner) {
   const nav = ROLE === 'admin' ? [...NAV, ['#/admin', 'Admin', 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0-1.2-2.9H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 2.9-1.2V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z']] : NAV;
@@ -75,7 +75,9 @@ function shell(active, inner) {
 document.addEventListener('click', async e => {
   const a = e.target.closest('[data-act]'); if (!a) return;
   const act = a.dataset.act, id = a.dataset.id;
+  if (act === 'fav') { e.preventDefault(); e.stopPropagation(); }
   try {
+    if (act === 'fav') { await api('/favs', { method: 'PUT', body: { kind: a.dataset.kind, key: id, on: a.dataset.on === '1' } }); route(); }
     if (act === 'mypw') myPassword();
     if (act === 'newuser') editUser();
     if (act === 'pwuser') editUser(id, true);
@@ -108,18 +110,54 @@ document.addEventListener('click', async e => {
 });
 document.addEventListener('click', e => { const r = e.target.closest('tr[data-go], [data-go]:not(a)'); if (r && !e.target.closest('[data-act]')) location.hash = r.dataset.go; });
 
+// ---------- Home: a few numbers and the user's starred pipelines and folders ----------
+const isFav = (favs, kind, key) => favs.some(f => f.kind === kind && f.key === key);
+function star(favs, kind, key) {
+  const on = isFav(favs, kind, key);
+  return `<button class="btn sm ghost star${on ? ' on' : ''}" data-act="fav" data-kind="${kind}" data-id="${esc(key)}" data-on="${on ? 0 : 1}" title="${on ? 'Remove from favourites' : 'Add to favourites (Home)'}" aria-label="Favourite">${on ? '★' : '☆'}</button>`;
+}
+async function viewHome() {
+  shell('#/home', '<div class="head"><h1>Home</h1></div><div class="empty">loading …</div>');
+  const [m, favs, jobs, runs] = await Promise.all([api('/home' + wsq()), api('/favs'), api('/jobs' + wsq()), api('/runs?limit=200' + wsq('&'))]);
+  const last = {};
+  for (const r of runs) last[r.pipeline] ??= r;
+  const folderOf = n => jobs.find(j => j.name === n)?.folder || '';
+  const pipes = [...new Set([...jobs.map(j => j.name), ...Object.keys(last)])].sort();
+  const tile = (v, l, c = '') => `<div class="tile"><b${c ? ` style="color:${c}"` : ''}>${v}</b><span>${l}</span></div>`;
+  const days = Array.from({ length: 14 }, (_, d) => m.per_day.find(x => x.d === 13 - d) || { n: 0, ok: 0, bad: 0 });
+  const peak = Math.max(1, ...days.map(d => d.n));
+  const bars = days.map((d, i) => `<i title="${13 - i ? `${13 - i} d ago` : 'last 24 h'}: ${d.n} runs, ${d.ok || 0} ok, ${d.bad || 0} failed" style="height:${4 + 96 * d.n / peak}%;--ok-p:${d.n ? 100 * (d.ok || 0) / d.n : 0}%;--fl:${d.n ? 100 * (d.bad || 0) / d.n : 0}%"></i>`).join('');
+  const row = n => { const r = last[n]; return `<a class="fav" href="${r ? `#/runs/${r.id}` : '#/'}">${r ? st(r.status) : '<span class="st pending">never</span>'}<span class="name">${esc(n)}</span><span class="sub">${r ? `#${r.number} ${ago(r.created)}` : ''}</span></a>`; };
+  const favHtml = favs.map(f => {
+    if (f.kind === 'pipeline') return `<div class="favrow">${row(f.key)}${star(favs, 'pipeline', f.key)}</div>`;
+    const inside = pipes.filter(n => { const d = folderOf(n); return d === f.key || d.startsWith(f.key + '/'); });
+    const c = {}; for (const n of inside) { const s = last[n]?.status; if (s) c[s] = (c[s] || 0) + 1; }
+    return `<details class="favrow fold" open><summary><span class="name">📁 ${esc(f.key)}</span><span class="sub">${inside.length}</span>${Object.entries(c).map(([s, k]) => `<span class="dot" style="--c:${COL[s] || 'var(--dim)'}" title="${esc(ST[s] || s)}">${k}</span>`).join('')}${star(favs, 'folder', f.key)}</summary>${inside.map(row).join('') || '<div class="sub">empty</div>'}</details>`;
+  }).join('');
+  const failing = pipes.filter(n => ['failed', 'error'].includes(last[n]?.status));
+  const rate = m.success_rate_7d;
+  document.getElementById('main').innerHTML = `<div class="head"><h1>Home</h1></div>
+    <div class="tiles">${tile(m.runs_24h, 'runs, 24 h')}${tile(m.failed_24h, 'failed, 24 h', m.failed_24h ? 'var(--err)' : '')}${tile(rate == null ? '–' : rate + ' %', 'success, 7 d', rate == null ? '' : rate >= 90 ? 'var(--ok)' : rate >= 70 ? 'var(--warn)' : 'var(--err)')}${tile(m.median_7d == null ? '–' : dur(m.median_7d), 'median build, 7 d')}${tile(m.running + (m.queued ? ` <small>+${m.queued}</small>` : ''), 'running (+queued)', m.running ? 'var(--info)' : '')}${tile(m.agents_active, 'agents active')}</div>
+    <div class="card"><div class="sub" style="margin-bottom:6px">Runs per day, 14 days (green ok, red failed)</div><div class="days">${bars}</div></div>
+    <h2>Favourites</h2>${favHtml || '<div class="empty">No favourites yet. Star pipelines or folders (☆) on the <a href="#/">Pipelines</a> page.</div>'}
+    <h2>Failing now</h2>${failing.length ? failing.map(n => `<div class="favrow">${row(n)}</div>`).join('') : '<div class="empty">Nothing failing. 🎉</div>'}
+    <h2>Recent runs</h2>${runs.slice(0, 8).map(r => `<div class="favrow">${row(r.pipeline).replace(/href="[^"]*"/, `href="#/runs/${r.id}"`).replace(/#\d+ [^<]*/, `#${r.number} ${ago(r.created)}`).replace(/<span class="st[^]*?<\/span>/, st(r.status))}</div>`).join('') || '<div class="empty">no runs yet</div>'}`;
+  timer = setInterval(() => { if (location.hash === '#/home' && !document.hidden) viewHomeQuiet(); }, 15000);
+}
+async function viewHomeQuiet() { const y = scrollY; clearInterval(timer); await viewHome(); scrollTo(0, y); }
+
 // ---------- Pipelines (folders, tags, grouping) ----------
 const view = { group: localStorage.getItem('conduit.group') || 'folder', tag: '', q: '' };
 const NOFOLDER = '(no folder)';
 let pipeData = null;
 async function viewPipelines() {
   shell('#/', '<div class="head"><h1>Pipelines</h1></div><div class="empty">loading …</div>');
-  const [jobs, runs, flags] = await Promise.all([api('/jobs' + wsq()), api('/runs?limit=200' + wsq('&')), api('/monitor/flags')]);
-  pipeData = { jobs, runs, flags };
+  const [jobs, runs, flags, favs] = await Promise.all([api('/jobs' + wsq()), api('/runs?limit=200' + wsq('&')), api('/monitor/flags'), api('/favs')]);
+  pipeData = { jobs, runs, flags, favs };
   drawPipelines();
 }
 function drawPipelines() {
-  const { jobs, runs, flags } = pipeData;
+  const { jobs, runs, flags, favs } = pipeData;
   const byPipe = {};
   for (const r of runs) (byPipe[r.pipeline] ??= []).push(r);
   const items = [...new Set([...jobs.map(j => j.name), ...Object.keys(byPipe)])].sort().map(n => {
@@ -135,7 +173,7 @@ function drawPipelines() {
     const { n, job, rs } = i, last = rs[0];
     const spark = rs.slice(0, 20).reverse().map(r => `<i style="--c:${COL[r.status] || 'var(--dim)'};height:${30 + Math.min(70, ((r.finished || 0) - (r.started || 0)) * 8)}%"></i>`).join('');
     return `<div class="card pipe" data-go="${last ? `#/runs/${last.id}` : '#/'}">
-      <div class="top"><span class="name">${esc(n)}</span><button class="btn sm ghost mon${flags.includes(n) ? ' on' : ''}" data-act="monflag" data-id="${esc(n)}" data-on="${flags.includes(n) ? 0 : 1}" title="${flags.includes(n) ? 'Shown on the build monitor (click to hide)' : 'Show on the build monitor'}" aria-label="Build monitor">📺</button>${last ? st(last.status) : '<span class="st pending">never</span>'}</div>
+      <div class="top"><span class="name">${esc(n)}</span>${star(favs, 'pipeline', n)}<button class="btn sm ghost mon${flags.includes(n) ? ' on' : ''}" data-act="monflag" data-id="${esc(n)}" data-on="${flags.includes(n) ? 0 : 1}" title="${flags.includes(n) ? 'Shown on the build monitor (click to hide)' : 'Show on the build monitor'}" aria-label="Build monitor">📺</button>${last ? st(last.status) : '<span class="st pending">never</span>'}</div>
       <div class="spark">${spark || '<span class="sub">no runs yet</span>'}</div>
       ${i.tags.length || (i.folder && view.group !== 'folder') ? `<div class="tags">${i.folder && view.group !== 'folder' ? `<span class="fold">📁 ${esc(i.folder)}</span>` : ''}${i.tags.map(t => tagChip(t, t === view.tag)).join('')}</div>` : ''}
       ${job?.branch_runs?.length ? `<div class="brs">${job.branch_runs.slice(0, 12).map(r => `<a href="#/runs/${r.id}" title="${esc(ST[r.status] || r.status)} · #${r.number}"><i style="--c:${COL[r.status] || 'var(--dim)'}"></i>${esc(r.meta.ref || '?')}</a>`).join('')}</div>` : ''}
@@ -147,7 +185,7 @@ function drawPipelines() {
   const grid = list => `<div class="grid g2">${list.map(card).join('')}</div>`;
   const section = (key, title, list, inner, depth = 0) => {
     const closed = localStorage.getItem('conduit.closed.' + key) === '1';
-    return `<details class="grp" data-key="${esc(key)}" ${closed ? '' : 'open'} style="--d:${depth}"><summary><span class="gt">${title}</span><span class="sub">${list.length}</span>${summary(list)}</summary>${inner}</details>`;
+    return `<details class="grp" data-key="${esc(key)}" ${closed ? '' : 'open'} style="--d:${depth}"><summary><span class="gt">${title}</span>${key.startsWith('f:') ? star(favs, 'folder', key.slice(2)) : ''}<span class="sub">${list.length}</span>${summary(list)}</summary>${inner}</details>`;
   };
   let body;
   if (view.group === 'folder') {
@@ -708,10 +746,11 @@ function myPassword() {
 // ---------- Router ----------
 async function route() {
   clearInterval(timer); stopStream();
-  const h = location.hash || '#/';
+  const h = location.hash || '#/home';
   try {
     const m = h.match(/^#\/runs\/([a-f0-9]{12})$/);
     if (m) return await viewRun(m[1]);
+    if (h === '#/home') return await viewHome();
     if (h === '#/runs') return await viewRuns();
     if (h === '#/ws') { location.hash = '#/'; return; }
     if (h === '#/deploy') return await viewDeploy();

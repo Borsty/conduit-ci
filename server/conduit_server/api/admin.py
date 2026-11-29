@@ -52,6 +52,7 @@ def delete_user(req, name):
         raise ValueError("the last admin cannot be deleted")
     write("DELETE FROM users WHERE name=?", (name,))
     write("DELETE FROM sessions WHERE user=?", (name,))
+    write("DELETE FROM favs WHERE user=?", (name,))
     audit.log(req.name, "user.delete", name)
 
 
