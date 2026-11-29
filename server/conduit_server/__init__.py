@@ -8,6 +8,7 @@ submodule can read its settings at import time. Layout:
     vault      master key, AES-GCM encryption of secrets, secret lookup
     accounts   passwords, sessions, API tokens, roles
     runs       run creation, event ingestion, SSE frames
+    retention  cleanup policy for old runs, archive to a directory or S3
     views      read models for the monitor, deployments and workspaces pages
     web        HTTP handler and router
     api/*      routes, one module per area (auth, admin, workspaces, runs, jobs, agents, monitor, nomad, secrets)

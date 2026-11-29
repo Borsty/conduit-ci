@@ -49,6 +49,43 @@ A fully commented template: [`deploy/conduit.example.yaml`](../deploy/conduit.ex
 | `trusted_proxies` | `CONDUIT_TRUSTED_PROXIES` | `1` | Reverse proxies in front of the server that append to `X-Forwarded-For` (e.g. `2` for an edge Traefik plus one on the Nomad node). The client IP for the login lockout is the N-th entry from the right. |
 | `insecure_cookie` | `CONDUIT_INSECURE_COOKIE` | `false` | `true` drops the `Secure` cookie flag. Only for plain-HTTP development. |
 
+### `retention` (cleanup of old runs, optional)
+
+Off by default: every run is kept. With `keep_runs` and/or `keep_days` set, the server checks once an hour (and at
+start) and removes finished runs with their log, artifacts, deployments and approvals. Both rules can be combined;
+a run goes when **either** says so.
+
+| Key | Env | Default | Meaning |
+|---|---|---|---|
+| `keep_runs` | `CONDUIT_KEEP_RUNS` | `0` | Finished runs kept per pipeline (newest first). `0` = no limit. |
+| `keep_days` | `CONDUIT_KEEP_DAYS` | `0` | Finished runs older than this many days are removed. `0` = no limit. |
+| `archive` | `CONDUIT_ARCHIVE` | – | Archive each run before deleting it: `file:///data/archive` or `s3://bucket/prefix`. Empty: delete without archive. |
+| `s3_endpoint` | `CONDUIT_S3_ENDPOINT` | AWS | S3 API URL for other providers, e.g. `https://minio.example:9000`, `https://fsn1.your-objectstorage.com`. Path-style requests. |
+| `s3_region` | `CONDUIT_S3_REGION` | `us-east-1` | Region used for signing (AWS: the bucket's region). |
+| `s3_key_secret` | `CONDUIT_S3_KEY_SECRET` | `S3_ACCESS_KEY_ID` | Name of the **Conduit secret** holding the access key ID. |
+| `s3_secret_secret` | `CONDUIT_S3_SECRET_SECRET` | `S3_SECRET_ACCESS_KEY` | Name of the Conduit secret holding the secret access key. |
+
+Always kept: unfinished runs, the newest successful run of each pipeline, runs whose deployment is the current one
+of a Nomad job, and deploys still waiting for verification. If archiving fails (target down, 403), nothing is
+deleted and the next hourly pass tries again.
+
+Each archived run is one file `<prefix>/<pipeline>/<number>-<run id>.json.gz`: `{"format": "conduit-run/1",
+"run": {...}, "events": [...], "artifacts": [...], "deployments": [...], "approvals": [...]}`. The S3 credentials
+need `PutObject` on the prefix only. Set them like any secret (Secrets page, or
+`python server.py setsecret S3_SECRET_ACCESS_KEY`).
+
+```yaml
+retention:
+  keep_runs: 50
+  keep_days: 90
+  archive: s3://conduit-archive/runs
+  s3_endpoint: https://fsn1.your-objectstorage.com
+  s3_region: fsn1
+```
+
+Preview and run by hand: `python server.py cleanup --dry-run`, `python server.py cleanup`. SQLite does not shrink
+the file by itself; run `VACUUM` while the server is stopped after a large first cleanup.
+
 ### `security`
 
 | Key | Env | Default | Meaning |

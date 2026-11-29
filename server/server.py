@@ -5,6 +5,7 @@
     python3 server.py token <name>          # create a runner/agent token, printed once
     python3 server.py setsecret <NAME>      # secret value from stdin (e.g. for scripts without a UI login)
     python3 server.py rotate-key <new.key> # re-encrypt all secrets with a new master key
+    python3 server.py cleanup [--dry-run]   # apply the retention policy now (also runs hourly)
     python3 server.py config                # show the effective configuration (YAML + environment)
 
 Code: package ``conduit_server/`` (layout in conduit_server/__init__.py). Auth: browsers via session cookie, agents via bearer token.
@@ -14,7 +15,7 @@ import re
 import sys
 from http.server import ThreadingHTTPServer
 
-from conduit_server import accounts, config, metrics, poller, runs, store, vault
+from conduit_server import accounts, config, metrics, poller, retention, runs, store, vault
 from conduit_server.settings import AGENT_TIMEOUT, BASE, DATA, PORT, ROLES
 import conduit_server.api  # noqa: F401  (registers the routes)
 from conduit_server.web import Handler
@@ -27,6 +28,7 @@ def serve():
     poller.start()
     runs.start_reaper(AGENT_TIMEOUT)
     metrics.start()
+    retention.start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     srv.daemon_threads = True
     print(f"conduit server on :{PORT}{BASE}/ (data: {DATA})", flush=True)
@@ -65,6 +67,9 @@ def main(argv):
         adduser(*args)
     elif cmd == "setsecret" and len(args) == 1 and re.fullmatch(r"[A-Za-z0-9_]{1,64}", args[0]):
         setsecret(args[0])
+    elif cmd == "cleanup" and args in ([], ["--dry-run"]):
+        vault.master_key()
+        print(retention.cleanup(dry_run=bool(args)))
     elif cmd == "config":
         print(config.describe())
     elif cmd == "token" and len(args) == 1:

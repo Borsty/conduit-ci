@@ -225,7 +225,7 @@ SecureString). The token is never in the user data. The instance powers off when
 Own provider: subclass `conduit.provision.Provider`, implement `alive() -> int` (agents that exist, including booting
 ones) and `launch(count) -> list[str]`, and pass `--provider mypkg.mod:MyProvider`.
 
-Limitation: an agent that dies mid-run (Spot interruption, OOM) leaves its run in `running`; cancel it by hand.
+An agent that dies mid-run (Spot interruption, OOM) is noticed by the server: after `agent_timeout` (120 s) without a sign of life the run is marked failed.
 
 ## Backups
 
@@ -233,6 +233,7 @@ Limitation: an agent that dies mid-run (Spot interruption, OOM) leaves its run i
 |---|---|---|
 | Database | `<data_dir>/conduit.db` | SQLite; copy while stopped, or `sqlite3 conduit.db ".backup x.db"` |
 | Master key | `master_key_file` | **Separately** from the database. Lost key = lost secrets. |
+| Run archive | `retention.archive` | Old runs after cleanup ([retention](configuration.md#retention-cleanup-of-old-runs-optional)); a directory archive belongs in the backup too. |
 | Agent token file | `agent_token_file` | Re-creatable: delete it and restart the server (revoke the old token in the UI). |
 
 ## Upgrading

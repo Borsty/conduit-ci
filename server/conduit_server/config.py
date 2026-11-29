@@ -34,6 +34,13 @@ KEYS = {
     "server.max_streams": ("CONDUIT_MAX_STREAMS", "64"),
     "server.agent_timeout": ("CONDUIT_AGENT_TIMEOUT", "120"),
     "server.verify_timeout": ("CONDUIT_VERIFY_TIMEOUT", "900"),
+    "retention.keep_runs": ("CONDUIT_KEEP_RUNS", "0"),
+    "retention.keep_days": ("CONDUIT_KEEP_DAYS", "0"),
+    "retention.archive": ("CONDUIT_ARCHIVE", ""),
+    "retention.s3_endpoint": ("CONDUIT_S3_ENDPOINT", ""),
+    "retention.s3_region": ("CONDUIT_S3_REGION", "us-east-1"),
+    "retention.s3_key_secret": ("CONDUIT_S3_KEY_SECRET", "S3_ACCESS_KEY_ID"),
+    "retention.s3_secret_secret": ("CONDUIT_S3_SECRET_SECRET", "S3_SECRET_ACCESS_KEY"),
     "server.trusted_proxies": ("CONDUIT_TRUSTED_PROXIES", "1"),
 }
 
