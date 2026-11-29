@@ -80,7 +80,7 @@ without the key, stored secrets cannot be decrypted.
 | [Extending](docs/extending.md) | Own helpers, new kit modules, new `ctx` methods, widgets and event kinds |
 | [Configuration](docs/configuration.md) | YAML config file, environment overrides, every option, OIDC/Keycloak |
 | [Deployment](docs/deployment.md) | Docker, Docker Compose, Nomad, reverse proxy, agents, backups |
-| [Integrations](docs/integrations.md) | CLI, REST/agent protocol, MCP server, build monitor |
+| [Integrations](docs/integrations.md) | CLI, REST/agent protocol, MCP server, web UI (Home, favourites, Jenkins layout), build monitor |
 
 ## Architecture
 

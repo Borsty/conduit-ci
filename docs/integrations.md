@@ -143,7 +143,23 @@ only).
 Deliberately missing: reading secret values, granting approvals, creating or deleting anything.
 Requests with a foreign `Origin` header are rejected.
 
-## Build monitor
+## Web UI
+
+- **Home** (default page): runs and failures in the last 24 h, success rate and median build time over 7 days,
+  running/queued runs, agents active (tokens used in the last 2 minutes), runs per day for 14 days, failing pipelines and
+  recent runs. Follows the workspace picker. Data: `GET /api/home?ws=`.
+- **Favourites**: star (☆) pipelines and folder headings on the Pipelines page; they are listed on Home, a folder with
+  the status of every pipeline inside it (sub-folders included). Per user (`GET /api/favs`,
+  `PUT /api/favs {kind: pipeline|folder, key, on}`, logged-in users only, not API tokens); deleted with the user.
+- **Layouts** of the Pipelines page, switched with *Cards | Jenkins* in its header (remembered per browser):
+  - *Cards*: cards grouped by folder or tag, with a duration sparkline and the newest run per branch.
+  - *Jenkins*: a job table like Jenkins' dashboard: S (status ball, blinks while building), W (weather: share of failures
+    in the last 5 finished builds, ☀️ 0 % … ⛈️ 80 %+), last success, last failure, last duration, ▶ build. Folders are rows
+    with a breadcrumb. A multibranch job opens its branches table (same columns, ▶ prefills the branch); a branch or a
+    single-branch job opens the **stage view**: the last 20 builds × the pipeline's steps, each cell coloured by status
+    with its duration, plus average stage times. Links: `#/jk`, `#/jk/f/<folder>`, `#/jk/j/<job id>[/<branch>]`.
+- **Workspace picker**: in the sidebar (top bar on phones); *All workspaces* shows everything.
+
 
 `<base>/monitor.html` is a full-screen wall display of all pipelines marked with 📺 on their card: failed ones blink,
 running ones show the current step and progress against the typical duration; it refreshes every 5 seconds.
