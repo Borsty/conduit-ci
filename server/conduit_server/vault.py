@@ -63,17 +63,26 @@ def decrypt(name: str, stored: str, aes=None) -> str:
     return (aes or master_key()).decrypt(raw[:12], raw[12:], name.encode()).decode()
 
 
-def store_secret(name: str, value: str, by: str):
-    write("INSERT INTO secrets VALUES (?,?,?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value, "
-          "updated=excluded.updated, updated_by=excluded.updated_by", (name, encrypt(name, value), time.time(), by))
+TYPES = ("", "key", "token", "login")   # text, SSH private key, access token, username:password
+
+
+def store_secret(name: str, value: str, by: str, kind: str = ""):
+    write("INSERT INTO secrets (name,value,updated,updated_by,type) VALUES (?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET "
+          "value=excluded.value, updated=excluded.updated, updated_by=excluded.updated_by, type=excluded.type",
+          (name, encrypt(name, value), time.time(), by, kind))
 
 
 def secret_value(name: str, ws: str | None) -> str:
     """Workspace secret (stored as ``ws/NAME``) before the global ``NAME``."""
+    return secret(name, ws)[0]
+
+
+def secret(name: str, ws: str | None) -> tuple[str, str]:
+    """(value, type) of the workspace secret before the global one."""
     for key in ([f"{ws}/{name}"] if ws else []) + [name]:
-        r = db().execute("SELECT value FROM secrets WHERE name=?", (key,)).fetchone()
+        r = db().execute("SELECT value, type FROM secrets WHERE name=?", (key,)).fetchone()
         if r:
-            return decrypt(key, r["value"])
+            return decrypt(key, r["value"]), r["type"] or ""
     raise KeyError(name)
 
 
@@ -89,6 +98,14 @@ def migrate_secrets():
         else:
             write("UPDATE secrets SET value=? WHERE name=?", (encrypt(r["name"], r["value"]), r["name"]))
             print(f"Secret {r['name']} encrypted", flush=True)
+    # Secrets without a type (older versions): private keys by their content, Git credentials of jobs as tokens.
+    git = {r["git_secret"] for r in db().execute("SELECT git_secret FROM jobs WHERE git_secret != ''")}
+    for r in db().execute("SELECT name, value FROM secrets WHERE type = '' OR type IS NULL").fetchall():
+        v = decrypt(r["name"], r["value"]).lstrip()
+        kind = "key" if v.startswith("-----BEGIN") else "token" if r["name"].split("/")[-1] in git else ""
+        if kind:
+            write("UPDATE secrets SET type=? WHERE name=?", (kind, r["name"]))
+            print(f"Secret {r['name']}: type {kind}", flush=True)
 
 
 def rotate_key(new_path):

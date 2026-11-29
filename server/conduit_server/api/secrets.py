@@ -17,7 +17,7 @@ def _key(ws, name) -> str:
 
 @route("GET", "/secrets")
 def list_secrets(req):
-    return rows("SELECT name, updated, updated_by FROM secrets ORDER BY name")
+    return rows("SELECT name, type, updated, updated_by FROM secrets ORDER BY name")
 
 
 @route("GET", SECRET, by="token")
@@ -30,18 +30,30 @@ def read_secret(req, ws, name):
     if not accounts.scope_allows(req.scope, name):
         audit.log(req.name, "secret.denied", name, where)
         return Reply(403, {"error": f"token {req.name} may not read secret {name}"})
-    value = vault.secret_value(name, ws)
+    value, kind = vault.secret(name, ws)
     audit.log(req.name, "secret.read", name, where)
-    return {"name": name, "value": value}
+    return {"name": name, "value": value, "type": kind}
 
 
 @route("PUT", SECRET, role="admin", by="user")
 def save_secret(req, ws, name):
     key = _key(ws, name)
-    v = req.body().get("value")
-    if not isinstance(v, str) or not v:
-        raise ValueError("value missing")
-    vault.store_secret(key, v, req.name)
+    b = req.body()
+    kind = b.get("type") or ""
+    if kind not in vault.TYPES:
+        raise ValueError("type must be key, token, login or empty (text)")
+    if kind == "login":   # stored as username:password
+        user, pw = str(b.get("username") or ""), str(b.get("password") or "")
+        if not user or not pw or ":" in user:
+            raise ValueError("username (without ':') and password are required")
+        v = f"{user}:{pw}"
+    else:
+        v = b.get("value")
+        if not isinstance(v, str) or not v:
+            raise ValueError("value missing")
+        if kind == "key" and not v.lstrip().startswith("-----BEGIN"):
+            raise ValueError("a private key starts with -----BEGIN")
+    vault.store_secret(key, v, req.name, kind)
     audit.log(req.name, "secret.set", key)
 
 

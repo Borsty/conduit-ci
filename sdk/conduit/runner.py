@@ -226,6 +226,12 @@ class Context:
         self.reporter.masks.append(v)
         return v
 
+    def login(self, name: str) -> tuple[str, str]:
+        """A username/password secret (stored as ``user:password``) → (user, password); the password is masked."""
+        user, _, pw = self.secret(name).partition(":")
+        self.reporter.masks.append(pw)
+        return user, pw
+
     def trigger(self, *jobs: str, params: dict | None = None, wait: bool = True, timeout: float = 3600) -> dict:
         """Starts the pipelines (jobs) ``jobs`` on the server, all at once, and waits for all of them.
         Returns {job: status}; raises StepFailed if one does not end with ``success``."""

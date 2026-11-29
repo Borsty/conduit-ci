@@ -220,11 +220,11 @@ class Mcp:
     def t_list_secrets(self, a, who):
         ws = self._ws(a)
         out = []
-        for s in db().execute("SELECT name, updated, updated_by FROM secrets ORDER BY name"):
+        for s in db().execute("SELECT name, type, updated, updated_by FROM secrets ORDER BY name"):
             scope, _, n = s["name"].rpartition("/")
             if ws and scope not in ("", ws):
                 continue
-            out.append({"name": n, "scope": scope or "global", "updated": s["updated"], "updated_by": s["updated_by"]})
+            out.append({"name": n, "scope": scope or "global", "type": s["type"] or "text", "updated": s["updated"], "updated_by": s["updated_by"]})
         return {"secrets": out, "note": "Values are never readable through MCP."}
 
     def t_trigger_pipeline(self, a, who, trigger="-"):

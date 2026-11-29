@@ -16,19 +16,20 @@ import urllib.request
 from .inputs import branch_ok
 from .runs import new_run
 from .store import one, rows, write
-from .vault import secret_value
+from .vault import secret, secret_value
 
 INTERVAL = max(30, int(os.environ.get("CONDUIT_POLL_INTERVAL", 120)))
 
 
 def remote_heads(repo: str, timeout: float = 15, token: str = "") -> dict[str, str] | None:
-    """All branches of the remote, {name: sha}, or None for a non-HTTP repo. ``token``: HTTPS access token."""
+    """All branches of the remote, {name: sha}, or None for a non-HTTP repo. ``token``: HTTPS access token,
+    or ``user:password``."""
     if not repo.startswith(("https://", "http://")):
         return None
     url = repo.rstrip("/") + ("" if repo.rstrip("/").endswith(".git") else ".git") + "/info/refs?service=git-upload-pack"
     h = {"User-Agent": "conduit-ci", "Git-Protocol": "version=1"}
     if token:
-        h["Authorization"] = "Basic " + base64.b64encode(f"x-access-token:{token}".encode()).decode()
+        h["Authorization"] = "Basic " + base64.b64encode((token if ":" in token else f"x-access-token:{token}").encode()).decode()
     req = urllib.request.Request(url, headers=h)
     with urllib.request.urlopen(req, timeout=timeout) as r:
         body = r.read(4_000_000)
@@ -49,8 +50,11 @@ def git_token(j) -> str:
     """HTTPS token from the job's Git credentials secret ('' without one, or if it holds an SSH key)."""
     if not j["git_secret"]:
         return ""
-    v = secret_value(j["git_secret"], j["workspace"]).strip()
-    return "" if v.startswith("-----BEGIN") else v
+    v, kind = secret(j["git_secret"], j["workspace"])
+    v = v.strip()
+    if kind == "key" or v.startswith("-----BEGIN"):
+        return ""
+    return v   # token, or user:password (type login)
 
 
 def _queue(j, branch, sha, how):

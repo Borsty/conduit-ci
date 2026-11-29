@@ -206,11 +206,13 @@ AGENT_NAME = os.environ.get("CONDUIT_AGENT_NAME") or os.uname().nodename   # uni
 
 def git_auth_env(client, job, auth_dir) -> dict | None:
     """Environment for git with the job's credentials (secret ``git_secret``): an SSH private key, or an HTTPS
-    access token (sent as Basic auth with user x-access-token, works for GitHub; GitLab/Gitea accept any user)."""
+    access token (sent as Basic auth with user x-access-token, works for GitHub; GitLab/Gitea accept any user), or
+    a username/password secret (type ``login``, value ``user:password``) sent as Basic auth."""
     name = job.get("git_secret")
     if not name:
         return None
-    value = client.get(f"/api/secrets/{name}?run={job['run']}")["value"]
+    got = client.get(f"/api/secrets/{name}?run={job['run']}")
+    value, kind = got["value"], got.get("type") or ""
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
     if value.lstrip().startswith("-----BEGIN"):
         os.makedirs(auth_dir, mode=0o700)
@@ -221,7 +223,7 @@ def git_auth_env(client, job, auth_dir) -> dict | None:
         env["GIT_SSH_COMMAND"] = (f"ssh -i {key} -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new "
                                   f"-o UserKnownHostsFile={os.path.join(auth_dir, 'known_hosts')}")
     else:   # via the environment, not -c: the token stays out of the process list
-        auth = base64.b64encode(f"x-access-token:{value.strip()}".encode()).decode()
+        auth = base64.b64encode((value.strip() if kind == "login" else f"x-access-token:{value.strip()}").encode()).decode()
         env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="http.extraHeader", GIT_CONFIG_VALUE_0=f"Authorization: Basic {auth}")
     return env
 

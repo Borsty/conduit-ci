@@ -290,3 +290,4 @@ td.nw { white-space: nowrap; }
 .combo { display: flex; flex-direction: column; max-height: 220px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; margin: 2px 0 6px; background: var(--panel2); }
 .combo button { all: unset; cursor: pointer; padding: 10px 10px; font-size: 14px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .combo button:hover, .combo button:focus { background: var(--hover, rgba(127,127,127,.15)); }
+@media (max-width: 700px) { th.wide, td.wide { display: none; } }

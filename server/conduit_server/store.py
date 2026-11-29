@@ -67,9 +67,10 @@ MIGRATIONS = [
     ("jobs", "labels", "TEXT DEFAULT '[]'"),     # agent labels a run of this job needs
     ("jobs", "max_parallel", "INTEGER"),         # runs of this job at once (NULL/0 = no limit)
     ("jobs", "git_secret", "TEXT DEFAULT ''"),
-    ("jobs", "branches", "TEXT DEFAULT ''"),   # multibranch: regex of the branches to build (empty = only ref)   # name of the secret with the SSH key / HTTPS token for cloning
+    ("jobs", "branches", "TEXT DEFAULT ''"),     # multibranch: regex of the branches to build (empty = only ref)
+    ("secrets", "type", "TEXT DEFAULT ''"),      # '' text, key (SSH private key), token, login (username:password)
     ("tokens", "secrets", "TEXT DEFAULT '*'"),
-    ("tokens", "trigger", "TEXT DEFAULT '-'"),   # pipelines the token may start: comma-separated name globs, - = none   # secret names the token may read: comma-separated globs
+    ("tokens", "trigger", "TEXT DEFAULT '-'"),   # pipelines the token may start: comma-separated name globs, - = none
     ("runs", "attempt", "INTEGER DEFAULT 1"),
     ("artifacts", "size", "INTEGER"),            # kind 'file': uploaded files (kind 'image': built images)
     ("artifacts", "sha", "TEXT"),                # SHA-256 = name of the stored object

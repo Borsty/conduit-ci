@@ -37,12 +37,14 @@ python -m conduit trigger <pipeline> -p k=v --wait   # start a pipeline on the s
 
 ### Private repositories
 
-A job's **Git credentials** field names a secret (scope of the job's workspace) that the agent uses for the clone:
+A job's **Git credentials** field names a secret (scope of the job's workspace) that the agent uses for the clone; its
+dropdown lists only secrets of the types below:
 
-- **SSH private key** (value starts with `-----BEGIN`): use a `git@host:owner/repo.git` URL. The host key is accepted
+- **Private key** (SSH, value starts with `-----BEGIN`): use a `git@host:owner/repo.git` URL. The host key is accepted
   on first contact (no pinning). The poller cannot use SSH keys, so "watch branch" does not work: use a webhook.
-- **Token** (anything else): use an `https://` URL; sent as `x-access-token:<token>` Basic auth, which GitHub,
+- **Token**: use an `https://` URL; sent as `x-access-token:<token>` Basic auth, which GitHub,
   Gitea and GitLab accept. Also used by the poller.
+- **Username / password**: `https://` URL, sent as Basic auth (e.g. Bitbucket app passwords). Also used by the poller.
 
 The agent's token needs read access to that secret. Leave the field empty for public repositories.
 
@@ -124,6 +126,7 @@ Cycles and unknown dependencies are reported before anything runs.
 |---|---|
 | `ctx.sh(cmd, env=None, check=True, image=None)` | Run a shell command in the step's container. Returns the exit code; raises on failure if `check`. |
 | `ctx.log(text)` | Write a line to the step log. |
+| `ctx.login(name)` | A *Username / password* secret as `(user, password)`; the password is masked in the log. |
 | `ctx.secret(name)` | Secret value: `CONDUIT_SECRET_<NAME>` from the environment first, then the server. Masked as `•••` in all logs. |
 | `ctx.vars` | Dict shared between steps of the run. Parallel steps must not write the same key. JSON values are kept with each passed step (secrets masked, up to 64 KB) for a re-run from the failed step. |
 | `ctx.params` | Run parameters (`-p k=v`, UI, `ctx.trigger`). |

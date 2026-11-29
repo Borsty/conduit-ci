@@ -96,7 +96,8 @@ document.addEventListener('click', async e => {
     if (act === 'editcluster') editCluster(JSON.parse(a.dataset.c));
     if (act === 'delcluster' && confirm(`Remove cluster ${id}? Its deploy history here is removed too.`)) { await api(`/clusters/${id}`, { method: 'DELETE' }); route(); }
     if (act === 'newsecret') editSecret();
-    if (act === 'editsecret') editSecret(id);
+    if (act === 'editsecret') editSecret(id, a.dataset.type);
+    if (act === 'secfilter') { SECRET_FILTER = id === '*' ? null : id; viewSecrets(); }
     if (act === 'delsecret' && confirm(`Delete secret ${id}?`)) { await api(`/secrets/${id}`, { method: 'DELETE' }); route(); }
     if (act === 'newtoken') newToken();
     if (act === 'monflag') { await api('/monitor/flags', { method: 'PUT', body: { pipeline: id, on: a.dataset.on === '1' } }); route(); }
@@ -176,7 +177,7 @@ function drawPipelines() {
   document.querySelectorAll('details.grp').forEach(d => d.addEventListener('toggle', () => localStorage.setItem('conduit.closed.' + d.dataset.key, d.open ? '0' : '1')));
 }
 function jobForm(j = {}) {
-  api('/secrets').then(l => { const d = document.getElementById('dl-secrets'); if (d) d.innerHTML = [...new Set(l.map(x => x.name.split('/').pop()))].map(n => `<option value="${esc(n)}">`).join(''); }).catch(() => {});
+  api('/secrets').then(l => { const d = document.getElementById('dl-secrets'); if (d) d.innerHTML = [...new Set(l.filter(x => x.type).map(x => x.name.split('/').pop()))].map(n => `<option value="${esc(n)}">`).join(''); }).catch(() => {});
   const folders = [...new Set((pipeData?.jobs || []).map(x => x.folder).filter(Boolean))].sort();
   return `${j.id ? '' : `<p class="sub">Workspace: <b>${esc(wsTitle(WS || 'default'))}</b> (switch in the menu)</p>`}<label>Multibranch: build all branches matching this regex (optional; empty = only the branch above)</label><input name="branches" value="${esc(j.branches || '')}" placeholder="main|release/.*|feature/.*">
     <p class="sub">With a filter, "watch branch" and the webhook build every matching branch (new branches too); the branch above is the default for "Build". Use <code>{branch}</code> and <code>{branch~REGEX}</code> in parameter defaults.</p><label>Folder (optional, nest with /)</label><input name="folder" list="dl-folders" value="${esc(j.folder || '')}" placeholder="team-a/backend">
@@ -451,6 +452,8 @@ function widget(w) {
 }
 
 // ---------- Secrets ----------
+const SECRET_TYPES = { key: 'Private key', token: 'Token', login: 'Username / password', '': 'Text' };
+let SECRET_FILTER = null;
 async function viewSecrets() {
   shell('#/secrets', '<div class="empty">loading …</div>');
   const all = await api('/secrets');
@@ -458,15 +461,30 @@ async function viewSecrets() {
     .map(r => ({ ...r, ws: r.name.includes('/') ? r.name.split('/')[0] : '', short: r.name.split('/').pop() }))
     .sort((a, b) => a.short.localeCompare(b.short) || a.ws.localeCompare(b.ws));
   const shadowed = r => !r.ws && rows.some(x => x.ws && x.short === r.short);
+  const counts = Object.fromEntries(Object.keys(SECRET_TYPES).map(t => [t, rows.filter(r => (r.type || '') === t).length]));
+  const shown = rows.filter(r => SECRET_FILTER == null || (r.type || '') === SECRET_FILTER);
   document.getElementById('main').innerHTML = `<div class="head"><h1>Secrets</h1><span class="sub">Values are never readable here; only runners with a token fetch them: <code>ctx.secret("NAME")</code></span><span class="sp"></span><button class="btn pri" data-act="newsecret">+ Secret</button></div>
-    <div class="card" style="padding:4px 8px">${rows.length ? `<table><thead><tr><th>Name</th><th>Scope</th><th>Changed</th><th>by</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td class="mono">${esc(r.short)}</td><td>${r.ws ? `<span class="tag on">${esc(r.ws)}</span>` : '<span class="sub">global</span>'}${shadowed(r) ? ' <span class="sub">(overridden in the workspace)</span>' : ''}</td><td>${ago(r.updated)}</td><td>${esc(r.updated_by)}</td>
-      <td style="text-align:right"><button class="btn sm ghost" data-act="editsecret" data-id="${esc(r.name)}">Replace</button> <button class="btn sm ghost danger" data-act="delsecret" data-id="${esc(r.name)}">Delete</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">No secrets yet.</div>'}</div>`;
+    <div class="tags" style="margin:0 0 10px">${[[null, 'All', rows.length], ...Object.entries(SECRET_TYPES).map(([t, l]) => [t, l, counts[t]])].filter(x => x[2] || x[0] == null).map(([t, l, n]) => `<button class="tag ${SECRET_FILTER === t ? 'on' : ''}" data-act="secfilter" data-id="${t ?? '*'}">${esc(l)} <span class="sub">${n}</span></button>`).join(' ')}</div>
+    <div class="card" style="padding:4px 8px">${shown.length ? `<table><thead><tr><th>Name</th><th>Type</th><th>Scope</th><th>Changed</th><th class="wide">by</th><th></th></tr></thead><tbody>${shown.map(r => `<tr><td class="mono">${esc(r.short)}</td><td class="sub">${esc({ key: 'Key', token: 'Token', login: 'Login', '': 'Text' }[r.type || ''] || r.type)}</td><td>${r.ws ? `<span class="tag on">${esc(r.ws)}</span>` : '<span class="sub">global</span>'}${shadowed(r) ? ' <span class="sub">(overridden in the workspace)</span>' : ''}</td><td>${ago(r.updated)}</td><td class="wide">${esc(r.updated_by)}</td>
+      <td style="text-align:right"><button class="btn sm ghost" data-act="editsecret" data-id="${esc(r.name)}" data-type="${esc(r.type || '')}">Replace</button> <button class="btn sm ghost danger" data-act="delsecret" data-id="${esc(r.name)}">Delete</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">No secrets yet.</div>'}</div>`;
 }
-function editSecret(name) {
+function editSecret(name, type) {
   const [ws, short] = name?.includes('/') ? name.split('/') : ['', name || ''];
-  drawer(`<h1>${name ? 'Replace secret' : 'New secret'}</h1><label>Name (A-Z, 0-9, _)</label><input name="name" required pattern="[A-Za-z0-9_]+" value="${esc(short)}" ${name ? 'readonly' : ''}>
+  const kind = name ? (type || '') : (SECRET_FILTER ?? 'token');
+  const fields = t => t === 'login' ? `<label>Username</label><input name="username" required autocomplete="off"><label>Password</label><input name="password" type="password" required autocomplete="new-password">`
+    : t === 'key' ? `<label>Private key (-----BEGIN … PRIVATE KEY-----)</label><textarea name="value" rows="6" required autocomplete="off" class="mono" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>`
+    : t === 'token' ? `<label>Token</label><input name="value" type="password" required autocomplete="new-password">`
+    : `<label>Value</label><textarea name="value" rows="4" required autocomplete="off"></textarea>`;
+  const el = drawer(`<h1>${name ? 'Replace secret' : 'New secret'}</h1><label>Name (A-Z, 0-9, _)</label><input name="name" required pattern="[A-Za-z0-9_]+" value="${esc(short)}" ${name ? 'readonly' : ''}>
     <label>Scope (a workspace secret wins over the global one)</label><select name="ws" ${name ? 'disabled' : ''}><option value="">global</option>${WSLIST.map(w => `<option value="${esc(w.name)}" ${w.name === (name ? ws : WS) ? 'selected' : ''}>${esc(w.title || w.name)}</option>`).join('')}</select>
-    <label>Value</label><textarea name="value" rows="4" required autocomplete="off"></textarea>`, async d => { const sc = name ? ws : d.ws; await api(`/secrets/${sc ? sc + '/' : ''}${encodeURIComponent(d.name)}`, { method: 'PUT', body: { value: d.value } }); toast('saved'); route(); });
+    <label>Type</label><select name="type" id="sec-type">${Object.entries(SECRET_TYPES).map(([t, l]) => `<option value="${t}" ${t === kind ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+    <div id="sec-fields">${fields(kind)}</div>`, async d => {
+    const sc = name ? ws : d.ws;
+    const body = d.type === 'login' ? { type: 'login', username: d.username, password: d.password } : { type: d.type, value: d.value };
+    await api(`/secrets/${sc ? sc + '/' : ''}${encodeURIComponent(d.name)}`, { method: 'PUT', body }); toast('saved'); route();
+  });
+  document.getElementById('sec-type').addEventListener('change', e => { document.getElementById('sec-fields').innerHTML = fields(e.target.value); });
+  return el;
 }
 
 // ---------- Agents & Tokens ----------
