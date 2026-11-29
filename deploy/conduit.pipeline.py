@@ -8,8 +8,16 @@ itself), ``cluster`` (Deployments page, default ``default``), ``addr_secret``.
 Rollback: the Nomad job starts the new version as a canary next to the old one. If the canary does not pass
 /api/health in time, Nomad reverts to the last good version (auto_revert) and this run fails. The old server keeps
 serving during the rollout, so the run that deploys a server can report to it.
+
+Agent: the last step rebuilds the agent image (tag = git tree hash of ``sdk/``, so commits that do not touch the SDK
+change nothing) and rolls out the Nomad job ``conduit-agent`` with ``-detach``: the agent running this step is the
+one being replaced, so it cannot wait for the rollout. On Nomad's stop signal the old agent takes no new runs and
+exits once this run is reported; the new one starts right after. Only runs when the parameter ``agent_work_dir`` is
+set (path of the conduit-work host volume); ``agent_steps_nomad`` (Nomad address for step containers) is optional.
 """
 import json
+import shlex
+import subprocess
 from urllib.parse import urlparse
 import time
 import urllib.request
@@ -57,3 +65,31 @@ def verify(ctx):
             seen = {"error": str(e)}
         time.sleep(5)
     raise StepFailed(f"{url} does not show version {ctx.vars['tag']}: {seen}")
+
+
+@p.step(needs=[verify], image=kit.NOMAD_IMAGE)
+def agent(ctx):
+    """New agent image → Nomad job conduit-agent, detached (see module docstring)."""
+    work_dir = ctx.params.get("agent_work_dir")
+    if not work_dir:
+        ctx.ui.badge("Agent", "not deployed (no agent_work_dir parameter)", tone="info")
+        return
+    tree = subprocess.run(["git", "rev-parse", "--short=7", "HEAD:sdk"], cwd=ctx.workspace, capture_output=True,
+                          text=True).stdout.strip() or ctx.vars["tag"]
+    tag = f"sdk-{tree}"
+    ctx.docker_build(f"conduit-agent:{tag}", context="../sdk")
+    vars_ = {"image_tag": tag, "server": ctx.server, "work_dir": work_dir}
+    if ctx.params.get("agent_steps_nomad"):
+        vars_["steps_nomad"] = ctx.params["agent_steps_nomad"]
+    env = {"NOMAD_ADDR": ctx.secret(ctx.params.get("addr_secret", "NOMAD_ADDR")), "NOMAD_TOKEN": ctx.secret("NOMAD_TOKEN")}
+    args = " ".join(f"-var {shlex.quote(f'{k}={v}')}" for k, v in vars_.items())
+    job = "nomad/conduit-agent.nomad.hcl"
+    rc = ctx.sh(f"nomad job plan {args} {job}", env=env, check=False)   # 0 = no change, 1 = changes
+    if rc == 0:
+        ctx.ui.badge("Agent", f"conduit-agent:{tag} already running", tone="ok")
+        return
+    if rc != 1:
+        raise StepFailed(f"nomad job plan: exit code {rc}")
+    ctx.deployed("conduit-agent", cluster=ctx.params.get("cluster", "default"), image=f"conduit-agent:{tag}")
+    ctx.sh(f"nomad job run -detach {args} {job}", env=env)
+    ctx.ui.badge("Agent", f"conduit-agent:{tag} rolling out (replaces the agent running this build)", tone="ok")

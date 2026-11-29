@@ -5,6 +5,7 @@ import argparse
 import os
 import shutil
 import subprocess
+import signal
 import sys
 import tempfile
 import threading
@@ -152,9 +153,22 @@ def main(argv=None):
                 delay = min(delay * 2, 60)
         threading.Thread(target=listen, daemon=True, name="agent-stream").start()
 
+        stopping = threading.Event()
+
+        def stop(sig, _frame):
+            # Nomad/Docker stop (e.g. the self-deploy replacing this agent): take no new runs, finish the current ones
+            if not stopping.is_set():
+                print(f"[conduit] signal {sig}: no new runs, exiting once the current ones are done", flush=True)
+            stopping.set()
+            wake.set()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, stop)
+
         def worker():
             while True:
                 with lock:   # the claim counts as busy, so the idle check never ends a claimed run
+                    if stopping.is_set():
+                        return
                     state["busy"] += 1
                 job = None
                 try:
@@ -178,6 +192,9 @@ def main(argv=None):
         while True:   # worker threads are daemons: returning ends the agent
             time.sleep(1)
             with lock:
+                if stopping.is_set() and not state["busy"]:
+                    print("[conduit] agent stopped", flush=True)
+                    return 0
                 if a.idle and not state["busy"] and time.monotonic() - state["last"] > a.idle:
                     print(f"[conduit] {a.idle:g} s without a run, agent exits", flush=True)
                     return 0
