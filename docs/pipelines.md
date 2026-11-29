@@ -32,6 +32,7 @@ python -m conduit run --no-docker --offline      # no Docker, no server (also no
 python -m conduit login https://ci.example.com <token>   # once; token from "Agents & Tokens"
 python -m conduit run --report                   # the run appears in the UI, secrets come from the server
 python -m conduit agent                          # pick up runs started in the UI
+python -m conduit trigger <pipeline> -p k=v --wait   # start a pipeline on the server (token with trigger scope)
 ```
 
 ## Steps
@@ -182,4 +183,15 @@ It starts a new run that:
 Everything else runs normally, including steps that were skipped because of the failure. Anything a passed step left
 outside the workspace and the uploads (a pushed image, a started service, files it never uploaded) is not restored:
 a later step that needs a file from an earlier one should `ctx.upload` it.
+
+## Finding things in logs and flaky tests
+
+**Log search** (page *Runs*, `GET /api/search/logs?q=…[&pipeline=…][&ws=…]`): log lines containing the text
+(case-insensitive for ASCII, at least 3 characters) in the newest 500 runs, newest first, up to 100 hits. Logs are
+stored masked, so a search never finds a secret value.
+
+**Flaky tests** (test card in the run view, `GET /api/pipelines/<name>/flaky`): within the last 30 runs that reported
+tests, a case is flaky when its result changed at least twice, or when it failed and passed on the same commit
+(typically a re-run). A case that broke once and stayed broken, or was fixed once, is not flaky. Only failing cases are
+stored, so a case counts as passed in a run whose report with the same label does not list it.
 

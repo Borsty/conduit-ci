@@ -6,7 +6,7 @@ import re
 from .. import artifacts, metrics, runs, views
 from ..inputs import clean_meta, clean_params, clean_steps
 from ..store import get_run, one
-from ..web import File, Stream, created, route
+from ..web import File, Reply, Stream, created, route
 
 TRIGGER_DEPTH = int(os.environ.get("CONDUIT_TRIGGER_DEPTH", 3) or 3)
 RUN = "/runs/(?P<rid>[a-f0-9]{12})"
@@ -144,3 +144,17 @@ def run_tests(req, rid):
 @route("GET", "/pipelines/(?P<name>[A-Za-z0-9_.-]{1,64})/tests")   # trend: totals of the last runs
 def pipeline_tests(req, name):
     return runs.test_trend(name, min(100, int(req.q.get("limit", 30))))
+
+
+@route("GET", "/pipelines/(?P<name>[A-Za-z0-9_.-]{1,64})/flaky")
+def pipeline_flaky(req, name):
+    return runs.flaky_tests(name, max(2, min(100, int(req.q.get("limit", 30)))))
+
+
+@route("GET", "/search/logs")
+def search_logs(req):
+    q = (req.q.get("q") or "").strip()
+    if not 3 <= len(q) <= 200:
+        return Reply(400, {"error": "search text: 3 to 200 characters"})
+    return runs.search_logs(q, req.q.get("pipeline") or None, req.q.get("ws") or None,
+                            max(1, min(200, int(req.q.get("limit", 50)))))

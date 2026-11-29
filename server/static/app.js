@@ -245,12 +245,27 @@ function editWs(w) {
 async function viewRuns() {
   shell('#/runs', '<div class="head"><h1>Runs</h1></div><div class="empty">loading …</div>');
   const runs = await api('/runs?limit=100' + wsq('&'));
-  document.getElementById('main').innerHTML = `<div class="head"><h1>Runs</h1><span class="sub">the last ${runs.length}</span></div>
+  document.getElementById('main').innerHTML = `<div class="head"><h1>Runs</h1><span class="sub">the last ${runs.length}</span><span style="flex:1"></span>
+    <form id="logsearch" class="row" style="gap:6px"><input name="q" minlength="3" maxlength="200" placeholder="Search logs (last 500 runs)" value="${esc(LOGQ)}" style="width:280px"><button class="btn">Search</button></form></div>
+    <div id="loghits"></div>
     <div class="card" style="padding:4px 8px">${runs.length ? `<table class="runs"><thead><tr><th>Status</th><th>Pipeline</th><th>#</th><th>Source</th><th>Commit</th><th>Duration</th><th>Started</th></tr></thead><tbody>
     ${runs.map(r => `<tr class="click" data-go="#/runs/${r.id}"><td>${st(r.status)}</td><td><b>${esc(r.pipeline)}</b></td><td>${r.number}</td>
       <td>${esc(r.source)}${r.meta.route ? ` · <b>${esc(ROUTE[r.meta.route] || r.meta.route)}</b>` : ''}${r.agent ? ` · <span class="sub">${esc(r.agent)}</span>` : r.meta.host ? ` · <span class="sub">${esc(r.meta.host)}</span>` : ''}</td>
       <td class="mono">${esc(r.meta.commit || '')} <span class="sub">${esc((r.meta.message || '').slice(0, 50))}</span></td>
       <td>${r.finished && r.started ? dur(r.finished - r.started) : '–'}</td><td>${ago(r.created)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No runs yet.</div>'}</div>`;
+  const f = document.getElementById('logsearch');
+  f.addEventListener('submit', e => { e.preventDefault(); LOGQ = f.q.value.trim(); searchLogs(); });
+  if (LOGQ) searchLogs();
+}
+let LOGQ = '';
+async function searchLogs() {
+  const box = document.getElementById('loghits');
+  if (!box) return;
+  if (LOGQ.length < 3) { box.innerHTML = ''; return; }
+  box.innerHTML = '<div class="empty">searching …</div>';
+  const hits = await api('/search/logs?limit=100&q=' + encodeURIComponent(LOGQ) + wsq('&')).catch(e => { toast(e.message); return []; });
+  const mark = t => esc(t).replace(new RegExp(esc(LOGQ).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), m => `<mark>${m}</mark>`);
+  box.innerHTML = `<div class="card" style="padding:4px 8px;margin-bottom:16px"><h2 style="padding:10px 8px 0">${hits.length}${hits.length === 100 ? '+' : ''} log line${hits.length === 1 ? '' : 's'} with “${esc(LOGQ)}”</h2>${hits.length ? `<table class="runs"><tbody>${hits.map(h => `<tr class="click" data-go="#/runs/${h.run}"><td>${st(h.status)}</td><td><b>${esc(h.pipeline)}</b> #${h.number}</td><td class="sub">${esc(h.step || '')}</td><td class="mono" style="white-space:pre-wrap;word-break:break-all">${mark(h.text)}</td><td class="sub">${ago(h.t)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nothing found.</div>'}</div>`;
 }
 
 const RUN = { id: null, after: 0, events: [], step: null, run: null };
@@ -258,7 +273,7 @@ let es = null, drawQ = false;   // live stream of the run view (SSE); polling on
 function stopStream() { if (es) { es.close(); es = null; } }
 function redraw() { if (drawQ) return; drawQ = true; requestAnimationFrame(() => { drawQ = false; if (RUN.run && location.hash === '#/runs/' + RUN.id) drawRun(RUN.run); }); }
 async function viewRun(id) {
-  if (RUN.id !== id) Object.assign(RUN, { id, after: 0, events: [], step: null, run: null, tests: [], trend: null, trendKey: '' });
+  if (RUN.id !== id) Object.assign(RUN, { id, after: 0, events: [], step: null, run: null, tests: [], trend: null, flaky: [], trendKey: '' });
   shell('#/runs', '<div class="empty">loading …</div>');
   stopStream();
   if (!window.EventSource) return pollRun();
@@ -331,8 +346,9 @@ async function loadTrend(run) {   // once per run view, and again when the run's
   const key = run.pipeline + ':' + (RUN.tests || []).length + ':' + run.status;
   if (RUN.trendKey === key || !(RUN.tests || []).length) return;
   RUN.trendKey = key;
-  const id = RUN.id, t = await api(`/pipelines/${encodeURIComponent(run.pipeline)}/tests?limit=30`).catch(() => null);
-  if (RUN.id === id) { RUN.trend = t; redraw(); }
+  const id = RUN.id, p = encodeURIComponent(run.pipeline);
+  const [t, fl] = await Promise.all([api(`/pipelines/${p}/tests?limit=30`).catch(() => null), api(`/pipelines/${p}/flaky?limit=30`).catch(() => [])]);
+  if (RUN.id === id) { RUN.trend = t; RUN.flaky = fl; redraw(); }
 }
 function testCard() {
   const T = (RUN.tests || []).filter(t => !RUN.step || t.step === RUN.step);
@@ -341,10 +357,12 @@ function testCard() {
   const pill = (n, label, c) => n ? `<span class="st" style="--c:${c}">${n} ${label}</span>` : '';
   const tr = RUN.trend || [], max = Math.max(1, ...tr.map(x => x.total));
   const trend = tr.length > 1 ? `<div class="trend" title="last ${tr.length} runs">${tr.map(x => `<a href="#/runs/${x.run}" title="#${x.number}: ${x.passed} passed, ${x.failed + x.errors} failed, ${x.skipped} skipped" class="${x.run === RUN.id ? 'cur' : ''}" style="height:${Math.max(8, 100 * x.total / max)}%"><i style="flex:${x.failed + x.errors};background:var(--err)"></i><i style="flex:${x.skipped};background:var(--dim)"></i><i style="flex:${x.passed};background:var(--ok)"></i></a>`).join('')}</div>` : '';
-  const cases = T.flatMap(t => t.cases.map(c => ({ ...c, step: t.step })));
+  const cases = T.flatMap(t => t.cases.map(c => ({ ...c, step: t.step, label: t.label || t.step })));
+  const FL = RUN.flaky || [], isFlaky = c => FL.find(f => f.name === c.name && f.classname === c.classname && f.label === (c.label || ''));
+  const flakyBox = FL.length ? `<details class="cases"><summary><span class="st" style="--c:var(--warn, #d9a400)">${FL.length} flaky</span> <span class="sub">passed and failed within the last ${(RUN.trend || []).length || 30} runs</span></summary><table class="runs"><tbody>${FL.map(f => `<tr class="click" data-go="#/runs/${f.last_failed_run}"><td><b>${esc(f.name)}</b> <span class="sub mono">${esc(f.classname)}</span></td><td>${f.fails}/${f.runs} failed</td><td>${f.flips} changes${f.same_commit ? ' · <b>same commit</b>' : ''}</td><td class="sub">${esc(f.message)}</td></tr>`).join('')}</tbody></table></details>` : '';
   return `<div class="card" style="margin-bottom:16px"><h2>Tests</h2><div class="row" style="gap:8px;flex-wrap:wrap">
     <b>${sum('passed')}/${sum('total')} passed</b>${pill(sum('failed'), 'failed', 'var(--err)')}${pill(sum('errors'), 'errors', 'var(--err)')}${pill(sum('skipped'), 'skipped', 'var(--dim)')}<span class="sub">${dur(sum('time'))} · ${T.map(t => esc(t.label || t.step)).join(', ')}</span><span style="flex:1"></span>${trend}</div>
-    ${cases.length ? `<div class="cases">${cases.map(c => `<details${bad && c.status !== 'skipped' && cases.length < 6 ? ' open' : ''}><summary><span class="st ${c.status === 'skipped' ? 'skipped' : 'failed'}">${esc(c.status)}</span> <b>${esc(c.name)}</b> <span class="sub mono">${esc(c.classname)}</span> <span class="sub">${esc(c.message)}</span></summary>${c.output ? `<pre class="mono">${esc(c.output)}</pre>` : ''}</details>`).join('')}</div>` : ''}</div>`;
+    ${cases.length ? `<div class="cases">${cases.map(c => `<details${bad && c.status !== 'skipped' && cases.length < 6 ? ' open' : ''}><summary><span class="st ${c.status === 'skipped' ? 'skipped' : 'failed'}">${esc(c.status)}</span> <b>${esc(c.name)}</b>${isFlaky(c) ? ' <span class="st" style="--c:var(--warn, #d9a400)" title="passed and failed in recent runs">flaky</span>' : ''} <span class="sub mono">${esc(c.classname)}</span> <span class="sub">${esc(c.message)}</span></summary>${c.output ? `<pre class="mono">${esc(c.output)}</pre>` : ''}</details>`).join('')}</div>` : ''}${flakyBox}</div>`;
 }
 function fsize(n) { return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB'; }
 function artCard(run) {
@@ -395,7 +413,7 @@ async function viewAgents() {
   document.getElementById('main').innerHTML = `<div class="head"><h1>Agents & Tokens</h1><span class="sp"></span><button class="btn pri" data-act="newtoken">+ Token</button></div>
     <div class="grid two">
     <div class="card" style="grid-column:1/-1;display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:260px"><h2 style="margin:0 0 4px">Build monitor</h2><span class="sub">Full-screen view of the marked pipelines (📺 on the card). For screens without a login: a link with a read key that opens only the monitor.</span></div>
-      <a class="btn" href="monitor.html" target="_blank" rel="noopener">Open ↗</a><button class="btn pri" data-act="monkey">Create monitor link</button><button class="btn ghost danger" data-act="delmonkey">Revoke</button></div><div class="card" style="padding:4px 8px">${rows.length ? `<table><thead><tr><th>Token</th><th>Secrets</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.name)}</b></td><td class="mono">${esc(r.secrets === '*' ? 'all' : r.secrets === '-' ? 'none' : r.secrets)}</td><td>${ago(r.created)}</td><td>${ago(r.last_used)}</td><td style="text-align:right"><button class="btn sm ghost danger" data-act="deltoken" data-id="${esc(r.name)}">Revoke</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">No tokens.</div>'}</div>
+      <a class="btn" href="monitor.html" target="_blank" rel="noopener">Open ↗</a><button class="btn pri" data-act="monkey">Create monitor link</button><button class="btn ghost danger" data-act="delmonkey">Revoke</button></div><div class="card" style="padding:4px 8px">${rows.length ? `<table><thead><tr><th>Token</th><th>Secrets</th><th>May start</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.name)}</b></td><td class="mono">${esc(r.secrets === '*' ? 'all' : r.secrets === '-' ? 'none' : r.secrets)}</td><td class="mono">${esc(r.trigger === '*' ? 'all' : r.trigger === '-' ? 'none' : r.trigger)}</td><td>${ago(r.created)}</td><td>${ago(r.last_used)}</td><td style="text-align:right"><button class="btn sm ghost danger" data-act="deltoken" data-id="${esc(r.name)}">Revoke</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">No tokens.</div>'}</div>
     <div class="card"><h2>Connect a machine</h2><p class="sub">A token works for local runs (report + secrets) and for agents that pick up jobs.</p>
 <pre class="code"><span class="sx-c"># once</span>
 pip install ./sdk            <span class="sx-c"># or PYTHONPATH=…/conduit/sdk</span>
@@ -421,9 +439,10 @@ async function monitorKey() {
 }
 function newToken() {
   drawer(`<h1>New token</h1><label>Name (e.g. laptop, agent-unraid)</label><input name="name" required pattern="[A-Za-z0-9_.\\-]+">
-    <label>Secrets this token may read (names or globs, comma-separated; * = all, - = none)</label><input name="secrets" value="*" placeholder="NOMAD_*, DOCKER_TOKEN">`, async (d, s) => {
+    <label>Secrets this token may read (names or globs, comma-separated; * = all, - = none)</label><input name="secrets" value="*" placeholder="NOMAD_*, DOCKER_TOKEN">
+    <label>Pipelines this token may start (names or globs; * = all, - = none)</label><input name="trigger" value="-" placeholder="app-*, release">`, async (d, s) => {
     const r = await api('/tokens', { method: 'POST', body: d });
-    s.querySelector('form').innerHTML = `<h1>Token "${esc(r.name)}"</h1><p class="sub">Shown only now. Whoever has it can read ${r.secrets === '*' ? 'every secret' : r.secrets === '-' ? 'no secrets' : 'the secrets ' + esc(r.secrets)}.</p><div class="secret">${esc(r.token)}</div><div class="acts"><button class="btn pri" type="button" data-close>Done</button></div>`;
+    s.querySelector('form').innerHTML = `<h1>Token "${esc(r.name)}"</h1><p class="sub">Shown only now. Whoever has it can read ${r.secrets === '*' ? 'every secret' : r.secrets === '-' ? 'no secrets' : 'the secrets ' + esc(r.secrets)} and start ${r.trigger === '*' ? 'every pipeline' : r.trigger === '-' ? 'no pipeline' : 'the pipelines ' + esc(r.trigger)}.</p><div class="secret">${esc(r.token)}</div><div class="acts"><button class="btn pri" type="button" data-close>Done</button></div>`;
     s.addEventListener('click', e => { if (e.target.closest('[data-close]')) route(); });
     return false;
   });

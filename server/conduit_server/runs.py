@@ -144,6 +144,56 @@ def test_trend(pipeline: str, limit=30) -> list[dict]:
                 "GROUP BY run ORDER BY number DESC LIMIT ?) ORDER BY number", (pipeline, limit))
 
 
+def flaky_tests(pipeline: str, limit=30) -> list[dict]:
+    """Cases that both failed and passed within the last ``limit`` runs that reported tests. Only non-passed cases
+    are stored, so a case counts as passed in a run whose report with the same label does not list it. Flaky: the
+    result changed at least twice, or it failed and passed on the same commit."""
+    reps = rows("SELECT t.run, t.number, t.label, t.step, t.cases, r.meta FROM tests t JOIN runs r ON r.id=t.run "
+                "WHERE t.pipeline=? AND t.number IN (SELECT DISTINCT number FROM tests WHERE pipeline=? "
+                "ORDER BY number DESC LIMIT ?) ORDER BY t.number", (pipeline, pipeline, limit))
+    runs_of, bad, sha, info = {}, {}, {}, {}   # label -> [numbers]; (number, key) -> message; number -> sha
+    for r in reps:
+        label = r["label"] or r["step"] or ""
+        runs_of.setdefault(label, []).append(r["number"])
+        sha[r["number"]] = (json.loads(r["meta"] or "{}")).get("sha")
+        for c in json.loads(r["cases"] or "[]"):
+            if c.get("status") in ("failed", "error"):
+                key = (label, c.get("classname") or "", c.get("name") or "?")
+                bad[(r["number"], key)] = c.get("message") or ""
+                info[key] = r["run"]
+    out = []
+    for key, last_run in info.items():
+        seq = [(n, (n, key) in bad) for n in sorted(set(runs_of[key[0]]))]
+        flips = sum(1 for a, b in zip(seq, seq[1:]) if a[1] != b[1])
+        fails = sum(1 for _, f in seq if f)
+        failed_shas = {sha[n] for n, f in seq if f and sha.get(n)}
+        same = any(not f and sha.get(n) in failed_shas for n, f in seq)
+        if fails < len(seq) and (flips >= 2 or same):
+            last_fail = max(n for n, f in seq if f)
+            out.append({"label": key[0], "classname": key[1], "name": key[2], "runs": len(seq), "fails": fails,
+                        "flips": flips, "same_commit": same, "last_failed": last_fail, "last_failed_run": last_run,
+                        "message": bad[(last_fail, key)][:300], "failing_now": seq[-1][1]})
+    return sorted(out, key=lambda x: (-x["flips"], -x["fails"]))
+
+
+def search_logs(q: str, pipeline: str | None = None, ws: str | None = None, limit=50, scan_runs=500) -> list[dict]:
+    """Log lines containing ``q`` (case-insensitive for ASCII) in the newest ``scan_runs`` runs, newest first."""
+    pat = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    conds, args = ["1=1"], []
+    if pipeline:
+        conds.append("pipeline=?"), args.append(pipeline)
+    if ws:
+        conds.append("workspace=?"), args.append(ws)
+    found = rows("SELECT e.run, e.step, e.t, json_extract(e.data,'$.text') AS text, r.pipeline, r.number, r.status "
+                 "FROM events e JOIN runs r ON r.id=e.run WHERE e.kind='log' AND e.run IN "
+                 f"(SELECT id FROM runs WHERE {' AND '.join(conds)} ORDER BY created DESC LIMIT ?) "
+                 "AND json_extract(e.data,'$.text') LIKE ? ESCAPE '\\' ORDER BY e.seq DESC LIMIT ?",
+                 (*args, scan_runs, pat, limit))
+    for f in found:
+        f["text"] = (f["text"] or "")[:500]
+    return found
+
+
 def approvals(rid: str) -> list[dict]:
     return rows("SELECT * FROM approvals WHERE run=?", (rid,))
 

@@ -47,12 +47,13 @@ python -m conduit run            # runs locally, in Docker, exactly like the age
 - **Kit** for Java shops: Maven, Gradle, JUnit reports, Snyk, Apidog, Nomad deploys.
 - **Artifacts**: upload files per run (`ctx.upload`), content-addressed store on the data volume or S3, download
   in the run view.
-- **Test reports**: JUnit, Surefire and Apidog results via `ctx.test_report`, failing cases and a trend per pipeline.
+- **Test reports**: JUnit, Surefire and Apidog results via `ctx.test_report`, failing cases, a trend per pipeline and
+  flaky-test detection. Log search over recent runs.
 - **Re-run from the failed step**: same commit and parameters, passed steps skipped, their uploads and `ctx.vars`
   restored.
 - **Scaling**: agent labels, re-queue of runs whose agent was lost, concurrency limits (global and per job), agents
   on demand (Docker, EC2 or Nomad dispatch, ending themselves when idle).
-- **Integrations**: GitHub webhooks with commit status, notifications, Prometheus `/metrics` (Bearer token).
+- **Integrations**: `conduit trigger` / REST trigger with scoped tokens, GitHub webhooks with commit status, notifications, Prometheus `/metrics` (Bearer token).
 
 ## Quick start (Docker Compose)
 
@@ -102,7 +103,7 @@ agents on demand (Docker containers, EC2 Spot instances or your own provider) th
 ## Security notes
 
 - An agent with the Docker socket is **root on its host**. Run only pipelines you trust, ideally on a dedicated machine.
-- Users have a global role (admin, dev, viewer). API tokens are scoped to the secrets they may read; token use is audited.
+- Users have a global role (admin, dev, viewer). API tokens are scoped to the secrets they may read and the pipelines they may start; secret reads are audited.
 - Put the server behind HTTPS; cookies are `Secure` unless `insecure_cookie` is set.
 - Give Conduit a scoped Nomad token, never a management token ([policies](docs/deployment.md#nomad-with-acls)).
 
