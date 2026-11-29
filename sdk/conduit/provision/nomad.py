@@ -5,7 +5,7 @@ would let Nomad pick any allocation, busy or not).
 
 Options: ``addr`` (default ``$NOMAD_ADDR`` or ``http://127.0.0.1:4646``), ``job`` (default ``conduit-agent-ondemand``),
 ``namespace`` (default ``default``), ``token_env`` (variable holding the Nomad token, default ``NOMAD_TOKEN``; needs
-``dispatch-job`` and ``read-job`` on the namespace). ``idle`` and ``parallel`` are set in the job file, not here:
+``list-jobs``, ``read-job`` and ``dispatch-job``: ``deploy/nomad/acl/conduit-provision.policy.hcl``). ``idle`` and ``parallel`` are set in the job file, not here:
 ``--opt parallel=`` must match its ``-var parallel`` so the provisioner counts capacity right.
 """
 from __future__ import annotations

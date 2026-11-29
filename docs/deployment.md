@@ -314,7 +314,7 @@ per agent. It runs `agent --idle` and ends itself, which completes the batch job
 outside and no build is killed when the load drops (lowering a service job's `count` would let Nomad pick any
 allocation, busy or not). Booting and running instances count as alive. Options: `addr` (default `$NOMAD_ADDR`),
 `job` (default `conduit-agent-ondemand`), `namespace`, `token_env` (default `NOMAD_TOKEN`; the token needs
-`dispatch-job` and `read-job`). Set `idle` and `parallel` with `-var` on the job file; `--opt parallel=` must match.
+`list-jobs`, `read-job` and `dispatch-job`: `deploy/nomad/acl/conduit-provision.policy.hcl`). Set `idle` and `parallel` with `-var` on the job file; `--opt parallel=` must match.
 The agent token goes into `nomad/jobs/conduit-agent-ondemand` (dispatched jobs read their parent job's variables).
 Each instance gets its own name (`CONDUIT_AGENT_NAME`, host name plus allocation id), because agents on one host
 would otherwise share a name. **Not yet run against a real cluster.**

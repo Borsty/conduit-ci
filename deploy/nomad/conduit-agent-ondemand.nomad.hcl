@@ -7,7 +7,7 @@
 # Prerequisites: as conduit-agent.nomad.hcl (host volumes docker-sock and conduit-work, the agent image). The agent
 # token goes into this job's own variable (dispatched jobs read the variables of their parent job):
 #   nomad var put nomad/jobs/conduit-agent-ondemand token=<token> [steps_token=<token>]
-# The provisioner's Nomad token needs dispatch-job and read-job on the namespace.
+# The provisioner's Nomad token: acl/conduit-provision.policy.hcl (list-jobs, read-job, dispatch-job).
 #
 # Run:  nomad job run -var image_tag=… -var server=https://ci.example.com -var work_dir=/srv/conduit-work \
 #         deploy/nomad/conduit-agent-ondemand.nomad.hcl
