@@ -725,6 +725,7 @@ function parseActivity(lines) {   // lines: [{text, cmd}] of one step
       else if (/^Monitoring deployment/.test(t)) { nm.phase = 'deploying'; mark(nm); }
       else if ((m = /^(?:✓|!|✗)?\s*Deployment ".+" (successful|failed|cancelled)/i.exec(t))) { nm.status = m[1].toLowerCase(); nm.phase = 'done'; }
       else if ((m = /^Status\s+=\s+(\S+)/.exec(t))) nm.status = nm.phase === 'done' ? nm.status : m[1];
+      else if (/^Job registration successful/.test(t) && !nm.status) nm.submitted = true;   // -detach: no deployment to follow
       else if ((m = /^Evaluation status changed: "(\w+)" -> "(\w+)"/.exec(t))) nm.eval = m[2];
       else if ((m = /^([+\-~]\/?[+\-]?)\s*(Job|Task Group|Task): "([^"]+)"(.*)$/.exec(t)) && nm.changes.length < 20) nm.changes.push({ op: m[1], what: m[2], name: m[3], rest: m[4].trim() });
       else if (/^Task Group\s+/.test(t)) nm.cols = /Auto Revert/.test(t);
@@ -764,9 +765,9 @@ function actPanel(step, a, running) {
       ${t ? `<div class="row" style="gap:6px;margin-top:4px"><span class="st" style="--c:var(--ok)">${t.run - t.fail - t.err - t.skip} passed</span>${t.fail + t.err ? `<span class="st" style="--c:var(--err)">${t.fail + t.err} failed</span>` : ''}${t.skip ? `<span class="st" style="--c:var(--dim)">${t.skip} skipped</span>` : ''}</div>` : ''}
       ${a.modules.length > 1 ? `<table class="acts">${a.modules.map(m => `<tr class="${m.st === 'SUCCESS' ? 'ok' : m.st === 'FAILURE' ? 'err' : m.st ? 'cached' : 'run'}"><td>${m.st === 'SUCCESS' ? '✓' : m.st === 'FAILURE' ? '✗' : m.st ? '–' : m === cur && !a.result ? '…' : '·'}</td><td>${esc(m.name)}</td><td class="sub">${esc(m.took || '')}</td></tr>`).join('')}</table>` : ''}</div>`;
   }
-  const G = Object.entries(a.groups), tone = a.status === 'successful' ? 'ok' : ['failed', 'cancelled'].includes(a.status) || a.err ? 'err' : 'run';
+  const G = Object.entries(a.groups), tone = a.status === 'successful' || a.submitted ? 'ok' : ['failed', 'cancelled'].includes(a.status) || a.err ? 'err' : 'run';
   const want = G.reduce((s, [, g]) => s + g.desired, 0), ok = G.reduce((s, [, g]) => s + g.healthy, 0);
-  return `<div class="act"><div class="row"><b>◆ Nomad ${a.mode}</b><span class="sub">${esc(step)}</span><span style="flex:1"></span><span>${a.mode === 'plan' ? `${a.changes.length} change${a.changes.length === 1 ? '' : 's'}` : a.status ? esc(a.status) : running ? esc(a.phase) : 'stopped'}</span></div>
+  return `<div class="act"><div class="row"><b>◆ Nomad ${a.mode}</b><span class="sub">${esc(step)}</span><span style="flex:1"></span><span>${a.mode === 'plan' ? `${a.changes.length} change${a.changes.length === 1 ? '' : 's'}` : a.status ? esc(a.status) : running ? esc(a.phase) : a.submitted ? 'submitted' : 'stopped'}</span></div>
     ${a.mode === 'run' ? bar(nomadFrac(a, want, ok, running), tone + (running && !a.status ? ' live' : '')) : ''}
     ${a.mode === 'run' && running && a.phase !== 'done' ? `<div class="sub">${esc(a.phase)} for ${ago2(a.since)} · ${ago2(a.t0)} total</div>` : ''}
     ${a.changes.length ? `<div class="mono sub">${a.changes.map(c => `${esc(c.op)} ${esc(c.what)} "${esc(c.name)}" ${esc(c.rest)}`).join('<br>')}</div>` : ''}
@@ -774,7 +775,7 @@ function actPanel(step, a, running) {
     ${a.warns ? a.warns.map(w => `<div class="sub" style="color:var(--warn,#c90)">⚠ ${esc(w)}</div>`).join('') : ''}${a.err ? `<div class="bad">${esc(a.err)}</div>` : ''}</div>`;
 }
 function nomadFrac(a, want, ok, running) {   // milestones: start .05, evaluating .2, deploying .4, healthy share of the rest
-  if (a.status === 'successful') return 1;
+  if (a.status === 'successful' || (a.submitted && !running)) return 1;
   const M = { starting: [0, .2], evaluating: [.2, .4], deploying: want ? [.4 + .6 * ok / want, .4 + .6 * Math.min(want, ok + 1) / want] : [.4, 1] }[a.phase] || [0, 0];
   return running && !a.status ? creep(M[0], M[1], a.since, a.phase === 'deploying' ? 40 : 15) : M[0];
 }
