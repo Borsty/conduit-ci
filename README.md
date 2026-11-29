@@ -50,6 +50,7 @@ python -m conduit run            # runs locally, in Docker, exactly like the age
 - **Test reports**: JUnit, Surefire and Apidog results via `ctx.test_report`, failing cases, a trend per pipeline and
   flaky-test detection. Log search over recent runs.
   Live progress panels for docker build, Maven and Nomad deploys (raw console toggleable), ETA from recent step times.
+- **Build parameters** per job: text, multi-line, dropdown and number fields with scripted defaults (`R-{next}`, `{inc:revision}`, `{date}`), validated on the server.
 - **Re-run from the failed step**: same commit and parameters, passed steps skipped, their uploads and `ctx.vars`
   restored.
 - **Scaling**: agent labels, re-queue of runs whose agent was lost, concurrency limits (global and per job), agents
