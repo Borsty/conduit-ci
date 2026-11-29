@@ -846,3 +846,32 @@ function runEta(run, now) {   // steps of one level run in parallel: sum over le
 setInterval(() => { if (RUN.run && ['running', 'starting'].includes(RUN.run.status)) redraw(); }, 1000);   // live timers and ETA
 let CONSOLE = localStorage.getItem('conduit.console') !== '0';
 document.addEventListener('click', e => { const b = e.target.closest('[data-act="console"]'); if (!b) return; e.stopPropagation(); CONSOLE = !CONSOLE; localStorage.setItem('conduit.console', CONSOLE ? '1' : '0'); if (RUN.run) drawRun(RUN.run); }, true);
+
+// Searchable dropdown for every <input list=…>: the native datalist shows nothing on most mobile browsers.
+// The datalist stays the source of options (filled later is fine); the list opens below the input, filtered as you type.
+(() => {
+  let box = null;
+  const close = () => { box?.remove(); box = null; };
+  const show = inp => {
+    const dl = document.getElementById(inp.dataset.list);
+    const q = inp.value.trim().toLowerCase();
+    const all = dl ? [...dl.options].map(o => o.value) : [];
+    const hits = all.filter(v => v.toLowerCase().includes(q) && v !== inp.value).slice(0, 50);
+    if (!hits.length) return close();
+    if (!box || box.previousElementSibling !== inp) { close(); box = document.createElement('div'); box.className = 'combo'; inp.after(box); }
+    box.innerHTML = hits.map(v => `<button type="button" data-v="${esc(v)}">${esc(v)}</button>`).join('');
+  };
+  document.addEventListener('focusin', e => {
+    const inp = e.target;
+    if (!(inp instanceof HTMLInputElement)) return close();
+    if (inp.hasAttribute('list')) { inp.dataset.list = inp.getAttribute('list'); inp.removeAttribute('list'); inp.autocomplete = 'off'; }
+    if (inp.dataset.list) { const v = inp.value; inp.value = ''; show(inp); inp.value = v; } else close();
+  });
+  document.addEventListener('input', e => { if (e.target.dataset?.list) show(e.target); });
+  document.addEventListener('pointerdown', e => {
+    const b = e.target.closest?.('.combo button');
+    if (b) { e.preventDefault(); const inp = box.previousElementSibling; inp.value = b.dataset.v; close(); inp.dispatchEvent(new Event('change', { bubbles: true })); return; }
+    if (box && !e.target.closest('.combo') && e.target !== box.previousElementSibling) close();
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && box) close(); });
+})();

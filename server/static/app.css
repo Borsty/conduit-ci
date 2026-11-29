@@ -267,7 +267,7 @@ label.check input { width: auto; margin: 0; }
 .pbar i { display: block; height: 100%; background: var(--c); transition: width .4s; }
 .act { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; }
 .act .row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
-.prow { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 8px; margin: 6px 0; border: 1px solid var(--line, #333); border-radius: 6px; }
+.prow { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 8px; margin: 6px 0; border: 1px solid var(--line); border-radius: 6px; }
 .prow .full { grid-column: 1 / -1; }
 table.acts { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 4px; }
 table.acts td { padding: 1px 6px 1px 0; vertical-align: top; }
@@ -287,3 +287,6 @@ td.nw { white-space: nowrap; }
 .brs { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 8px 0; }
 .brs a { color: var(--ink); text-decoration: none; font-size: 12px; display: inline-flex; align-items: center; gap: 5px; font-family: ui-monospace, monospace; }
 .brs i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+.combo { display: flex; flex-direction: column; max-height: 220px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; margin: 2px 0 6px; background: var(--panel2); }
+.combo button { all: unset; cursor: pointer; padding: 10px 10px; font-size: 14px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.combo button:hover, .combo button:focus { background: var(--hover, rgba(127,127,127,.15)); }
