@@ -187,9 +187,15 @@ function jobForm(j = {}) {
     <label>Max. parallel runs (empty = no limit; 1 = one after the other, e.g. for deploys)</label><input name="max_parallel" type="number" min="0" max="1000" value="${j.max_parallel || ''}">
     <input type="hidden" name="poll" value="0"><label class="check"><input type="checkbox" name="poll" value="1"${j.poll ? ' checked' : ''}> Watch branch: run automatically on a new commit (http(s) repositories only)</label>
     <label>Build parameters (<code>ctx.params</code>)</label><p class="sub">Defaults may use placeholders: <code>{next}</code> new build number, <code>{last}</code>, <code>{date}</code>, <code>{datetime}</code>, <code>{ref}</code>, <code>{prev:NAME}</code> last value, <code>{inc:NAME|R-1}</code> last value + 1. Example: <code>R-{next}</code>.</p>
-    <div id="prows">${(j.params || []).map(paramRow).join('')}</div><button class="btn sm ghost" type="button" onclick="this.previousElementSibling.insertAdjacentHTML('beforeend', paramRow())">+ Parameter</button>`;
+    <div id="prows">${(j.params || []).map(paramRow).join('')}</div><button class="btn sm ghost" type="button" data-pact="add">+ Parameter</button>`;
 }
 let PSEQ = 0;
+// parameter editor buttons (no inline onclick: the CSP forbids inline scripts)
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-pact]'); if (!b) return;
+  if (b.dataset.pact === 'add') document.getElementById('prows').insertAdjacentHTML('beforeend', paramRow());
+  else b.closest('.prow').remove();
+});
 function paramRow(p = {}) {
   const i = PSEQ++, o = (v, l) => `<option value="${v}"${(p.type || 'text') === v ? ' selected' : ''}>${l}</option>`;
   return `<div class="prow"><input name="p${i}_name" placeholder="name (e.g. revision)" value="${esc(p.name || '')}" pattern="[A-Za-z_][A-Za-z0-9_]*">
@@ -198,7 +204,7 @@ function paramRow(p = {}) {
     <input name="p${i}_choices" placeholder="dropdown choices, comma-separated" value="${esc((p.choices || []).join(', '))}">
     <span style="display:flex;gap:6px"><input name="p${i}_min" type="number" step="any" placeholder="min" value="${p.min ?? ''}"><input name="p${i}_max" type="number" step="any" placeholder="max" value="${p.max ?? ''}"></span>
     <input class="full" name="p${i}_help" placeholder="help text" value="${esc(p.help || '')}">
-    <span class="full" style="display:flex;gap:10px;align-items:center"><label class="check" style="margin:0"><input type="checkbox" name="p${i}_required" value="1"${p.required ? ' checked' : ''}> required</label><span class="sp" style="flex:1"></span><button class="btn sm ghost danger" type="button" onclick="this.closest('.prow').remove()">Remove</button></span></div>`;
+    <span class="full" style="display:flex;gap:10px;align-items:center"><label class="check" style="margin:0"><input type="checkbox" name="p${i}_required" value="1"${p.required ? ' checked' : ''}> required</label><span class="sp" style="flex:1"></span><button class="btn sm ghost danger" type="button" data-pact="del">Remove</button></span></div>`;
 }
 // Form fields p<i>_<key> → definitions (rows without a name are dropped); removes them from d.
 function paramDefs(d) {
