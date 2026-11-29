@@ -61,9 +61,6 @@ tr.click:hover td { background: var(--panel2); }
 .st.waiting { --c: var(--warn); color: var(--warn); }
 .node.waiting .bar { background: var(--warn); }
 .wssel { margin: -8px 8px 12px; padding: 6px 8px; background: var(--panel2); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; font: inherit; font-size: 13px; }
-.wsjobs { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 10px 0; }
-.wj { color: var(--ink); text-decoration: none; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; }
-.wj i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
 .card.cur { border-color: var(--acc); }
 .card.approval { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; border-color: var(--warn); margin: 12px 0 16px; }
 @keyframes pulse { 50% { opacity: .25; } }

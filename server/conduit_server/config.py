@@ -53,6 +53,7 @@ KEYS = {
     "hooks.status_secret": ("CONDUIT_GITHUB_STATUS_SECRET", "GITHUB_STATUS_TOKEN"),
     "notify.secret": ("CONDUIT_NOTIFY_SECRET", "NOTIFY_URL"),
     "notify.format": ("CONDUIT_NOTIFY_FORMAT", "json"),
+    "workspaces": ("CONDUIT_WORKSPACES", ""),
 }
 
 source: dict[str, str] = {}   # env name -> "env" | "file" (for `server.py config`)
@@ -61,7 +62,9 @@ source: dict[str, str] = {}   # env name -> "env" | "file" (for `server.py confi
 def _flatten(d, prefix=""):
     for k, v in d.items():
         key = f"{prefix}{k}"
-        if isinstance(v, dict):
+        if key == "workspaces" and isinstance(v, dict):   # {name: title} -> ["name=title", ...]
+            yield key, [f"{n}={t or n}" for n, t in v.items()]
+        elif isinstance(v, dict):
             yield from _flatten(v, key + ".")
         else:
             yield key, v

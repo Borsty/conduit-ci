@@ -29,7 +29,7 @@ Global roles, set per user on the **Admin** page (admins only) or with `server.p
 
 | Role | May |
 |---|---|
-| `admin` | Everything: users and roles, API tokens, monitor link, secrets, workspaces, config view |
+| `admin` | Everything: users and roles, API tokens, monitor link, secrets, config view |
 | `dev` | Create/edit jobs and clusters, start, cancel, approve runs |
 | `viewer` | Read only (and change the own password) |
 

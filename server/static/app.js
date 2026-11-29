@@ -5,7 +5,7 @@ const API = 'api';
 let me = null, ROLE = null, timer = null;
 let WS = localStorage.getItem('conduit.ws') || '', WSLIST = [];   // '' = all workspaces
 const wsq = (pre = '?') => WS ? `${pre}ws=${encodeURIComponent(WS)}` : '';
-const wsOpts = cur => WSLIST.map(w => `<option value="${esc(w.name)}" ${w.name === (cur || 'default') ? 'selected' : ''}>${esc(w.title || w.name)}</option>`).join('');
+const wsTitle = n => { const w = WSLIST.find(x => x.name === n); return w ? w.title || w.name : n; };
 const ROUTE = { manual: 'Manual', button: 'Button', dark: 'Dark deployment', cd: 'CD', manuell: 'Manual', knopfdruck: 'Button' };   // old German keys of earlier runs
 
 // ---------- Helpers ----------
@@ -58,8 +58,8 @@ async function renderLogin() {
 }
 
 // ---------- Shell ----------
-const NAV = [['#/ws', 'Workspaces', 'M3 7l9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4'], ['#/', 'Pipelines', 'M4 6h16M4 12h10M4 18h6'], ['#/runs', 'Runs', 'M5 4l14 8-14 8z'], ['#/deploy', 'Deployments', 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5'], ['#/secrets', 'Secrets', 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z'], ['#/agents', 'Agents & Tokens', 'M4 7h16v10H4zM8 21h8M12 17v4'], ['#/docs', 'Pipeline script', 'M8 4H5v16h3M16 4h3v16h-3M10 9l-2 3 2 3M14 9l2 3-2 3']];
-const SHORT = { '#/ws': 'Spaces', '#/deploy': 'Deploy', '#/agents': 'Agents', '#/docs': 'Script' };   // labels of the phone tab bar
+const NAV = [['#/', 'Pipelines', 'M4 6h16M4 12h10M4 18h6'], ['#/runs', 'Runs', 'M5 4l14 8-14 8z'], ['#/deploy', 'Deployments', 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5'], ['#/secrets', 'Secrets', 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z'], ['#/agents', 'Agents & Tokens', 'M4 7h16v10H4zM8 21h8M12 17v4'], ['#/docs', 'Pipeline script', 'M8 4H5v16h3M16 4h3v16h-3M10 9l-2 3 2 3M14 9l2 3-2 3']];
+const SHORT = { '#/deploy': 'Deploy', '#/agents': 'Agents', '#/docs': 'Script' };   // labels of the phone tab bar
 function shell(active, inner) {
   const nav = ROLE === 'admin' ? [...NAV, ['#/admin', 'Admin', 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0-1.2-2.9H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 2.9-1.2V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z']] : NAV;
   document.body.dataset.role = ROLE || '';
@@ -84,10 +84,6 @@ document.addEventListener('click', async e => {
     if (act === 'trigger') { const j = pipeData?.jobs.find(x => x.id === id); if (j ? j.params?.length : (await api(`/jobs/${id}/params`)).params.length) return buildForm(id); const r = await api(`/jobs/${id}/trigger`, { method: 'POST' }); location.hash = `#/runs/${r.id}`; }
     if (act === 'rerun') { const r = await api(`/runs/${id}/rerun`, { method: 'POST' }); location.hash = `#/runs/${r.id}`; }
     if (act === 'approve' || act === 'reject') { await api(`/runs/${id}/approvals/${encodeURIComponent(a.dataset.step)}`, { method: 'POST', body: { ok: act === 'approve' } }); toast(act === 'approve' ? 'Approved' : 'Rejected'); if (!es) refreshRun(); }
-    if (act === 'pickws') { WS = id; localStorage.setItem('conduit.ws', WS); location.hash = '#/'; }
-    if (act === 'newws') editWs();
-    if (act === 'editws') editWs(WSLIST.find(w => w.name === id));
-    if (act === 'delws' && confirm(`Delete workspace ${id}? Its secrets are deleted too, its clusters move to default.`)) { await api(`/workspaces/${id}`, { method: 'DELETE' }); if (WS === id) { WS = ''; localStorage.setItem('conduit.ws', ''); } await loadWs(); route(); }
     if (act === 'newjob') newJob();
     if (act === 'editjob') editJob(id);
     if (act === 'groupby') { view.group = id; localStorage.setItem('conduit.group', id); drawPipelines(); }
@@ -181,7 +177,7 @@ function drawPipelines() {
 function jobForm(j = {}) {
   api('/secrets').then(l => { const d = document.getElementById('dl-secrets'); if (d) d.innerHTML = [...new Set(l.map(x => x.name.split('/').pop()))].map(n => `<option value="${esc(n)}">`).join(''); }).catch(() => {});
   const folders = [...new Set((pipeData?.jobs || []).map(x => x.folder).filter(Boolean))].sort();
-  return `<label>Workspace</label><select name="workspace">${wsOpts(j.workspace || WS)}</select><label>Folder (optional, nest with /)</label><input name="folder" list="dl-folders" value="${esc(j.folder || '')}" placeholder="team-a/backend">
+  return `${j.id ? '' : `<p class="sub">Workspace: <b>${esc(wsTitle(WS || 'default'))}</b> (switch in the menu)</p>`}<label>Folder (optional, nest with /)</label><input name="folder" list="dl-folders" value="${esc(j.folder || '')}" placeholder="team-a/backend">
     <datalist id="dl-folders">${folders.map(f => `<option value="${esc(f)}">`).join('')}</datalist>
     <label>Tags (comma-separated)</label><input name="tags" value="${esc((j.tags || []).join(', '))}" placeholder="java, nomad, demo">
     <label>Agent labels (comma-separated; only agents with all of them take this job)</label><input name="labels" value="${esc((j.labels || []).join(', '))}" placeholder="docker, arm64">
@@ -235,7 +231,7 @@ function newJob() {
     <label>Name</label><input name="name" required pattern="[A-Za-z0-9_.\\-]+" placeholder="my-project">
     <label>Repository (Git URL or path on the agent)</label><input name="repo" required placeholder="https://github.com/me/app.git">
     <label>Branch</label><input name="ref" value="main">
-    <label>Pipeline file</label><input name="file" value="pipeline.py">${jobForm()}`, async d => { d.params = paramDefs(d); await api('/jobs', { method: 'POST', body: d }); toast('Job created'); route(); });
+    <label>Pipeline file</label><input name="file" value="pipeline.py">${jobForm()}`, async d => { d.params = paramDefs(d); d.workspace = WS || 'default'; await api('/jobs', { method: 'POST', body: d }); toast('Job created'); route(); });
 }
 function editJob(id) {
   const j = pipeData.jobs.find(x => x.id === id);
@@ -258,24 +254,6 @@ function hookShow(id, r) {
 // ---------- Runs ----------
 // ---------- Workspaces ----------
 async function loadWs() { WSLIST = await api('/workspaces'); if (WS && !WSLIST.some(w => w.name === WS)) { WS = ''; localStorage.setItem('conduit.ws', ''); } }
-async function viewWs() {
-  shell('#/ws', '<div class="empty">loading …</div>');
-  await loadWs();
-  shell('#/ws', `<div class="head"><h1>Workspaces</h1><span class="sub">one per app or group of microservices: own pipelines, secrets and Nomad clusters</span><span class="sp"></span><button class="btn pri" data-act="newws">+ Workspace</button></div>
-    <div class="grid g2">${WSLIST.map(w => {
-      const bad = w.jobs.filter(j => j.last?.status === 'failed').length, ok = w.jobs.filter(j => j.last?.status === 'success').length;
-      return `<div class="card pipe${w.name === WS ? ' cur' : ''}"><div class="top"><span class="name">${esc(w.title || w.name)}</span><span class="sub mono">${esc(w.name)}</span>
-        ${w.running ? `<span class="st running">${w.running} active</span>` : bad ? `<span class="st failed">${bad} red</span>` : ok ? '<span class="st success">green</span>' : '<span class="st pending">idle</span>'}</div>
-        <div class="wsjobs">${w.jobs.map(j => `<a href="${j.last ? `#/runs/${j.last.id}` : '#/'}" class="wj" title="${esc(ST[j.last?.status] || 'never')}"><i style="--c:${COL[j.last?.status] || 'var(--dim)'}"></i>${esc(j.name)}${j.last?.meta?.route ? ` <span class="sub">${esc(ROUTE[j.last.meta.route] || j.last.meta.route)}</span>` : ''}</a>`).join('') || '<span class="sub">no pipelines</span>'}</div>
-        <div class="meta"><span>${w.jobs.length} Pipelines</span><span>${w.secrets} own secrets</span><span>${w.clusters} Cluster</span></div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm pri" data-act="pickws" data-id="${esc(w.name)}">Open</button><button class="btn sm ghost" data-act="editws" data-id="${esc(w.name)}">Rename</button>${w.name !== 'default' && !w.jobs.length ? `<button class="btn sm ghost danger" data-act="delws" data-id="${esc(w.name)}">Delete</button>` : ''}</div></div>`;
-    }).join('')}</div>`);
-}
-function editWs(w) {
-  drawer(`<h1>${w ? 'Rename workspace' : 'New workspace'}</h1><label>ID (a-z, 0-9, _-; cannot be changed)</label><input name="name" required pattern="[a-z0-9][a-z0-9_\-]{0,31}" value="${esc(w?.name || '')}" ${w ? 'readonly' : ''} placeholder="shop">
-    <label>Title</label><input name="title" value="${esc(w?.title || '')}" placeholder="Webshop (Microservices)">`, async d => { await api(`/workspaces/${d.name}`, { method: 'PUT', body: { title: d.title } }); await loadWs(); toast('saved'); route(); });
-}
-
 // ---------- Runs ----------
 async function viewRuns() {
   shell('#/runs', '<div class="head"><h1>Runs</h1></div><div class="empty">loading …</div>');
@@ -647,7 +625,7 @@ async function refreshDeploy() {
 }
 function editCluster(c) {
   drawer(`<h1>${c ? 'Edit cluster' : 'New Nomad cluster'}</h1><label>Name (as in <code>cluster=</code> in the pipeline)</label><input name="name" required pattern="[A-Za-z0-9_.\-]+" value="${esc(c?.name || '')}" ${c ? 'readonly' : ''}>
-    <label>Workspace (secrets are looked up there first)</label><select name="workspace">${wsOpts(c?.workspace || WS)}</select>
+    <p class="sub">Workspace: <b>${esc(wsTitle(c?.workspace || WS || 'default'))}</b> (${c ? 'fixed' : 'switch in the menu'}; secrets are looked up there first)</p><input type="hidden" name="workspace" value="${esc(c?.workspace || WS || 'default')}">
     <label>Secret holding the address (e.g. https://nomad.example:4646)</label><input name="addr_secret" required pattern="[A-Za-z0-9_]+" value="${esc(c?.addr_secret || 'NOMAD_ADDR')}">
     <label>Secret holding the ACL token (read-only is enough; empty = Nomad without ACLs)</label><input name="token_secret" pattern="[A-Za-z0-9_]*" value="${esc(c ? c.token_secret : 'NOMAD_TOKEN')}">`,
     async d => { await api(`/clusters/${encodeURIComponent(d.name)}`, { method: 'PUT', body: d }); toast('saved'); route(); });
@@ -709,7 +687,7 @@ async function route() {
     const m = h.match(/^#\/runs\/([a-f0-9]{12})$/);
     if (m) return await viewRun(m[1]);
     if (h === '#/runs') return await viewRuns();
-    if (h === '#/ws') return await viewWs();
+    if (h === '#/ws') { location.hash = '#/'; return; }
     if (h === '#/deploy') return await viewDeploy();
     if (h === '#/secrets') return await viewSecrets();
     if (h === '#/agents') return await viewAgents();

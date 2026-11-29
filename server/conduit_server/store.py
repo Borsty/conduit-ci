@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 import sqlite3
+import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -137,6 +140,39 @@ def wait_for_change(seen: int, timeout: float) -> tuple[bool, int]:
         return seen != _generation, _generation
 
 
+WS_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+
+
+def _sync_workspaces(c):
+    """Workspaces come from the config (``workspaces``, env CONDUIT_WORKSPACES="name=Title,..."); unset = keep the DB.
+    Listed ones are created or retitled; unlisted ones are dropped when empty, kept (with a warning) when they still
+    have pipelines, clusters or secrets. ``default`` always exists."""
+    raw = os.environ.get("CONDUIT_WORKSPACES", "").strip()
+    if not raw:
+        return
+    want = {}
+    for part in raw.split(","):
+        name, _, title = part.strip().partition("=")
+        name = name.strip()
+        if not WS_NAME.match(name):
+            raise SystemExit(f"workspaces: invalid name {name!r} (a-z, 0-9, _-, max. 32)")
+        want[name] = title.strip()[:80] or name
+    for name, title in want.items():
+        c.execute("INSERT INTO workspaces VALUES (?,?,?) ON CONFLICT(name) DO UPDATE SET title=excluded.title",
+                  (name, title, time.time()))
+    for (name,) in c.execute("SELECT name FROM workspaces").fetchall():
+        if name in want or name == "default":
+            continue
+        used = (c.execute("SELECT 1 FROM jobs WHERE workspace=?", (name,)).fetchone()
+                or c.execute("SELECT 1 FROM clusters WHERE workspace=?", (name,)).fetchone()
+                or c.execute("SELECT 1 FROM secrets WHERE name LIKE ?", (name + "/%",)).fetchone())
+        if used:
+            print(f"WARNING: workspace {name!r} is not in the config but still has pipelines, clusters or secrets; kept",
+                  file=sys.stderr)
+        else:
+            c.execute("DELETE FROM workspaces WHERE name=?", (name,))
+
+
 def init_db():
     with transaction() as c:
         c.executescript(SCHEMA)
@@ -144,6 +180,7 @@ def init_db():
             if col not in {r[1] for r in c.execute(f"PRAGMA table_info({table})")}:
                 c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
         c.execute("INSERT OR IGNORE INTO workspaces VALUES ('default', 'Default', ?)", (time.time(),))
+        _sync_workspaces(c)
         # build monitor: drop flags of pipelines that no longer exist (no job, no runs), e.g. deleted before this was handled
         n = c.execute("DELETE FROM monitor WHERE pipeline NOT IN (SELECT name FROM jobs) "
                       "AND pipeline NOT IN (SELECT DISTINCT pipeline FROM runs)").rowcount

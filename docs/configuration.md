@@ -132,6 +132,21 @@ one), so webhook URLs stay encrypted.
 | `secret` | `CONDUIT_NOTIFY_SECRET` | `NOTIFY_URL` | Name of the Conduit secret holding the URL. Not set = no notifications. |
 | `format` | `CONDUIT_NOTIFY_FORMAT` | `json` | `json` (POST `{event, title, text, url, run, pipeline, number, status, commit}`), `slack` (incoming webhook; Mattermost and Rocket.Chat too) or `ntfy` (e.g. `https://ntfy.sh/<topic>`). |
 
+### `workspaces` (optional)
+
+Workspaces group pipelines, secrets and Nomad clusters (one per app or group of microservices). They are defined
+here, not in the UI: users only pick one in the menu, and a new pipeline lands in the workspace that is selected.
+
+```yaml
+workspaces:
+  default: Standard      # name (a-z, 0-9, _-) → title; `default` always exists
+  shop: Webshop
+```
+
+Env: `CONDUIT_WORKSPACES="default=Standard,shop=Webshop"`. Not set = the workspaces in the database stay as they are.
+At startup listed workspaces are created or retitled; unlisted ones are removed when empty and kept (with a warning in
+the log) while they still have pipelines, clusters or secrets.
+
 ### `security`
 
 | Key | Env | Default | Meaning |
