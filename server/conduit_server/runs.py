@@ -9,6 +9,7 @@ import time
 import uuid
 from typing import Iterator
 
+from . import artifacts
 from .store import db, get_run, one, rows, run_row, transaction, wait_for_change, write
 
 DONE = ("success", "failed", "cancelled")
@@ -345,7 +346,8 @@ def stream_frames(rid: str, after: int) -> Iterator[str]:
             out.append(f"id: {after}\nevent: events\ndata: {json.dumps(evs, ensure_ascii=False)}\n\n")
             if full_page:
                 gen = -1   # send the rest right away
-        state = json.dumps({"run": run, "approvals": approvals(rid), "kids": kids}, ensure_ascii=False)
+        state = json.dumps({"run": run, "approvals": approvals(rid), "kids": kids, "artifacts": artifacts.listing(rid)},
+                           ensure_ascii=False)
         if state != last_state:
             out.append(f"event: run\ndata: {state}\n\n")
             last_state = state

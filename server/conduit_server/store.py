@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS hook_deliveries (id TEXT PRIMARY KEY, t REAL);
 CREATE TABLE IF NOT EXISTS audit (seq INTEGER PRIMARY KEY AUTOINCREMENT, t REAL, who TEXT, action TEXT, target TEXT,
   detail TEXT);
 CREATE INDEX IF NOT EXISTS audit_t ON audit(t);
+CREATE INDEX IF NOT EXISTS artifacts_run ON artifacts(run);
 """
 
 # Columns added after the first release: (table, column, type). Existing users stay admin (roles since 2026-11-28).
@@ -56,6 +57,9 @@ MIGRATIONS = [
     ("jobs", "labels", "TEXT DEFAULT '[]'"),     # agent labels a run of this job needs
     ("tokens", "secrets", "TEXT DEFAULT '*'"),   # secret names the token may read: comma-separated globs
     ("runs", "attempt", "INTEGER DEFAULT 1"),
+    ("artifacts", "size", "INTEGER"),            # kind 'file': uploaded files (kind 'image': built images)
+    ("artifacts", "sha", "TEXT"),                # SHA-256 = name of the stored object
+    ("artifacts", "copied", "TEXT"),             # run the file was uploaded in (re-runs take files over)
 ]
 
 _local = threading.local()

@@ -88,6 +88,18 @@ retention:
 Preview and run by hand: `python server.py cleanup --dry-run`, `python server.py cleanup`. SQLite does not shrink
 the file by itself; run `VACUUM` while the server is stopped after a large first cleanup.
 
+### `artifacts` (files of runs)
+
+Files a run keeps: `ctx.upload(...)` and the report files of `ctx.test_report(...)`. They are stored by their
+SHA-256, so identical files in many runs (and a re-run that takes over the files of the steps it skips) are stored
+once. Retention deletes them with the run; an object goes when the last run referencing it is gone. Archives
+(`retention.archive`) contain the artifact rows, not the files.
+
+| Key | Env | Default | Meaning |
+|---|---|---|---|
+| `store` | `CONDUIT_ARTIFACTS` | `<data_dir>/artifacts` | `file:///dir` or `s3://bucket/prefix` (S3 settings of `retention.s3_*`; the keys then also need `GetObject` and `DeleteObject`). |
+| `max_mb` | `CONDUIT_ARTIFACT_MAX_MB` | `200` | Largest single file. Uploads to S3 pass through the server's memory. |
+
 ### `hooks` (GitHub webhooks and commit status, optional)
 
 A job gets a webhook under *Jobs → edit → Webhook*: the server shows URL and secret **once** (rotate = new secret,

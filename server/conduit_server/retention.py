@@ -6,29 +6,21 @@ Nomad job (Deployments page) or a deploy still waiting for verification. If arch
 """
 from __future__ import annotations
 
-import datetime
 import gzip
-import hashlib
-import hmac
 import json
 import os
 import sys
 import threading
 import time
 import urllib.parse
-import urllib.request
 from pathlib import Path
 
-from . import vault
+from . import artifacts, s3
 from .store import one, rows, transaction
 
 KEEP_RUNS = int(os.environ.get("CONDUIT_KEEP_RUNS", 0) or 0)     # per pipeline, 0 = no limit
 KEEP_DAYS = float(os.environ.get("CONDUIT_KEEP_DAYS", 0) or 0)   # 0 = no limit
 ARCHIVE = os.environ.get("CONDUIT_ARCHIVE", "").strip()           # "" | file:///dir | s3://bucket/prefix
-S3_ENDPOINT = os.environ.get("CONDUIT_S3_ENDPOINT", "").rstrip("/")   # e.g. https://minio.example:9000; "" = AWS
-S3_REGION = os.environ.get("CONDUIT_S3_REGION", "us-east-1")
-S3_KEY_SECRET = os.environ.get("CONDUIT_S3_KEY_SECRET", "S3_ACCESS_KEY_ID")        # names of Conduit secrets
-S3_SECRET_SECRET = os.environ.get("CONDUIT_S3_SECRET_SECRET", "S3_SECRET_ACCESS_KEY")
 INTERVAL = 3600
 TABLES = ("events", "artifacts", "deployments", "approvals")
 
@@ -82,32 +74,8 @@ def _put_file(base: str, key: str, data: bytes):
     os.replace(tmp, path)
 
 
-def _sign(key: bytes, msg: str) -> bytes:
-    return hmac.new(key, msg.encode(), hashlib.sha256).digest()
-
-
 def _put_s3(bucket: str, key: str, data: bytes):
-    """PUT with AWS Signature V4, path-style (works with AWS, MinIO, Garage, Hetzner, R2)."""
-    ak, sk = vault.secret_value(S3_KEY_SECRET, None), vault.secret_value(S3_SECRET_SECRET, None)
-    endpoint = S3_ENDPOINT or f"https://s3.{S3_REGION}.amazonaws.com"
-    u = urllib.parse.urlsplit(endpoint)
-    path = "/" + urllib.parse.quote(f"{bucket}/{key}", safe="/-_.~")
-    t = datetime.datetime.now(datetime.timezone.utc)
-    amz, day = t.strftime("%Y%m%dT%H%M%SZ"), t.strftime("%Y%m%d")
-    sha = hashlib.sha256(data).hexdigest()
-    headers = {"host": u.netloc, "x-amz-content-sha256": sha, "x-amz-date": amz}
-    signed = ";".join(sorted(headers))
-    canon = "\n".join(["PUT", path, "", *(f"{k}:{headers[k]}" for k in sorted(headers)), "", signed, sha])
-    scope = f"{day}/{S3_REGION}/s3/aws4_request"
-    sts = "\n".join(["AWS4-HMAC-SHA256", amz, scope, hashlib.sha256(canon.encode()).hexdigest()])
-    k = _sign(_sign(_sign(_sign(("AWS4" + sk).encode(), day), S3_REGION), "s3"), "aws4_request")
-    sig = hmac.new(k, sts.encode(), hashlib.sha256).hexdigest()
-    req = urllib.request.Request(endpoint + path, data=data, method="PUT", headers={
-        **{k: v for k, v in headers.items() if k != "host"}, "Content-Type": "application/gzip",
-        "Authorization": f"AWS4-HMAC-SHA256 Credential={ak}/{scope}, SignedHeaders={signed}, Signature={sig}"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        if r.status not in (200, 201, 204):
-            raise OSError(f"S3 PUT {key}: HTTP {r.status}")
+    s3.request("PUT", bucket, key, data, "application/gzip", 60)
 
 
 def archive(r: dict, target: str | None = None):
@@ -125,10 +93,12 @@ def archive(r: dict, target: str | None = None):
 
 
 def delete(rid: str):
+    shas = [r["sha"] for r in rows("SELECT sha FROM artifacts WHERE run=? AND sha IS NOT NULL", (rid,))]
     with transaction() as c:
         for t in TABLES:
             c.execute(f"DELETE FROM {t} WHERE run=?", (rid,))
         c.execute("DELETE FROM runs WHERE id=?", (rid,))
+    artifacts.release(shas)   # files no other run (re-run) still references
 
 
 def cleanup(dry_run=False, log=print) -> dict:

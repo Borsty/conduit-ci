@@ -44,6 +44,8 @@ KEYS = {
     "server.trusted_proxies": ("CONDUIT_TRUSTED_PROXIES", "1"),
     "server.trigger_depth": ("CONDUIT_TRIGGER_DEPTH", "3"),
     "server.requeue_max": ("CONDUIT_REQUEUE_MAX", "2"),
+    "artifacts.store": ("CONDUIT_ARTIFACTS", ""),
+    "artifacts.max_mb": ("CONDUIT_ARTIFACT_MAX_MB", "200"),
     "security.audit_days": ("CONDUIT_AUDIT_DAYS", "180"),
     "hooks.max_runs": ("CONDUIT_HOOK_MAX_RUNS", "6"),
     "hooks.ignore_senders": ("CONDUIT_HOOK_IGNORE_SENDERS", ""),

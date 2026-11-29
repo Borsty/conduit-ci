@@ -17,6 +17,10 @@ security:
   agent_token_file: /keys/agent.token # CONDUIT_AGENT_TOKEN_FILE  write a bootstrap agent token here if missing
   audit_days: 180                     # CONDUIT_AUDIT_DAYS   days the audit log is kept
 
+artifacts:                            # files of runs (ctx.upload, test reports)
+  store: ""                           # CONDUIT_ARTIFACTS  "" = <data_dir>/artifacts, file:///dir or s3://bucket/prefix
+  max_mb: 200                         # CONDUIT_ARTIFACT_MAX_MB  largest single file
+
 hooks:                                # GitHub webhooks (secret per job, set in the UI) and commit status
   max_runs: 6                         # CONDUIT_HOOK_MAX_RUNS  webhook runs per job and hour
   ignore_senders: ""                  # CONDUIT_HOOK_IGNORE_SENDERS  comma-separated bot logins

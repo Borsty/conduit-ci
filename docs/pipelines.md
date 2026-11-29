@@ -74,6 +74,8 @@ Cycles and unknown dependencies are reported before anything runs.
 | `ctx.service(...)` | Start a helper container, see below. |
 | `ctx.docker_build(tag, context=".", dockerfile=None, build_args=None)` | `docker build` on the agent; records an artifact. Returns the tag. |
 | `ctx.artifact(name, type="image", digest=None)` | Record a build artifact for the Deployments page. |
+| `ctx.upload(*globs, required=True)` | Keep workspace files with the run (e.g. `"dist/*.tar.gz"`), stored under their relative path and downloadable in the run view. No match fails the step unless `required=False`. Returns the names. |
+| `ctx.download(name, run=None, dest=None)` | Fetch an artifact of this run (or of run `run`) into the workspace; returns the path. |
 | `ctx.deployed(job, cluster="default", image=None, ...)` | Record a deployment (done by `kit.nomad_deploy`). |
 | `ctx.trigger(*jobs, params=None, wait=True, timeout=3600)` | Start other pipelines on the server, wait for all, return `{job: status}`. |
 | `ctx.approve(message, timeout=86400)` | Wait for a human to approve in the UI; returns the approver, raises on rejection. Local runs need `CONDUIT_APPROVE=1`. |

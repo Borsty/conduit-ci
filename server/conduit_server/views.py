@@ -74,7 +74,7 @@ def monitor(ws=None) -> dict:
 def deployments(ws=None) -> dict:
     """Built images (last 50) and per Nomad cluster: last reported live state + latest CI deploy per job."""
     ws = ws or ""
-    artifacts = rows("SELECT a.* FROM artifacts a JOIN runs r ON r.id=a.run WHERE ?='' OR r.workspace=? "
+    artifacts = rows("SELECT a.* FROM artifacts a JOIN runs r ON r.id=a.run WHERE a.kind<>'file' AND (?='' OR r.workspace=?) "
                      "ORDER BY a.t DESC LIMIT 50", (ws, ws))
     clusters = []
     for c in db().execute("SELECT * FROM clusters WHERE ?='' OR workspace=? ORDER BY name", (ws, ws)):

@@ -73,6 +73,29 @@ class Client:
                 elif line.startswith("data:"):
                     data.append(line[5:].strip())
 
+    def put_file(self, path, file, timeout=600):
+        """PUT a file as the raw body (artifacts); streamed, not read into memory."""
+        size = os.path.getsize(file)
+        with open(file, "rb") as f:
+            req = urllib.request.Request(self.server + path, data=f, method="PUT", headers={
+                "Authorization": "Bearer " + self.token, "Content-Type": "application/octet-stream",
+                "Content-Length": str(size), "User-Agent": "conduit-runner/0.1"})
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    return json.loads(r.read() or b"null")
+            except urllib.error.HTTPError as e:
+                raise RuntimeError(f"PUT {path}: HTTP {e.code} {e.read().decode(errors='replace')[:300]}") from None
+
+    def get_file(self, path, dest, timeout=600):
+        req = urllib.request.Request(self.server + path, headers={
+            "Authorization": "Bearer " + self.token, "User-Agent": "conduit-runner/0.1"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r, open(dest, "wb") as f:
+                while chunk := r.read(1 << 20):
+                    f.write(chunk)
+        except urllib.error.HTTPError as e:
+            raise RuntimeError(f"GET {path}: HTTP {e.code}") from None
+
     def get(self, path):
         return self._req("GET", path)
 

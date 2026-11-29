@@ -11,6 +11,7 @@ import importlib.util
 import os
 import re
 import signal
+import urllib.parse
 import urllib.request
 import subprocess
 import sys
@@ -338,6 +339,39 @@ class Context:
         """Reports a build result (image, file …) for the "Deployments" page. docker_build does this itself."""
         self.reporter.emit("artifact", step=self.step, type=type, name=name, digest=digest)
 
+    def upload(self, *patterns: str, required: bool = True) -> list[str]:
+        """Keeps files of the workspace with the run (globs relative to the workspace, e.g. ``"dist/*.tar.gz"``).
+        Stored under their relative path; downloadable in the run view. Locally (no server) it only lists them."""
+        ws = Path(self.workspace)
+        files = sorted({p for pat in patterns for p in ws.glob(pat) if p.is_file()})
+        if not files and required:
+            raise StepFailed(f"upload: no files match {', '.join(patterns)}")
+        names = []
+        for p in files:
+            name = p.relative_to(ws).as_posix()
+            if self.run.client and self.run.server_run:
+                q = urllib.parse.urlencode({"step": self.step, "name": name})
+                r = self.run.client.put_file(f"/api/runs/{self.run.server_run}/artifacts?{q}", p)
+                self.log(f"⬆ {name} ({_size(r['size'])})")
+            else:
+                self.log(f"⬆ {name} (local run: not uploaded)")
+            names.append(name)
+        return names
+
+    def download(self, name: str, run: str | None = None, dest: str | None = None) -> str:
+        """Fetches an artifact of this run (or of ``run``) into the workspace (at its name, or ``dest``)."""
+        c = self.run.client
+        rid = run or self.run.server_run
+        if not c or not rid:
+            raise StepFailed("ctx.download needs the server (agent or --report)")
+        hit = [a for a in c.get(f"/api/runs/{rid}/artifacts") if a["name"] == name]
+        if not hit:
+            raise StepFailed(f"download: run {rid} has no artifact {name!r}")
+        out = Path(self.workspace) / (dest or name)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        c.get_file(f"/api/runs/{rid}/artifacts/{hit[0]['id']}", out)
+        return str(out)
+
     def deployed(self, job: str, cluster: str = "default", image: str | None = None, namespace: str = "default",
                  addr_secret: str = "NOMAD_ADDR", token_secret: str = "NOMAD_TOKEN"):   # token_secret "": no ACLs
         """Reports a deploy. The server creates the cluster; agents with ``--nomad`` then read its live state."""
@@ -357,6 +391,14 @@ class Context:
         With --no-docker, ``port`` is published on localhost. ``wait_http`` (path, e.g. "/actuator/health")
         or ``wait_log`` (text in the container log) wait until it is ready. Returns the base URL."""
         return self.run.start_service(self, name, image, env or {}, port, wait_http, wait_log, timeout, args or [])
+
+
+def _size(n: int) -> str:
+    for unit in ("B", "KB", "MB"):
+        if n < 1024:
+            return f"{n:.0f} {unit}"
+        n /= 1024
+    return f"{n:.1f} GB"
 
 
 class Secrets:

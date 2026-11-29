@@ -3,10 +3,10 @@ import json
 import os
 import re
 
-from .. import metrics, runs, views
+from .. import artifacts, metrics, runs, views
 from ..inputs import clean_meta, clean_params, clean_steps
 from ..store import get_run, one
-from ..web import Stream, created, route
+from ..web import File, Stream, created, route
 
 TRIGGER_DEPTH = int(os.environ.get("CONDUIT_TRIGGER_DEPTH", 3) or 3)
 RUN = "/runs/(?P<rid>[a-f0-9]{12})"
@@ -110,3 +110,21 @@ def decide_approval(req, rid, step):
 def cancel_run(req, rid):
     if not runs.cancel(rid, req.name):
         raise ValueError("run is already finished")
+
+
+@route("PUT", RUN + "/artifacts")   # the runner uploads a file: ?step=&name=<relative path>, body = the bytes
+def upload_artifact(req, rid):
+    return created(artifacts.upload(req, rid, req.q.get("step", ""), req.q.get("name", "")))
+
+
+@route("GET", RUN + "/artifacts")
+def list_artifacts(req, rid):
+    get_run(rid)
+    return artifacts.listing(rid)
+
+
+@route("GET", RUN + r"/artifacts/(?P<aid>\d{1,12})")
+def download_artifact(req, rid, aid):
+    a = artifacts.find(rid, int(aid))
+    path, temp = artifacts.local_path(a)
+    return File(path, a["name"], temp=temp)

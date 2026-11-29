@@ -263,7 +263,7 @@ async function viewRun(id) {
   const src = new EventSource(`api/runs/${id}/stream?after=${RUN.after}`);
   es = src;
   src.addEventListener('events', e => { if (es !== src) return; const evs = JSON.parse(e.data); RUN.events.push(...evs); RUN.after = evs.at(-1).seq; redraw(); });
-  src.addEventListener('run', e => { if (es !== src) return; const d = JSON.parse(e.data); RUN.run = d.run; RUN.appr = d.approvals; RUN.kids = d.kids; redraw(); });
+  src.addEventListener('run', e => { if (es !== src) return; const d = JSON.parse(e.data); RUN.run = d.run; RUN.appr = d.approvals; RUN.kids = d.kids; RUN.arts = d.artifacts || []; redraw(); });
   src.addEventListener('end', () => { if (es === src) stopStream(); });
   src.onerror = () => {   // dropped connection: the browser reconnects by itself (Last-Event-ID); closed for good (401/503): polling
     if (es === src && src.readyState === EventSource.CLOSED) { stopStream(); pollRun(); }
@@ -272,9 +272,9 @@ async function viewRun(id) {
 async function pollRun() { await refreshRun(); clearInterval(timer); timer = setInterval(refreshRun, 1500); }
 async function refreshRun(force = false) {
   const id = RUN.id;
-  const [run, evs, appr, kids] = await Promise.all([api(`/runs/${id}`), api(`/runs/${id}/events?after=${RUN.after}`), api(`/runs/${id}/approvals`), api(`/runs?parent=${id}`)]);
+  const [run, evs, appr, kids, arts] = await Promise.all([api(`/runs/${id}`), api(`/runs/${id}/events?after=${RUN.after}`), api(`/runs/${id}/approvals`), api(`/runs?parent=${id}`), api(`/runs/${id}/artifacts`)]);
   if (RUN.id !== id) return;
-  RUN.appr = appr; RUN.kids = kids; RUN.run = run;
+  RUN.appr = appr; RUN.kids = kids; RUN.run = run; RUN.arts = arts;
   RUN.events.push(...evs); if (evs.length) RUN.after = evs.at(-1).seq;
   const done = ['success', 'failed', 'cancelled'].includes(run.status) && !kids.some(k => !['success', 'failed', 'cancelled'].includes(k.status));
   if (done && !evs.length && !force && document.getElementById('log')) { clearInterval(timer); return; }
@@ -317,12 +317,18 @@ function drawRun(run) {
     <div class="card" style="margin-bottom:16px"><h2>Flow</h2><div class="graph">${graph || '<span class="sub">Steps appear once an agent picks up the run …</span>'}</div></div>
     <div class="split"><div><div class="tabs"><button data-step="" class="${RUN.step ? '' : 'on'}">All steps</button>${run.steps.map(s => `<button data-step="${esc(s.name)}" class="${RUN.step === s.name ? 'on' : ''}">${esc(s.name)}</button>`).join('')}</div>
       <div class="log" id="log">${lines || '<div class="l"><span></span><span></span><span class="ev">no output yet</span></div>'}</div></div>
-      <div class="widgets"><h2>Results</h2>${widgets || '<div class="sub">The pipeline can show badges, metrics, links, tables and text here with <code>ctx.ui.*</code>.</div>'}</div></div>`;
+      <div class="widgets"><h2>Results</h2>${widgets || '<div class="sub">The pipeline can show badges, metrics, links, tables and text here with <code>ctx.ui.*</code>.</div>'}${artCard(run)}</div></div>`;
   const nl = document.getElementById('log');
   if (stick) nl.scrollTop = nl.scrollHeight; else nl.scrollTop = logEl.scrollTop;
 }
 document.addEventListener('click', e => { const s = e.target.closest('[data-step]'); if (s && !s.closest('[data-act]') && RUN.id && location.hash.startsWith('#/runs/')) { RUN.step = s.dataset.step === RUN.step ? null : (s.dataset.step || null); if (RUN.run) drawRun(RUN.run); else refreshRun(true); } });
 
+function fsize(n) { return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB'; }
+function artCard(run) {
+  const a = (RUN.arts || []).filter(x => !RUN.step || x.step === RUN.step);
+  if (!a.length) return '';
+  return `<h2 style="margin-top:16px">Artifacts</h2><table class="arts"><tbody>${a.map(x => `<tr><td class="mono"><a href="api/runs/${run.id}/artifacts/${x.id}" download>${esc(x.name)}</a>${x.copied ? ` <span class="sub" title="taken over from run ${esc(x.copied)}">↺</span>` : ''}</td><td class="sub">${esc(x.step)}</td><td class="sub mono">${fsize(x.size || 0)}</td></tr>`).join('')}</tbody></table>`;
+}
 function md(t) { // deliberately small: escape, then **bold**, `code`, lines
   return esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>').split(/\n{2,}/).map(p => `<p>${p.replace(/\n/g, '<br>')}</p>`).join('');
 }

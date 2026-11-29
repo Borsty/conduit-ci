@@ -12,8 +12,10 @@ Access rules, checked here and nowhere else:
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import mimetypes
+import os
 import re
 import threading
 from dataclasses import dataclass, field
@@ -47,6 +49,15 @@ def redirect(location: str, *cookies: str) -> Reply:
 @dataclass
 class Stream:
     frames: Iterator[str]
+
+
+@dataclass
+class File:
+    """A file sent in chunks (artifact downloads); ``name`` becomes the download name."""
+    path: object
+    name: str
+    ctype: str = "application/octet-stream"
+    temp: bool = False   # delete after sending (downloaded from S3)
 
 
 @dataclass
@@ -84,6 +95,24 @@ class Request:
                 raise ValueError("body too large")
             self._raw = self.handler.rfile.read(n) if n else b""
         return self._raw
+
+    def save_body(self, dest, limit: int) -> tuple[int, str]:
+        """Streams the request body (larger than MAX_BODY) into ``dest``; returns (size, sha256 hex)."""
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > limit:
+            self.handler.close_connection = True   # the unread body would be parsed as the next request
+            raise ValueError(f"file larger than {limit // 1048576} MB")
+        h, left = hashlib.sha256(), n
+        with open(dest, "wb") as f:
+            while left:
+                chunk = self.handler.rfile.read(min(left, 1 << 20))
+                if not chunk:
+                    raise ValueError("upload ended early")
+                f.write(chunk)
+                h.update(chunk)
+                left -= len(chunk)
+        self._raw = b""
+        return n, h.hexdigest()
 
     def body(self) -> dict:
         if self._body is None:
@@ -230,6 +259,8 @@ class Handler(BaseHTTPRequestHandler):
             result = Reply(404, {"error": f"not found: {e}"})
         if isinstance(result, Stream):
             return self.stream(result)
+        if isinstance(result, File):
+            return self.send_file(result)
         self.reply(result if isinstance(result, Reply) else Reply(204) if result is None else Reply(200, result))
 
     def reply(self, r: Reply):
@@ -247,6 +278,26 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(raw)
+
+    def send_file(self, f: File):
+        size = os.path.getsize(f.path)
+        safe = re.sub(r'[^A-Za-z0-9._-]', "_", f.name.rsplit("/", 1)[-1])[:100] or "file"
+        self.send_response(200)
+        for k, v in (("Content-Type", f.ctype), ("Content-Length", str(size)), ("Cache-Control", "no-store"),
+                     ("Content-Disposition", f'attachment; filename="{safe}"'), *SECURITY_HEADERS):
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command == "HEAD":
+            if f.temp:
+                os.unlink(f.path)
+            return
+        try:
+            with open(f.path, "rb") as fh:
+                while chunk := fh.read(1 << 20):
+                    self.wfile.write(chunk)
+        finally:
+            if f.temp:
+                os.unlink(f.path)
 
     def static(self, path) -> Reply:
         rel = path.lstrip("/") or "index.html"
