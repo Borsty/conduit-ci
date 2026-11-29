@@ -1,7 +1,7 @@
 """Admins only: users, roles and the read-only configuration view."""
 import time
 
-from .. import accounts, config, metrics
+from .. import accounts, audit, config, metrics
 from ..settings import MAX_STREAMS, NAME_RE
 from ..store import one, rows, write
 from ..web import created, route
@@ -32,9 +32,13 @@ def save_user(req, name):
             raise ValueError("Name: A-Z, 0-9, _.-")
         write("INSERT INTO users (name, pw, created, role, sso) VALUES (?,?,?,?,0)",
               (name, accounts.hash_pw(pw), time.time(), role))
+        audit.log(req.name, "user.create", name, f"role={role}")
         return created({"name": name})
     write("UPDATE users SET role=? WHERE name=?", (role, name))
+    if role != cur["role"]:
+        audit.log(req.name, "user.role", name, f"{cur['role']} -> {role}")
     if pw is not None:
+        audit.log(req.name, "user.password", name)
         accounts.set_password(name, pw)
         accounts.end_sessions_of(name, keep=req.name)   # end the other user's sessions
 
@@ -48,6 +52,12 @@ def delete_user(req, name):
         raise ValueError("the last admin cannot be deleted")
     write("DELETE FROM users WHERE name=?", (name,))
     write("DELETE FROM sessions WHERE user=?", (name,))
+    audit.log(req.name, "user.delete", name)
+
+
+@route("GET", "/audit", role="admin")
+def audit_log(req):
+    return audit.recent(int(req.q.get("limit") or 200), int(req.q.get("before") or 0) or None, req.q.get("q", "")[:80])
 
 
 @route("GET", "/config", role="admin")   # values come from YAML/env and are not editable in the UI

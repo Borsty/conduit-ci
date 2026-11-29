@@ -108,7 +108,9 @@ class Request:
 
     def bearer(self) -> str | None:
         a = self.headers.get("Authorization", "")
-        return accounts.token_name(a[7:].strip()) if a.startswith("Bearer ") else None
+        info = accounts.token_info(a[7:].strip()) if a.startswith("Bearer ") else None
+        self.scope = info[1] if info else None
+        return info[0] if info else None
 
     def authenticate(self) -> bool:
         """Session cookie or API token. Cookie writes need the header X-Conduit: 1 (CSRF protection)."""

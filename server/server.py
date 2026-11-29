@@ -2,7 +2,7 @@
 
     python3 server.py serve                 # port 8000, data in $CONDUIT_DATA (default ./data)
     python3 server.py adduser <name> [admin|dev|viewer]   # password from stdin, default admin
-    python3 server.py token <name>          # create a runner/agent token, printed once
+    python3 server.py token <name> [scope]  # create a runner/agent token, printed once; scope: secret globs, * = all
     python3 server.py setsecret <NAME>      # secret value from stdin (e.g. for scripts without a UI login)
     python3 server.py rotate-key <new.key> # re-encrypt all secrets with a new master key
     python3 server.py cleanup [--dry-run]   # apply the retention policy now (also runs hourly)
@@ -72,8 +72,8 @@ def main(argv):
         print(retention.cleanup(dry_run=bool(args)))
     elif cmd == "config":
         print(config.describe())
-    elif cmd == "token" and len(args) == 1:
-        print(accounts.new_token(args[0]))
+    elif cmd == "token" and len(args) in (1, 2):
+        print(accounts.new_token(args[0], *args[1:]))
     else:
         sys.exit(__doc__)
 

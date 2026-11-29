@@ -1,9 +1,9 @@
 """Secrets: /secrets/NAME is global, /secrets/WS/NAME belongs to a workspace (stored as ``WS/NAME``).
 Plain text only for API tokens (runners), never for the UI."""
-from .. import vault
+from .. import accounts, audit, vault
 from ..inputs import clean_ws
 from ..store import one, rows, write
-from ..web import route
+from ..web import Reply, route
 
 SECRET = "/secrets/(?:(?P<ws>[a-z0-9][a-z0-9_-]{0,31})/)?(?P<name>[A-Za-z0-9_]{1,64})"
 
@@ -26,7 +26,13 @@ def read_secret(req, ws, name):
     if not ws and req.q.get("run"):
         r = one("SELECT workspace FROM runs WHERE id=?", (req.q["run"],))
         ws = r["workspace"] if r else None
-    return {"name": name, "value": vault.secret_value(name, ws)}
+    where = " ".join(x for x in (f"ws={ws}" if ws else "", f"run={req.q['run']}" if req.q.get("run") else "") if x)
+    if not accounts.scope_allows(req.scope, name):
+        audit.log(req.name, "secret.denied", name, where)
+        return Reply(403, {"error": f"token {req.name} may not read secret {name}"})
+    value = vault.secret_value(name, ws)
+    audit.log(req.name, "secret.read", name, where)
+    return {"name": name, "value": value}
 
 
 @route("PUT", SECRET, role="admin", by="user")
@@ -36,8 +42,10 @@ def save_secret(req, ws, name):
     if not isinstance(v, str) or not v:
         raise ValueError("value missing")
     vault.store_secret(key, v, req.name)
+    audit.log(req.name, "secret.set", key)
 
 
 @route("DELETE", SECRET, role="admin", by="user")
 def delete_secret(req, ws, name):
-    write("DELETE FROM secrets WHERE name=?", (_key(ws, name),))
+    if write("DELETE FROM secrets WHERE name=?", (_key(ws, name),)).rowcount:
+        audit.log(req.name, "secret.delete", _key(ws, name))

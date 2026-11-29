@@ -1,5 +1,5 @@
 """Agents claim queued runs; API tokens are managed by admins."""
-from .. import accounts
+from .. import accounts, audit
 from ..runs import agent_frames, claim_next
 from ..store import rows, write
 from .. import metrics
@@ -33,18 +33,23 @@ def stream(req):
 
 @route("GET", "/agents")
 def list_agents(req):
-    return rows("SELECT name, created, last_used FROM tokens ORDER BY name")
+    return rows("SELECT name, created, last_used, COALESCE(secrets,'*') AS secrets FROM tokens ORDER BY name")
 
 
 @route("POST", "/tokens", role="admin", by="user")
 def create_token(req):
-    name = accounts.require_name(str(req.body().get("name", "")).strip())
-    return created({"name": name, "token": accounts.new_token(name)})
+    b = req.body()
+    name = accounts.require_name(str(b.get("name", "")).strip())
+    scope = accounts.clean_scope(b.get("secrets"))
+    token = accounts.new_token(name, scope)
+    audit.log(req.name, "token.create", name, f"secrets={scope}")
+    return created({"name": name, "token": token, "secrets": scope})
 
 
 @route("DELETE", "/tokens/(?P<name>[A-Za-z0-9_.-]{1,64})", role="admin", by="user")
 def delete_token(req, name):
-    write("DELETE FROM tokens WHERE name=?", (name,))
+    if write("DELETE FROM tokens WHERE name=?", (name,)).rowcount:
+        audit.log(req.name, "token.delete", name)
 
 
 @route("GET", "/agent/queue", by="token")

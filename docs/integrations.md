@@ -40,9 +40,18 @@ YAML/env are never editable in the UI).
 
 ## API tokens
 
-Create tokens under **Agents & Tokens** in the UI or with `server.py token`. Only the SHA-256 hash is stored.
-Send them as `Authorization: Bearer conduit_…`. A token can claim runs, report events, read secrets, trigger pipelines
-and use the MCP endpoint. There are no scopes: treat every token like a secret with full pipeline access.
+Create tokens under **Agents & Tokens** in the UI or with `server.py token <name> [scope]`. Only the SHA-256 hash is
+stored. Send them as `Authorization: Bearer conduit_…`. A token can claim runs, report events, trigger pipelines and
+use the MCP endpoint.
+
+Which **secrets** it may read is its scope: comma-separated names or globs (`NOMAD_*,DOCKER_TOKEN`), `*` for all
+(default, also for tokens created before scopes existed) or `-` for none. The scope applies to the secret's name,
+global and workspace secrets alike. A refused read answers 403. Give agents of different teams their own token
+with only their secrets; a laptop token for `--report` usually needs none.
+
+Every secret read by a token (allowed or denied, with run and workspace), every secret set/delete, token
+create/delete and user create/role/password/delete is written to the **audit log** (Admin page, `GET /api/audit`,
+kept `security.audit_days`). It holds names, never values or IP addresses.
 
 The browser UI uses a session cookie (`HttpOnly`, `SameSite=Strict`); write requests additionally need the header
 `X-Conduit: 1` (CSRF protection).

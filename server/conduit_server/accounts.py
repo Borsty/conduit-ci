@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import hmac
 import secrets
 import time
@@ -138,19 +139,39 @@ def token_hash(t: str) -> str:
     return hashlib.sha256(t.encode()).hexdigest()
 
 
-def new_token(name: str) -> str:
+def clean_scope(v) -> str:
+    """Secret scope of a token: comma-separated name globs (``NOMAD_*,DOCKER_TOKEN``), ``*`` = all, ``-`` = none."""
+    globs = [g.strip() for g in str(v if v is not None else "*").split(",") if g.strip()]
+    if not globs or not all(re.fullmatch(r"[A-Za-z0-9_*?-]{1,64}", g) for g in globs):
+        raise ValueError("secrets: comma-separated names or globs like NOMAD_*, * for all, - for none")
+    return ",".join(globs)[:500]
+
+
+def new_token(name: str, scope: str = "*") -> str:
     t = "conduit_" + secrets.token_urlsafe(32)
-    write("INSERT INTO tokens VALUES (?,?,?,NULL)", (token_hash(t), name, time.time()))
+    write("INSERT INTO tokens (hash,name,created,last_used,secrets) VALUES (?,?,?,NULL,?)",
+          (token_hash(t), name, time.time(), clean_scope(scope)))
     return t
 
 
-def token_name(raw: str) -> str | None:
+def token_info(raw: str) -> tuple[str, str] | None:
+    """(name, secret scope) of an API token, or None."""
     h = token_hash(raw)
-    r = one("SELECT name FROM tokens WHERE hash=?", (h,))
+    r = one("SELECT name, secrets FROM tokens WHERE hash=?", (h,))
     if not r:
         return None
     write("UPDATE tokens SET last_used=? WHERE hash=?", (time.time(), h))
-    return r["name"]
+    return r["name"], r["secrets"] or "*"
+
+
+def token_name(raw: str) -> str | None:
+    info = token_info(raw)
+    return info[0] if info else None
+
+
+def scope_allows(scope: str, secret: str) -> bool:
+    import fnmatch
+    return any(g != "-" and fnmatch.fnmatchcase(secret, g) for g in (scope or "*").split(","))
 
 
 def bootstrap_agent_token():

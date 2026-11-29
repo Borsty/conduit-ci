@@ -365,7 +365,7 @@ async function viewAgents() {
   document.getElementById('main').innerHTML = `<div class="head"><h1>Agents & Tokens</h1><span class="sp"></span><button class="btn pri" data-act="newtoken">+ Token</button></div>
     <div class="grid two">
     <div class="card" style="grid-column:1/-1;display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:260px"><h2 style="margin:0 0 4px">Build monitor</h2><span class="sub">Full-screen view of the marked pipelines (📺 on the card). For screens without a login: a link with a read key that opens only the monitor.</span></div>
-      <a class="btn" href="monitor.html" target="_blank" rel="noopener">Open ↗</a><button class="btn pri" data-act="monkey">Create monitor link</button><button class="btn ghost danger" data-act="delmonkey">Revoke</button></div><div class="card" style="padding:4px 8px">${rows.length ? `<table><thead><tr><th>Token</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.name)}</b></td><td>${ago(r.created)}</td><td>${ago(r.last_used)}</td><td style="text-align:right"><button class="btn sm ghost danger" data-act="deltoken" data-id="${esc(r.name)}">Revoke</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">No tokens.</div>'}</div>
+      <a class="btn" href="monitor.html" target="_blank" rel="noopener">Open ↗</a><button class="btn pri" data-act="monkey">Create monitor link</button><button class="btn ghost danger" data-act="delmonkey">Revoke</button></div><div class="card" style="padding:4px 8px">${rows.length ? `<table><thead><tr><th>Token</th><th>Secrets</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.name)}</b></td><td class="mono">${esc(r.secrets === '*' ? 'all' : r.secrets === '-' ? 'none' : r.secrets)}</td><td>${ago(r.created)}</td><td>${ago(r.last_used)}</td><td style="text-align:right"><button class="btn sm ghost danger" data-act="deltoken" data-id="${esc(r.name)}">Revoke</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">No tokens.</div>'}</div>
     <div class="card"><h2>Connect a machine</h2><p class="sub">A token works for local runs (report + secrets) and for agents that pick up jobs.</p>
 <pre class="code"><span class="sx-c"># once</span>
 pip install ./sdk            <span class="sx-c"># or PYTHONPATH=…/conduit/sdk</span>
@@ -390,9 +390,10 @@ async function monitorKey() {
     .querySelector('[type=submit]').textContent = 'Done';
 }
 function newToken() {
-  drawer(`<h1>New token</h1><label>Name (e.g. laptop, agent-unraid)</label><input name="name" required pattern="[A-Za-z0-9_.\\-]+">`, async (d, s) => {
+  drawer(`<h1>New token</h1><label>Name (e.g. laptop, agent-unraid)</label><input name="name" required pattern="[A-Za-z0-9_.\\-]+">
+    <label>Secrets this token may read (names or globs, comma-separated; * = all, - = none)</label><input name="secrets" value="*" placeholder="NOMAD_*, DOCKER_TOKEN">`, async (d, s) => {
     const r = await api('/tokens', { method: 'POST', body: d });
-    s.querySelector('form').innerHTML = `<h1>Token "${esc(r.name)}"</h1><p class="sub">Shown only now. Whoever has it can read every secret.</p><div class="secret">${esc(r.token)}</div><div class="acts"><button class="btn pri" type="button" data-close>Done</button></div>`;
+    s.querySelector('form').innerHTML = `<h1>Token "${esc(r.name)}"</h1><p class="sub">Shown only now. Whoever has it can read ${r.secrets === '*' ? 'every secret' : r.secrets === '-' ? 'no secrets' : 'the secrets ' + esc(r.secrets)}.</p><div class="secret">${esc(r.token)}</div><div class="acts"><button class="btn pri" type="button" data-close>Done</button></div>`;
     s.addEventListener('click', e => { if (e.target.closest('[data-close]')) route(); });
     return false;
   });
@@ -528,7 +529,7 @@ function editCluster(c) {
 const ROLE_TXT = { admin: 'Admin: everything, including users, tokens, secrets, workspaces', dev: 'Developer: run, edit and approve pipelines', viewer: 'Viewer: read only' };
 async function viewAdmin() {
   shell('#/admin', '<div class="empty">loading …</div>');
-  const [users, cfg, cap] = await Promise.all([api('/users'), api('/config'), api('/admin/capacity').catch(() => null)]);
+  const [users, cfg, cap, aud] = await Promise.all([api('/users'), api('/config'), api('/admin/capacity').catch(() => null), api('/audit?limit=100').catch(() => [])]);
   const src = { env: 'Environment', file: 'YAML', default: 'Default' };
   document.getElementById('main').innerHTML = `<div class="head"><h1>Admin</h1><span class="sp"></span><button class="btn pri" data-act="newuser">+ User</button></div>
     <div class="card" style="padding:4px 8px;margin-bottom:16px"><h2 style="padding:10px 8px 0">Users & roles</h2><table><thead><tr><th>User</th><th>Type</th><th>Role</th><th>Last login</th><th></th></tr></thead><tbody>
@@ -537,6 +538,8 @@ async function viewAdmin() {
       <td>${u.last_login ? ago(u.last_login) : '–'}</td><td style="text-align:right">${u.sso ? '' : `<button class="btn sm ghost" data-act="pwuser" data-id="${esc(u.name)}">Set password</button>`}${u.name === me ? '' : ` <button class="btn sm ghost danger" data-act="deluser" data-id="${esc(u.name)}">Delete</button>`}</td></tr>`).join('')}</tbody></table>
     <p class="sub" style="padding:0 8px">${Object.entries(ROLE_TXT).map(([r, t]) => `<b>${r}</b>: ${esc(t.split(': ')[1] || t)}`).join(' · ')}. SSO users appear after their first login with the default role (<code>oidc.default_role</code>). API tokens and the monitor link are managed under <a href="#/agents">Agents & Tokens</a>.</p></div>
     ${cap ? capacityCard(cap) : ''}
+    <div class="card" style="padding:4px 8px;margin-bottom:16px"><h2 style="padding:10px 8px 0">Audit</h2><p class="sub" style="padding:0 8px">Secret reads by tokens, changes to secrets, tokens and users (newest 100, kept <code>security.audit_days</code>; no IP addresses).</p>
+    ${aud.length ? `<table><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Target</th><th>Detail</th></tr></thead><tbody>${aud.map(e => `<tr><td title="${esc(new Date(e.t * 1000).toLocaleString())}">${ago(e.t)}</td><td>${esc(e.who)}</td><td class="mono${e.action.endsWith('denied') ? ' danger' : ''}">${esc(e.action)}</td><td class="mono">${esc(e.target)}</td><td class="mono sub">${esc(e.detail || '')}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No entries yet.</div>'}</div>
     <div class="card" style="padding:4px 8px"><h2 style="padding:10px 8px 0">Server configuration</h2><p class="sub" style="padding:0 8px">Read only: the values come from the YAML file or the environment and deliberately cannot be changed here (env &gt; YAML &gt; default).</p>
     <table><thead><tr><th>Key</th><th>Variable</th><th>Value</th><th>Source</th></tr></thead><tbody>${cfg.map(e => `<tr><td class="mono">${esc(e.key)}</td><td class="mono sub">${esc(e.env)}</td><td class="mono">${esc(e.value || '–')}</td><td><span class="pill src-${esc(e.source)}">${esc(src[e.source] || e.source)}</span></td></tr>`).join('')}</tbody></table></div>`;
   document.querySelectorAll('.rolesel').forEach(s => s.addEventListener('change', async () => {
