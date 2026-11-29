@@ -257,3 +257,6 @@ table.acts td.mono { overflow: hidden; text-overflow: ellipsis; white-space: now
 table.acts tr.cached { opacity: .6; } table.acts tr.err td { color: var(--err); }
 .node .eta { font-size: 11px; color: var(--dim); }
 .tabs .tgl { margin-left: auto; }
+.pbar i { position: relative; }
+.pbar i.live { transition: width 1s linear; background-image: linear-gradient(90deg, transparent, rgba(255,255,255,.25), transparent); background-size: 200% 100%; animation: pbar 1.6s linear infinite; }
+@keyframes pbar { from { background-position: 100% 0 } to { background-position: -100% 0 } }

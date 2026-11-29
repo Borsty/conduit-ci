@@ -196,6 +196,9 @@ per browser).
 Running steps show their elapsed time against the median of the pipeline's last 10 successful runs
 (`GET /api/pipelines/<name>/steptimes?limit=10`), with a warning once a step takes 20 % longer than usual; the run
 header shows an ETA (steps of one level run in parallel, so per level the slowest remaining step counts).
+Between log milestones the progress bars creep towards the next one (exponentially, never more than 90 % of the gap), so
+quiet phases such as an image pull, `mvn test` or waiting for healthy allocations still show movement; the panel
+also shows the time since the last output.
 
 ## Finding things in logs and flaky tests
 

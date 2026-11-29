@@ -664,23 +664,24 @@ const RX = {
 function parseActivity(lines) {   // lines: [{text, cmd}] of one step
   const out = [];
   let dk = null, mv = null, nm = null;
-  for (const { text, cmd } of lines) {
+  for (const { text, cmd, t: at } of lines) {
+    const mark = o => { if (o) o.since = at; };
     if (cmd) {
-      if (/\bdocker (buildx )?build\b/.test(text)) out.push(dk = { kind: 'docker', cmd: text, stages: {}, total: 0, legacy: 0, done: null });
-      else if (/(^|[\s/])(mvnw?|mvn)\s/.test(text)) out.push(mv = { kind: 'maven', cmd: text, modules: [], total: 0, goal: '', tests: null, result: null });
-      else if (/\bnomad job (run|plan)\b/.test(text)) out.push(nm = { kind: 'nomad', cmd: text, mode: /job plan/.test(text) ? 'plan' : 'run', phase: 'starting', allocs: 0, groups: {}, status: '', changes: [] });
+      if (/\bdocker (buildx )?build\b/.test(text)) out.push(dk = { t0: at, since: at, kind: 'docker', cmd: text, stages: {}, total: 0, legacy: 0, done: null });
+      else if (/(^|[\s/])(mvnw?|mvn)\s/.test(text)) out.push(mv = { t0: at, since: at, kind: 'maven', cmd: text, modules: [], total: 0, goal: '', tests: null, result: null });
+      else if (/\bnomad job (run|plan)\b/.test(text)) out.push(nm = { t0: at, since: at, kind: 'nomad', cmd: text, mode: /job plan/.test(text) ? 'plan' : 'run', phase: 'starting', allocs: 0, groups: {}, status: '', changes: [] });
       continue;
     }
     let m;
     if (dk && !dk.done) {
-      if ((m = RX.bk.exec(text))) { const s = dk.stages[m[1]] ??= { n: +m[3], of: +m[4], stage: m[2] || '', what: m[5], st: 'run' }; dk.total = Math.max(dk.total, +m[4]); }
-      else if ((m = RX.bkDone.exec(text)) && dk.stages[m[1]]) Object.assign(dk.stages[m[1]], { st: m[2].startsWith('DONE') ? 'ok' : m[2] === 'CACHED' ? 'cached' : 'err', secs: m[3] ? +m[3] : null });
-      else if ((m = RX.legacy.exec(text))) { dk.legacy = +m[1]; dk.total = +m[2]; dk.cur = m[3]; }
+      if ((m = RX.bk.exec(text))) { const s = dk.stages[m[1]] ??= { n: +m[3], of: +m[4], stage: m[2] || '', what: m[5], st: 'run' }; dk.total = Math.max(dk.total, +m[4]); mark(dk); }
+      else if ((m = RX.bkDone.exec(text)) && dk.stages[m[1]]) Object.assign(dk.stages[m[1]], { st: m[2].startsWith('DONE') ? 'ok' : m[2] === 'CACHED' ? 'cached' : 'err', secs: m[3] ? +m[3] : null }), mark(dk);
+      else if ((m = RX.legacy.exec(text))) { dk.legacy = +m[1]; dk.total = +m[2]; dk.cur = m[3]; mark(dk); }
       else if (/naming to |^Successfully (built|tagged)/.test(text)) dk.done = 'ok';
       else if (/^ERROR: |failed to solve/.test(text)) dk.done = 'err';
     }
     if (mv && !mv.result) {
-      if ((m = RX.mvnMod.exec(text))) { mv.modules.push({ name: m[1], n: +m[3] }); mv.total = +m[4]; mv.goal = ''; }
+      if ((m = RX.mvnMod.exec(text))) { mv.modules.push({ name: m[1], n: +m[3] }); mv.total = +m[4]; mv.goal = ''; mark(mv); }
       else if ((m = RX.mvnGoal.exec(text))) mv.goal = m[1];
       else if ((m = RX.mvnTests.exec(text))) { const t = mv.tests ??= { run: 0, fail: 0, err: 0, skip: 0 }; t.run += +m[1]; t.fail += +m[2]; t.err += +m[3]; t.skip += +m[4]; }
       else if ((m = RX.mvnReactor.exec(text))) { const x = mv.modules.find(o => o.name === m[1]); if (x) Object.assign(x, { st: m[2], took: m[3] }); }
@@ -688,46 +689,60 @@ function parseActivity(lines) {   // lines: [{text, cmd}] of one step
     }
     if (nm) {
       const t = RX.nmd.exec(text)[1];
-      if (/^Monitoring evaluation/.test(t)) nm.phase = 'evaluating';
+      if (/^Monitoring evaluation/.test(t)) { nm.phase = 'evaluating'; mark(nm); }
       else if (/^Allocation ".+" created/.test(t)) nm.allocs++;
-      else if (/^Monitoring deployment/.test(t)) nm.phase = 'deploying';
+      else if (/^Monitoring deployment/.test(t)) { nm.phase = 'deploying'; mark(nm); }
       else if ((m = /^(?:✓|!|✗)?\s*Deployment ".+" (successful|failed|cancelled)/i.exec(t))) { nm.status = m[1].toLowerCase(); nm.phase = 'done'; }
       else if ((m = /^Status\s+=\s+(\S+)/.exec(t))) nm.status = nm.phase === 'done' ? nm.status : m[1];
       else if ((m = /^Evaluation status changed: "(\w+)" -> "(\w+)"/.exec(t))) nm.eval = m[2];
       else if ((m = /^([+\-~]\/?[+\-]?)\s*(Job|Task Group|Task): "([^"]+)"(.*)$/.exec(t)) && nm.changes.length < 20) nm.changes.push({ op: m[1], what: m[2], name: m[3], rest: m[4].trim() });
       else if (/^Task Group\s+/.test(t)) nm.cols = /Auto Revert/.test(t);
-      else if (nm.cols !== undefined && (m = RX.nmdTg.exec(text))) nm.groups[m[1]] = { desired: +m[3], placed: +m[4], healthy: +m[5], unhealthy: +m[6] };
+      else if (nm.cols !== undefined && (m = RX.nmdTg.exec(text))) { const g = { desired: +m[3], placed: +m[4], healthy: +m[5], unhealthy: +m[6] }; if (nm.groups[m[1]]?.healthy !== g.healthy) mark(nm); nm.groups[m[1]] = g; }
       else if (/^Job Warnings|^Error /.test(t)) nm.err = t;
     }
   }
   return out;
 }
-function bar(frac, tone = 'run') { return `<div class="pbar"><i style="width:${Math.max(0, Math.min(100, frac * 100)).toFixed(1)}%;--c:var(--${tone})"></i></div>`; }
+// "Fake" progress between log milestones: approaches the next one exponentially (never past 90 % of the gap),
+// so the bar keeps moving through quiet phases (image pull, mvn test, waiting for healthy allocations).
+function creep(base, next, since, tau = 30) {
+  if (since == null || next <= base) return base;
+  return base + (next - base) * 0.9 * (1 - Math.exp(-Math.max(0, Date.now() / 1000 - since) / tau));
+}
+const ago2 = since => since ? dur(Math.max(0, Date.now() / 1000 - since)) : '';
+function bar(frac, tone = 'run') { const [c, live] = tone.split(' '); return `<div class="pbar"><i class="${live || ''}" style="width:${Math.max(0, Math.min(100, frac * 100)).toFixed(1)}%;--c:var(--${c})"></i></div>`; }
 function actPanel(step, a, running) {
   if (a.kind === 'docker') {
     const S = Object.values(a.stages).sort((x, y) => x.stage.localeCompare(y.stage) || x.n - y.n);
-    const done = a.legacy ? a.legacy - (a.done ? 0 : 1) : S.filter(s => s.st !== 'run').length, of = a.legacy ? a.total : S.length || a.total;
+    const done = a.legacy ? a.legacy - (a.done ? 0 : 1) : S.filter(s => s.st !== 'run').length, of = a.legacy ? a.total : Math.max(S.length, Object.values(Object.fromEntries(S.map(s => [s.stage, s.of]))).reduce((x, y) => x + y, 0));
     const tone = a.done === 'err' || S.some(s => s.st === 'err') ? 'err' : a.done ? 'ok' : 'run';
     return `<div class="act"><div class="row"><b>🐳 docker build</b><span class="sub">${esc(step)}</span><span style="flex:1"></span><span>${a.done ? (a.done === 'ok' ? '✓ built' : '✗ failed') : running ? `${done}/${of || '?'} steps` : 'stopped'}</span></div>
-      ${bar(a.done === 'ok' ? 1 : of ? done / of : 0, tone)}
+      ${bar(a.done === 'ok' ? 1 : !of ? (running ? creep(0, .3, a.t0, 20) : 0) : running && tone === 'run' ? creep(done / of, (done + 1) / of, a.since, 20) : done / of, tone + (running && !a.done ? ' live' : ''))}
+      ${running && !a.done ? `<div class="sub">${ago2(a.since)} since the last output · ${ago2(a.t0)} total</div>` : ''}
       ${a.legacy ? `<div class="mono sub">${esc(a.cur || '')}</div>` : `<table class="acts">${S.map(s => `<tr class="${s.st}"><td>${s.st === 'ok' ? '✓' : s.st === 'cached' ? '⟳' : s.st === 'err' ? '✗' : '…'}</td><td class="sub">${esc(s.stage)} ${s.n}/${s.of}</td><td class="mono">${esc(s.what.slice(0, 120))}</td><td class="sub">${s.st === 'cached' ? 'cached' : s.secs != null ? dur(s.secs) : ''}</td></tr>`).join('')}</table>`}</div>`;
   }
   if (a.kind === 'maven') {
     const cur = a.modules.at(-1), doneN = a.modules.filter(m => m.st).length || (cur ? cur.n - (a.result ? 0 : 1) : 0);
     const t = a.tests, tone = a.result === 'FAILURE' ? 'err' : a.result ? 'ok' : 'run';
     return `<div class="act"><div class="row"><b>☕ Maven</b><span class="sub">${esc(step)}</span><span style="flex:1"></span><span>${a.result ? (a.result === 'SUCCESS' ? '✓ BUILD SUCCESS' : '✗ BUILD FAILURE') : cur ? `module ${cur.n}/${a.total}` : running ? 'starting …' : 'stopped'}</span></div>
-      ${bar(a.result === 'SUCCESS' ? 1 : a.total ? doneN / a.total : 0, tone)}
-      ${!a.result && cur ? `<div class="sub">${esc(cur.name)}${a.goal ? ` · <span class="mono">${esc(a.goal)}</span>` : ''}</div>` : ''}
+      ${bar(a.result === 'SUCCESS' ? 1 : !a.total ? (running ? creep(0, .15, a.t0, 30) : 0) : running && !a.result ? creep(doneN / a.total, (doneN + 1) / a.total, a.since, 45) : doneN / a.total, tone + (running && !a.result ? ' live' : ''))}
+      ${!a.result && cur ? `<div class="sub">${esc(cur.name)}${a.goal ? ` · <span class="mono">${esc(a.goal)}</span>` : ''}${running ? ` · ${ago2(a.since)}` : ''}</div>` : ''}
       ${t ? `<div class="row" style="gap:6px;margin-top:4px"><span class="st" style="--c:var(--ok)">${t.run - t.fail - t.err - t.skip} passed</span>${t.fail + t.err ? `<span class="st" style="--c:var(--err)">${t.fail + t.err} failed</span>` : ''}${t.skip ? `<span class="st" style="--c:var(--dim)">${t.skip} skipped</span>` : ''}</div>` : ''}
       ${a.modules.length > 1 ? `<table class="acts">${a.modules.map(m => `<tr class="${m.st === 'SUCCESS' ? 'ok' : m.st === 'FAILURE' ? 'err' : m.st ? 'cached' : 'run'}"><td>${m.st === 'SUCCESS' ? '✓' : m.st === 'FAILURE' ? '✗' : m.st ? '–' : m === cur && !a.result ? '…' : '·'}</td><td>${esc(m.name)}</td><td class="sub">${esc(m.took || '')}</td></tr>`).join('')}</table>` : ''}</div>`;
   }
   const G = Object.entries(a.groups), tone = a.status === 'successful' ? 'ok' : ['failed', 'cancelled'].includes(a.status) || a.err ? 'err' : 'run';
   const want = G.reduce((s, [, g]) => s + g.desired, 0), ok = G.reduce((s, [, g]) => s + g.healthy, 0);
   return `<div class="act"><div class="row"><b>◆ Nomad ${a.mode}</b><span class="sub">${esc(step)}</span><span style="flex:1"></span><span>${a.mode === 'plan' ? `${a.changes.length} change${a.changes.length === 1 ? '' : 's'}` : a.status ? esc(a.status) : running ? esc(a.phase) : 'stopped'}</span></div>
-    ${a.mode === 'run' ? bar(a.status === 'successful' ? 1 : want ? ok / want : { starting: .05, evaluating: .2, deploying: .4 }[a.phase] || 0, tone) : ''}
+    ${a.mode === 'run' ? bar(nomadFrac(a, want, ok, running), tone + (running && !a.status ? ' live' : '')) : ''}
+    ${a.mode === 'run' && running && a.phase !== 'done' ? `<div class="sub">${esc(a.phase)} for ${ago2(a.since)} · ${ago2(a.t0)} total</div>` : ''}
     ${a.changes.length ? `<div class="mono sub">${a.changes.map(c => `${esc(c.op)} ${esc(c.what)} "${esc(c.name)}" ${esc(c.rest)}`).join('<br>')}</div>` : ''}
     ${G.length ? `<table class="acts"><tr class="sub"><td>Group</td><td>desired</td><td>placed</td><td>healthy</td><td>unhealthy</td></tr>${G.map(([n, g]) => `<tr><td>${esc(n)}</td><td>${g.desired}</td><td>${g.placed}</td><td>${g.healthy}</td><td>${g.unhealthy || ''}</td></tr>`).join('')}</table>` : a.allocs ? `<div class="sub">${a.allocs} allocation(s) created</div>` : ''}
     ${a.err ? `<div class="bad">${esc(a.err)}</div>` : ''}</div>`;
+}
+function nomadFrac(a, want, ok, running) {   // milestones: start .05, evaluating .2, deploying .4, healthy share of the rest
+  if (a.status === 'successful') return 1;
+  const M = { starting: [0, .2], evaluating: [.2, .4], deploying: want ? [.4 + .6 * ok / want, .4 + .6 * Math.min(want, ok + 1) / want] : [.4, 1] }[a.phase] || [0, 0];
+  return running && !a.status ? creep(M[0], M[1], a.since, a.phase === 'deploying' ? 40 : 15) : M[0];
 }
 function activityHtml(run) {
   const key = RUN.events.length + ':' + RUN.step;
