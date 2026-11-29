@@ -55,7 +55,9 @@ def runs(pipeline=None, ws=None, parent=None, limit=50) -> list[dict]:
 def monitor(ws=None) -> dict:
     """Per flagged pipeline: last run (with steps), history, typical duration. No logs, no secrets."""
     out = []
-    for (pl,) in db().execute("SELECT pipeline FROM monitor ORDER BY pipeline").fetchall():
+    for (pl,) in db().execute(   # flags of deleted pipelines (no job, no runs) are left out
+            "SELECT pipeline FROM monitor m WHERE EXISTS (SELECT 1 FROM jobs WHERE name=m.pipeline) "
+            "OR EXISTS (SELECT 1 FROM runs WHERE pipeline=m.pipeline) ORDER BY pipeline").fetchall():
         if ws and ws_of_pipeline(pl) != ws:
             continue
         recent = [run_row(r) for r in db().execute(

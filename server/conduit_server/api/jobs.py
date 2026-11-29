@@ -67,8 +67,9 @@ def run_job(req, jid):
 
 @route("DELETE", JOB, by="user")
 def delete_job(req, jid):
-    _job(jid)
+    j = _job(jid)
     write("DELETE FROM jobs WHERE id=?", (jid,))
+    write("DELETE FROM monitor WHERE pipeline=? AND pipeline NOT IN (SELECT name FROM jobs)", (j["name"],))   # no orphaned monitor tile
 
 
 @route("PATCH", JOB, by="user")   # folder, tags, source (the name stays: runs refer to it)
