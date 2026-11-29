@@ -140,6 +140,30 @@ The rollout uses a canary: the new version starts next to the old one and gets n
 until `/api/health` passes. A canary that stays unhealthy is stopped after `progress_deadline` (3 min) and the job
 reverts to the last good version (`auto_revert`); `nomad job run` then exits non-zero.
 
+### Agent as its own job
+
+[`deploy/nomad/conduit-agent.nomad.hcl`](../deploy/nomad/conduit-agent.nomad.hcl) runs the build agent as a separate
+Nomad job, so Nomad restarts it and a server rollout (often run by a pipeline on this very agent) leaves it alone.
+Steps still run as sibling containers on the client's Docker daemon. It needs two host volumes on the client:
+
+```hcl
+host_volume "docker-sock"  { path = "/var/run/docker.sock" }   # root on the host: trusted pipelines only
+host_volume "conduit-work" { path = "/srv/conduit-work" }      # mounted at the same path, see "How agents run steps"
+```
+
+and an agent token in the Nomad Variable only this job can read:
+
+```sh
+nomad alloc exec -task server <server alloc> python server.py token nomad-agent   # prints the token once
+nomad var put nomad/jobs/conduit-agent token=<token>
+nomad job run -var image_tag=1.0 -var server=https://ci.example.com -var work_dir=/srv/conduit-work \
+  deploy/nomad/conduit-agent.nomad.hcl
+```
+
+The token is rendered to the task's `local/` directory, not `secrets/`: when Nomad itself runs in a container,
+`secrets/` is a tmpfs the host's Docker daemon cannot see, and the agent would start without a token. The image is
+`sdk/Dockerfile`; `--nomad` (on by default, `-var 'args=[]'` turns it off) reports the clusters' state.
+
 ### Self-update from Git
 
 [`deploy/conduit.pipeline.py`](../deploy/conduit.pipeline.py) lets Conduit deploy itself. Create a job with the
