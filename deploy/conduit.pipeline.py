@@ -37,6 +37,7 @@ def host(ctx) -> str:
 
 @p.step()
 def build(ctx):
+    """Docker image conduit-server:<commit> from server/."""
     commit = git_meta(ctx.workspace).get("commit") or time.strftime("%Y%m%d-%H%M%S")
     ctx.vars["tag"] = commit
     ctx.docker_build(f"conduit-server:{commit}", context="../server", build_args={"VERSION": commit})
@@ -45,6 +46,7 @@ def build(ctx):
 
 @p.step(needs=[build], image=kit.NOMAD_IMAGE)
 def deploy(ctx):
+    """Nomad job conduit (server), rolling update."""
     kit.nomad_deploy(ctx, "nomad/conduit-server.nomad.hcl", cluster=ctx.params.get("cluster", "default"),
                      vars={"image_tag": ctx.vars["tag"], "host": host(ctx)},
                      addr_secret=ctx.params.get("addr_secret", "NOMAD_ADDR"), token_secret="NOMAD_TOKEN")
@@ -52,7 +54,9 @@ def deploy(ctx):
 
 @p.step(needs=[deploy])
 def verify(ctx):
-    """The public URL must report the new version (catches a rollout that Nomad rolled back)."""
+    """Public /api/health must report the new version.
+
+    Catches a rollout that Nomad rolled back."""
     url = f"https://{host(ctx)}/api/health"
     seen = None
     for _ in range(30):
@@ -69,7 +73,9 @@ def verify(ctx):
 
 @p.step(needs=[verify], image=kit.NOMAD_IMAGE)
 def agent(ctx):
-    """New agent image → Nomad job conduit-agent, detached (see module docstring)."""
+    """Nomad job conduit-agent, only if sdk/ changed.
+
+    New agent image, rolled out detached (see module docstring)."""
     work_dir = ctx.params.get("agent_work_dir")
     if not work_dir:
         ctx.ui.badge("Agent", "not deployed (no agent_work_dir parameter)", tone="info")
@@ -93,3 +99,8 @@ def agent(ctx):
     ctx.deployed("conduit-agent", cluster=ctx.params.get("cluster", "default"), image=f"conduit-agent:{tag}")
     ctx.sh(f"nomad job run -detach {args} {job}", env=env)
     ctx.ui.badge("Agent", f"conduit-agent:{tag} rolling out (replaces the agent running this build)", tone="ok")
+
+
+# Titles in the flow graph. Set as attributes, not @p.step(title=...), so agents with an older SDK still run this file.
+for _n, _t in {"build": "Server image", "deploy": "Deploy server", "verify": "Verify live", "agent": "Agent update"}.items():
+    p.steps[_n].title = _t

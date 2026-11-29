@@ -351,7 +351,7 @@ function drawRun(run) {
   };
   const nodeBar = s => { const [el, med] = stepEta(s, now); return el != null && med ? ` style="width:${Math.min(97, 100 * el / med).toFixed(1)}%"` : ''; };
   const graph = levels(run.steps).map(col => `<div class="col">${col.map(s => `<div class="node ${esc(s.status)} ${RUN.step === s.name ? 'sel' : ''}" data-step="${esc(s.name)}">
-      <div class="n"><span>${esc(s.name)}</span>${st(s.status || 'pending')}</div><div class="img" title="${esc(s.image)}${s.after?.length ? ' · after: ' + esc(s.after.join(', ')) : ''}">${esc(s.image || '')} · ${nodeTime(s)}</div><div class="bar"${nodeBar(s)}></div></div>`).join('')}</div>`).join('');
+      <div class="n"><span title="${esc(s.name)}">${esc(s.title || s.name)}</span>${st(s.status || 'pending')}</div>${s.description ? `<div class="desc" title="${esc(s.description)}">${esc(s.description)}</div>` : ''}<div class="img" title="${esc(s.image)}${s.after?.length ? ' · after: ' + esc(s.after.join(', ')) : ''}">${esc(s.image || '')} · ${nodeTime(s)}</div><div class="bar"${nodeBar(s)}></div></div>`).join('')}</div>`).join('');
   const logs = RUN.events.filter(e => (e.kind === 'log' || e.kind === 'step_end') && (!RUN.step || e.step === RUN.step));
   let ln = 0;
   const lines = logs.map(e => {

@@ -58,7 +58,7 @@ are refused with HTTP 400 and no run is created. Parameters without a definition
 
 ## Steps
 
-`@p.step(name=None, *, needs=(), after=(), image=None, allow_failure=False, when=None)`
+`@p.step(name=None, *, needs=(), after=(), image=None, allow_failure=False, when=None, title="", description=None)`
 
 | Argument | Meaning |
 |---|---|
@@ -66,6 +66,8 @@ are refused with HTTP 400 and no run is created. Parameters without a definition
 | `after` | Ordering only: runs after these, even if they failed (cleanup, reports). |
 | `image` | Container image for this step; default is the pipeline's `image`. `"host"` runs on the agent itself. |
 | `allow_failure` | A failure is shown as such but does not fail the run. |
+| `title` | Shown instead of the name in the flow graph (the name stays the id for `needs`, tabs and logs). |
+| `description` | One line under the title; default: the first line of the docstring. |
 | `when` | `callable(ctx) -> bool`; `False` skips the step. |
 
 Steps without a relation run in parallel, at most `Pipeline(parallel=N)` at once (`1` = sequential).

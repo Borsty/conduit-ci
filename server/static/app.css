@@ -267,3 +267,4 @@ table.acts tr.cached { opacity: .6; } table.acts tr.err td { color: var(--err); 
 
 td.nw { white-space: nowrap; }
 @media (max-width: 1300px) { .widgets.none { display: none; } }
+.node .desc { color: var(--mute); font-size: 12px; margin: 2px 0 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

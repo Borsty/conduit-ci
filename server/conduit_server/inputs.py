@@ -48,4 +48,5 @@ def clean_meta(v) -> dict[str, str]:
 def clean_steps(v) -> list[dict]:
     """Step list as reported by a runner, every step starts ``pending``."""
     return [{"name": s["name"], "needs": s.get("needs", []), "after": s.get("after", []), "image": s.get("image"),
+             "title": str(s.get("title") or "")[:80], "description": str(s.get("description") or "")[:200],
              "status": "pending"} for s in (v or [])][:MAX_STEPS]

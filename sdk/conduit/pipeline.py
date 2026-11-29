@@ -23,6 +23,8 @@ class Step:
     image: str | None = None       # None → the pipeline's image; "host" → without Docker
     allow_failure: bool = False
     when: Callable | None = None   # when(ctx) -> bool; False → step is skipped
+    title: str = ""                # shown instead of the name in the flow graph
+    description: str = ""          # one line under it; default: first docstring line
 
 
 class Pipeline:
@@ -38,13 +40,15 @@ class Pipeline:
         self.steps: dict[str, Step] = {}
 
     def step(self, name: str | None = None, *, needs=(), after=(), image: str | None = None,
-             allow_failure: bool = False, when: Callable | None = None):
+             allow_failure: bool = False, when: Callable | None = None, title: str = "", description: str | None = None):
         def deco(fn):
             n = name or fn.__name__
             if n in self.steps:
                 raise ValueError(f"Step {n!r} defined twice")
             ref = lambda d: d if isinstance(d, str) else getattr(d, "__conduit_step__", d.__name__)
-            self.steps[n] = Step(n, fn, [ref(d) for d in needs], [ref(d) for d in after], image, allow_failure, when)
+            desc = description if description is not None else ((fn.__doc__ or "").strip().splitlines() or [""])[0]
+            self.steps[n] = Step(n, fn, [ref(d) for d in needs], [ref(d) for d in after], image, allow_failure, when,
+                                 title, desc)
             fn.__conduit_step__ = n
             return fn
         return deco
@@ -72,4 +76,6 @@ class Pipeline:
         return out
 
     def describe(self) -> list[dict]:
-        return [{"name": s.name, "needs": s.needs, "after": s.after, "image": s.image or self.image or "host"} for s in self.order()]
+        return [{"name": s.name, "needs": s.needs, "after": s.after, "image": s.image or self.image or "host",
+                 **({"title": s.title} if s.title else {}), **({"description": s.description} if s.description else {})}
+                for s in self.order()]
