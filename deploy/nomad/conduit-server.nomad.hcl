@@ -128,9 +128,9 @@ job "conduit" {
         env         = true
         data        = <<-EOT
           {{- range nomadVarList "nomad/jobs/conduit" }}{{ if eq .Path "nomad/jobs/conduit" }}
-          {{- range $k, $v := nomadVar .Path }}{{ if regexMatch "^CONDUIT_[A-Z0-9_]+$" $k }}
+          {{- with nomadVar .Path }}{{ range $k, $v := . }}{{ if regexMatch "^CONDUIT_[A-Z0-9_]+$" $k }}
           {{ $k }}={{ $v | toJSON }}
-          {{- end }}{{ end }}{{ end }}{{ end }}
+          {{- end }}{{ end }}{{ end }}{{ end }}{{ end }}
         EOT
       }
 
