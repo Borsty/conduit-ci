@@ -36,9 +36,10 @@ def create_job(req):
     if not NAME_RE.match(name) or not b.get("repo"):
         raise ValueError("name (A-Z, 0-9, _.-) and repository required")
     jid = uuid.uuid4().hex[:12]
-    write("INSERT INTO jobs (id,name,repo,ref,file,created,folder,tags,workspace,poll) VALUES (?,?,?,?,?,?,?,?,?,?)",
+    write("INSERT INTO jobs (id,name,repo,ref,file,created,folder,tags,workspace,poll,labels) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
           (jid, name, str(b["repo"])[:500], str(b.get("ref") or "main")[:100], str(b.get("file") or "pipeline.py")[:200],
-           time.time(), clean_folder(b.get("folder")), json.dumps(clean_tags(b.get("tags"))), clean_ws(b.get("workspace")), _flag(b.get("poll"))))
+           time.time(), clean_folder(b.get("folder")), json.dumps(clean_tags(b.get("tags"))), clean_ws(b.get("workspace")),
+           _flag(b.get("poll")), json.dumps(clean_tags(b.get("labels")))))
     return created({"id": jid})
 
 
@@ -63,10 +64,11 @@ def update_job(req, jid):
     if not repo.strip():
         raise ValueError("repository required")
     ws = clean_ws(b.get("workspace", j["workspace"]))
-    write("UPDATE jobs SET folder=?, tags=?, repo=?, ref=?, file=?, workspace=?, poll=? WHERE id=?",
+    labels = json.dumps(clean_tags(b.get("labels", json.loads(j["labels"] or "[]"))))
+    write("UPDATE jobs SET folder=?, tags=?, repo=?, ref=?, file=?, workspace=?, poll=?, labels=? WHERE id=?",
           (clean_folder(b.get("folder", j["folder"])), json.dumps(clean_tags(b.get("tags", json.loads(j["tags"] or "[]")))),
            repo[:500], str(b.get("ref") or j["ref"])[:100], str(b.get("file") or j["file"])[:200], ws,
-           _flag(b.get("poll", j["poll"])), jid))
+           _flag(b.get("poll", j["poll"])), labels, jid))
     write("UPDATE runs SET workspace=? WHERE job=?", (ws, jid))
 
 

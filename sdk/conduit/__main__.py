@@ -12,7 +12,7 @@ import time
 import urllib.parse
 
 from .client import Client, save_config
-from .runner import Run, git_meta, load_pipeline, workspace_of
+from .runner import Run, events_path, git_meta, load_pipeline, workspace_of
 
 
 def main(argv=None):
@@ -42,6 +42,8 @@ def main(argv=None):
                     help="also report the live state of the Nomad clusters (every SEC seconds, default 10)")
     ag.add_argument("--parallel", type=int, default=3, metavar="N",
                     help="up to N runs at once (default 3; release pipelines wait for their services)")
+    ag.add_argument("--labels", default=os.environ.get("CONDUIT_AGENT_LABELS", ""), metavar="A,B",
+                    help="labels of this agent (e.g. docker,arm64); it only takes jobs whose labels it all has")
     ag.add_argument("--idle", type=float, metavar="SEC", help="exit when no run arrived for SEC seconds")
 
     pv = sub.add_parser("provision", help="start agents on demand (Docker, EC2 or a custom provider)")
@@ -94,7 +96,9 @@ def main(argv=None):
         client = Client.from_env(a.server, a.token)
         if not client:
             sys.exit("no server/token (conduit login or CONDUIT_SERVER/CONDUIT_TOKEN)")
-        print(f"[conduit] agent waiting for jobs from {client.server}")
+        labels = sorted({x.strip().lower() for x in a.labels.split(",") if x.strip()})
+        claim_body = {"host": os.uname().nodename, "labels": labels}
+        print(f"[conduit] agent waiting for jobs from {client.server}" + (f", labels {','.join(labels)}" if labels else ""))
         from . import nomad_steps
         if nomad_steps.enabled():
             print(f"[conduit] step containers as Nomad jobs on {nomad_steps.ADDR} (namespace {nomad_steps.NAMESPACE})")
@@ -104,7 +108,7 @@ def main(argv=None):
             nomad_watch.start(client, a.nomad)
             print(f"[conduit] reporting Nomad state every {a.nomad:g} s")
         if a.once:
-            job = client.post("/api/agent/claim", {"host": os.uname().nodename})
+            job = client.post("/api/agent/claim", claim_body)
             if job:
                 run_job(client, job, a.no_docker)
             return 0
@@ -146,7 +150,7 @@ def main(argv=None):
                     state["busy"] += 1
                 job = None
                 try:
-                    job = client.post("/api/agent/claim", {"host": os.uname().nodename})
+                    job = client.post("/api/agent/claim", claim_body)
                     if job:
                         run_job(client, job, a.no_docker)
                 except Exception as e:   # server briefly gone: keep trying
@@ -174,12 +178,13 @@ def main(argv=None):
 def run_job(client, job, no_docker):
     print(f"[conduit] Run {job['run']}: {job['repo']}@{job['ref']} {job['file']}")
     tmp = tempfile.mkdtemp(prefix="conduit-")
+    ev = events_path(job["run"], job.get("attempt"))
     beat = threading.Event()   # sign of life while cloning; the run's reporter takes over afterwards
 
     def heartbeat():
         while not beat.wait(5):
             try:
-                client.post(f"/api/runs/{job['run']}/events", {"events": []})
+                client.post(ev, {"events": []})
             except Exception:
                 pass
     threading.Thread(target=heartbeat, daemon=True).start()
@@ -189,12 +194,12 @@ def run_job(client, job, no_docker):
         else:
             subprocess.run(["git", "clone", "-q", "--depth", "1", "--branch", job["ref"], job["repo"], tmp], check=True)
         pl = load_pipeline(os.path.join(tmp, job["file"]))
-        client.post(f"/api/runs/{job['run']}/events", {"events": [], "steps": pl.describe(), "meta": git_meta(tmp)})
+        client.post(ev, {"events": [], "steps": pl.describe(), "meta": git_meta(tmp)})
         beat.set()
         Run(pl, os.path.dirname(os.path.join(tmp, job["file"])), client, server_run=job["run"], no_docker=no_docker,
-            params=job.get("params")).execute()
+            params=job.get("params"), attempt=job.get("attempt")).execute()
     except Exception as e:
-        client.post(f"/api/runs/{job['run']}/events", {"events": [
+        client.post(ev, {"events": [
             {"t": time.time(), "kind": "log", "step": "agent", "text": f"✗ {e}"},
             {"t": time.time(), "kind": "run_end", "status": "failed", "duration": 0}]})
     finally:

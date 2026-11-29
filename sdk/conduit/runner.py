@@ -44,13 +44,19 @@ GIVE_UP_AFTER = float(os.environ.get("CONDUIT_GIVE_UP_AFTER", 3600))   # s offli
 ACTIVE: dict[str, "Reporter"] = {}   # run id -> reporter of runs in this process (the agent stream aborts them)
 
 
+def events_path(run_id, attempt=None) -> str:
+    """The attempt lets the server refuse a lost agent that comes back after its run was re-queued."""
+    return f"/api/runs/{run_id}/events" + (f"?attempt={int(attempt)}" if attempt else "")
+
+
 class Reporter:
     """Prints events to the terminal and sends them to the server in batches (if connected)."""
 
     COLORS = {"ok": "32", "err": "31", "warn": "33", "info": "36", "skip": "90"}
 
-    def __init__(self, client: Client | None, run_id: str | None, quiet=False):
+    def __init__(self, client: Client | None, run_id: str | None, quiet=False, attempt: int | None = None):
         self.client, self.run_id, self.quiet = client, run_id, quiet
+        self.path = events_path(run_id, attempt)
         self.buf, self.lock = [], threading.Lock()
         self.masks: list[str] = []
         self.color = sys.stdout.isatty()
@@ -115,7 +121,7 @@ class Reporter:
         if batch or time.time() - self._last_post > 3:   # empty posts too, so an abort arrives during quiet steps
             self._last_post = time.time()
             try:
-                r = self.client.post(f"/api/runs/{self.run_id}/events", {"events": batch}, timeout=10)
+                r = self.client.post(self.path, {"events": batch}, timeout=10)
             except Exception as e:  # server gone: keep the events, pause the run after PAUSE_AFTER
                 with self.lock:
                     self.buf[:0] = batch   # in order; the run is paused soon, so this stays small
@@ -378,7 +384,7 @@ class Secrets:
 class Run:
     def __init__(self, pipeline: Pipeline, workspace: str, client: Client | None = None, server_run: str | None = None,
                  only: list[str] | None = None, no_docker=False, quiet=False, meta: dict | None = None,
-                 params: dict | None = None):
+                 params: dict | None = None, attempt: int | None = None):
         self.pipeline, self.workspace = pipeline, os.path.abspath(workspace)
         self.client, self.no_docker, self.only = client, no_docker, only
         self.vars, self.containers, self.services = {}, {}, {}
@@ -388,7 +394,7 @@ class Run:
         if client and not server_run:
             self.server_run = client.post("/api/runs", {"pipeline": pipeline.name, "steps": pipeline.describe(),
                                                         "meta": meta or {}})["id"]
-        self.reporter = Reporter(client, self.server_run, quiet)
+        self.reporter = Reporter(client, self.server_run, quiet, attempt)
         self.reporter.on_offline, self.reporter.on_online = self.pause, self.resume
         self.secrets = Secrets(client, self.server_run)
         self.params = dict(params or {})

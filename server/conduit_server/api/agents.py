@@ -1,5 +1,6 @@
 """Agents claim queued runs; API tokens are managed by admins."""
 from .. import accounts, audit
+from ..inputs import clean_tags
 from ..runs import agent_frames, claim_next
 from ..store import rows, write
 from .. import metrics
@@ -12,9 +13,10 @@ def agent_id(req, host) -> str:
 
 @route("POST", "/agent/claim", by="token")
 def claim(req):
-    agent = agent_id(req, req.body().get("host"))
+    b = req.body()
+    agent = agent_id(req, b.get("host"))
     metrics.agent_seen(agent)
-    return claim_next(agent) or Reply(200, None)
+    return claim_next(agent, clean_tags(b.get("labels"))) or Reply(200, None)
 
 
 @route("GET", "/agent/stream", by="token")

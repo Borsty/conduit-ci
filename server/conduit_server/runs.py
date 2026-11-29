@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import threading
 import time
@@ -19,6 +20,9 @@ KEEPALIVE = 15
 def ws_of_pipeline(pl: str) -> str:
     r = one("SELECT workspace FROM jobs WHERE name=?", (pl,))
     return r["workspace"] if r and r["workspace"] else "default"
+
+
+REQUEUE_MAX = max(1, int(os.environ.get("CONDUIT_REQUEUE_MAX", 2) or 2))
 
 
 def new_run(job, pipeline, source, meta, ws, steps="[]") -> str:
@@ -46,17 +50,22 @@ def cancel_requested(rid: str) -> bool:
     return bool(r and r["cancel_req"])
 
 
-def claim_next(agent: str) -> dict | None:
-    """Hands the oldest queued run to an agent."""
+def claim_next(agent: str, labels=()) -> dict | None:
+    """Hands the oldest queued run whose job labels the agent all has (no labels: any agent)."""
+    have = set(labels or ())
     with transaction() as c:
-        r = c.execute("SELECT r.id, r.meta, r.workspace, j.repo, j.ref, j.file FROM runs r JOIN jobs j ON j.id=r.job "
-                      "WHERE r.status='queued' ORDER BY r.created LIMIT 1").fetchone()
+        r = None
+        for q in c.execute("SELECT r.id, r.meta, r.workspace, r.attempt, j.repo, j.ref, j.file, j.labels FROM runs r "
+                           "JOIN jobs j ON j.id=r.job WHERE r.status='queued' ORDER BY r.created LIMIT 200"):
+            if set(json.loads(q["labels"] or "[]")) <= have:
+                r = q
+                break
         if r:
             c.execute("UPDATE runs SET status='starting', agent=?, seen=? WHERE id=?", (agent, time.time(), r["id"]))
     if not r:
         return None
     return {"run": r["id"], "repo": r["repo"], "ref": r["ref"], "file": r["file"], "workspace": r["workspace"],
-            "params": json.loads(r["meta"] or "{}").get("params") or {}}
+            "params": json.loads(r["meta"] or "{}").get("params") or {}, "attempt": r["attempt"] or 1}
 
 
 def set_steps(rid: str, steps: list[dict], meta: dict):
@@ -237,11 +246,31 @@ def agent_frames(agent: str) -> Iterator[str]:
             yield "".join(out)
 
 
+def requeue(r: dict, timeout: float) -> bool:
+    """Puts a lost run back into the queue if that is safe: nothing deployed, no approval asked, attempts left."""
+    if (r["attempt"] or 1) >= REQUEUE_MAX or one("SELECT 1 FROM deployments WHERE run=? UNION ALL "
+                                                 "SELECT 1 FROM approvals WHERE run=? LIMIT 1", (r["id"], r["id"])):
+        return False
+    t = time.time()
+    with transaction() as c:
+        n = (r["attempt"] or 1) + 1
+        if not c.execute("UPDATE runs SET status='queued', agent=NULL, seen=NULL, started=NULL, steps='[]', "
+                         "cancel_req=NULL, attempt=? WHERE id=? AND status IN ('starting','running') AND attempt IS ?",
+                         (n, r["id"], r["attempt"])).rowcount:
+            return False
+        c.execute("INSERT INTO events (run,t,kind,step,data) VALUES (?,?,?,?,?)", (r["id"], t, "log", "conduit", json.dumps(
+            {"t": t, "kind": "log", "step": "conduit", "text": f"↻ agent {r['agent'] or '?'} lost (no sign of life for "
+             f"{timeout:g} s): queued again, attempt {n} of {REQUEUE_MAX}"})))
+    return True
+
+
 def reap_lost(timeout: float) -> list[str]:
-    """Runs whose agent has not been heard of for ``timeout`` s fail. Not re-queued: a step may have half deployed."""
-    lost = rows("SELECT id, agent FROM runs WHERE status IN ('starting','running') AND COALESCE(seen, started, created) < ?",
-                (time.time() - timeout,))
+    """Runs whose agent has not been heard of for ``timeout`` s go back into the queue (see requeue) or fail."""
+    lost = rows("SELECT id, agent, attempt FROM runs WHERE status IN ('starting','running') "
+                "AND COALESCE(seen, started, created) < ?", (time.time() - timeout,))
     for r in lost:
+        if requeue(r, timeout):
+            continue
         write("UPDATE runs SET cancel_req=COALESCE(cancel_req, 'server') WHERE id=?", (r["id"],))   # stop it if it returns
         log = [f"✗ agent {r['agent'] or '?'} lost: no sign of life for {timeout:g} s"]
         # deploys the server acknowledged: nobody knows whether they finished, an agent with --nomad checks

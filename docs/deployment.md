@@ -268,6 +268,17 @@ Agent tokens and every secret a run reads (`GET /api/secrets/NAME`) travel over 
   (`CONDUIT_STEPS_NOMAD` on the Docker bridge of the same host) and `docker exec` environment passing.
   Point `CONDUIT_STEPS_NOMAD` at `https://` with a CA (`SSL_CERT_FILE`) when Nomad is on another machine.
 
+## Agent labels and lost agents
+
+A job with **labels** (job editor, e.g. `arm64, gpu`) only goes to agents that have all of them:
+`python -m conduit agent --labels arm64,docker` (or `CONDUIT_AGENT_LABELS`; in the Nomad job add
+`"--labels", "…"` to `var.args`). Jobs without labels run on any agent; an agent without labels only takes those.
+
+If an agent stops reporting for `agent_timeout` seconds, its run goes **back into the queue** (attempt 2, log line
+`↻ … queued again`) as long as it has not deployed anything or asked for an approval and `requeue_max` (default 2)
+is not used up. Otherwise it fails as before. If the lost agent comes back, the server tells it to stop: its events
+carry the old attempt number.
+
 ## Agents on demand (provisioner)
 
 `python -m conduit provision` starts agents only while runs wait. It polls `GET /api/agent/queue` (any API token)

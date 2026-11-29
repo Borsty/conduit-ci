@@ -76,9 +76,11 @@ def list_events(req, rid):
 @route("POST", RUN + "/events")
 def post_events(req, rid):
     b = req.body()
-    r = one("SELECT status, agent FROM runs WHERE id=?", (rid,))
+    r = one("SELECT status, agent, attempt FROM runs WHERE id=?", (rid,))
     if not r:
         raise KeyError(rid)
+    if req.q.get("attempt", "").isdigit() and int(req.q["attempt"]) != (r["attempt"] or 1):
+        return {"cancel": True}   # a lost agent came back after its run was re-queued: the new attempt owns it
     if r["agent"]:
         metrics.agent_seen(r["agent"])
     if r["status"] in runs.DONE:   # e.g. marked failed as "agent lost": the late agent must not rewrite history
