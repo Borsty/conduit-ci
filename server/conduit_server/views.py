@@ -38,6 +38,7 @@ def jobs(ws: str = "") -> list[dict]:
         j["folder"], j["tags"] = j.get("folder") or "", json.loads(j.get("tags") or "[]")
         j["hook"] = bool(j.get("hook"))   # never the stored (encrypted) secret
         j["labels"] = json.loads(j.get("labels") or "[]")
+        j["params"] = json.loads(j.get("params") or "[]")
         last = _last_run(j["id"])
         j["last"] = run_row(last) if last else None
     return out

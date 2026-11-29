@@ -9,7 +9,7 @@ import time
 import uuid
 from typing import Iterator
 
-from . import artifacts
+from . import artifacts, params as P
 from .store import db, get_run, one, rows, run_row, transaction, wait_for_change, write
 
 DONE = ("success", "failed", "cancelled")
@@ -32,6 +32,13 @@ def new_run(job, pipeline, source, meta, ws, steps="[]") -> str:
     rid = uuid.uuid4().hex[:12]
     with transaction() as c:
         number = c.execute("SELECT COALESCE(MAX(number),0)+1 FROM runs WHERE pipeline=?", (pipeline,)).fetchone()[0]
+        row = c.execute("SELECT params FROM jobs WHERE id=?", (job,)).fetchone() if job else None
+        defs = json.loads(row[0] or "[]") if row else []
+        if defs:   # build parameters: defaults (placeholders) filled here, so every trigger source gets them
+            ctx = P.context(c, pipeline, meta.get("ref") or "", number)
+            meta = {**meta, "params": P.resolve(defs, meta.get("params") or {}, ctx)}
+            if not meta["params"]:
+                del meta["params"]
         c.execute("INSERT INTO runs (id,job,pipeline,status,source,steps,meta,created,number,workspace) "
                   "VALUES (?,?,?,?,?,?,?,?,?,?)",
                   (rid, job, pipeline, "queued", source, steps, json.dumps(meta), time.time(), number, ws))

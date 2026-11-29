@@ -35,6 +35,27 @@ python -m conduit agent                          # pick up runs started in the U
 python -m conduit trigger <pipeline> -p k=v --wait   # start a pipeline on the server (token with trigger scope)
 ```
 
+## Build parameters
+
+A job can define typed parameters (job drawer → *Build parameters*): text, multi-line text, dropdown, number
+(optional min/max), each with label, help, *required* and a default. **Build** then opens a form with the
+parameters filled in; without definitions it starts right away. Values arrive as `ctx.params` (strings).
+
+Defaults are small templates, filled by the server when the run is created (UI, API, webhook, poller, MCP alike):
+
+| Placeholder | Value |
+|---|---|
+| `{next}` / `{last}` | number of the new / previous build |
+| `{date}` / `{datetime}` | `2026-11-29` / `20261129-1731` (UTC) |
+| `{ref}` | branch of the job |
+| `{prev:NAME}` | value of parameter NAME in the latest build that had it |
+| `{inc:NAME}` / `{inc:NAME\|R-1}` | that value with its last number + 1 (`R-041` → `R-042`), with a fallback for the first build |
+
+`{{` and `}}` are literal braces. Example "revision": `R-{next}` or `{inc:revision|1.0.0}`. A value given when
+triggering wins over the default; invalid values (not a choice, not a number, out of range, missing required)
+are refused with HTTP 400 and no run is created. Parameters without a definition pass through unchanged.
+`GET /api/jobs/<id>/params` returns the definitions with the values the defaults would get now.
+
 ## Steps
 
 `@p.step(name=None, *, needs=(), after=(), image=None, allow_failure=False, when=None)`

@@ -3,11 +3,11 @@ import json
 import time
 import uuid
 
-from .. import accounts, scm, views
+from .. import accounts, params as P, scm, views
 from ..inputs import clean_folder, clean_params, clean_tags, clean_ws
 from ..runs import new_run
 from ..settings import NAME_RE
-from ..store import one, write
+from ..store import db, one, write
 from ..web import Reply, created, route
 
 JOB = "/jobs/(?P<jid>[a-f0-9]{12})"
@@ -46,11 +46,12 @@ def create_job(req):
     if not NAME_RE.match(name) or not b.get("repo"):
         raise ValueError("name (A-Z, 0-9, _.-) and repository required")
     jid = uuid.uuid4().hex[:12]
-    write("INSERT INTO jobs (id,name,repo,ref,file,created,folder,tags,workspace,poll,labels,max_parallel) "
-          "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+    write("INSERT INTO jobs (id,name,repo,ref,file,created,folder,tags,workspace,poll,labels,max_parallel,params) "
+          "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
           (jid, name, str(b["repo"])[:500], str(b.get("ref") or "main")[:100], str(b.get("file") or "pipeline.py")[:200],
            time.time(), clean_folder(b.get("folder")), json.dumps(clean_tags(b.get("tags"))), clean_ws(b.get("workspace")),
-           _flag(b.get("poll")), json.dumps(clean_tags(b.get("labels"))), _limit(b.get("max_parallel"))))
+           _flag(b.get("poll")), json.dumps(clean_tags(b.get("labels"))), _limit(b.get("max_parallel")),
+           json.dumps(P.clean_defs(b.get("params")))))
     return created({"id": jid})
 
 
@@ -63,6 +64,24 @@ def run_job(req, jid):
     by = req.name if req.is_user else f"{req.name} (token)"
     meta = {"by": by, "ref": j["ref"]} | ({"params": params} if params else {})
     return created({"id": new_run(jid, j["name"], "ui" if req.is_user else "api", meta, j["workspace"] or "default")})
+
+
+@route("GET", JOB + "/params")
+def job_params(req, jid):
+    """Parameter definitions with the values their defaults would get now (for the Build form)."""
+    j = _job(jid)
+    defs = json.loads(j["params"] or "[]")
+    c = db()
+    number = c.execute("SELECT COALESCE(MAX(number),0)+1 FROM runs WHERE pipeline=?", (j["name"],)).fetchone()[0]
+    ctx = P.context(c, j["name"], j["ref"], number)
+    out = []
+    for d in defs:
+        try:
+            v = P.render(d["default"], ctx)
+        except ValueError:
+            v = ""
+        out.append(d | {"value": v})
+    return {"params": out, "next": number}
 
 
 @route("DELETE", JOB, by="user")
@@ -81,10 +100,12 @@ def update_job(req, jid):
     ws = clean_ws(b.get("workspace", j["workspace"]))
     labels = json.dumps(clean_tags(b.get("labels", json.loads(j["labels"] or "[]"))))
     limit = _limit(b.get("max_parallel", j["max_parallel"]))
-    write("UPDATE jobs SET folder=?, tags=?, repo=?, ref=?, file=?, workspace=?, poll=?, labels=?, max_parallel=? WHERE id=?",
+    defs = json.dumps(P.clean_defs(b["params"])) if "params" in b else j["params"]
+    write("UPDATE jobs SET folder=?, tags=?, repo=?, ref=?, file=?, workspace=?, poll=?, labels=?, max_parallel=?, params=? "
+          "WHERE id=?",
           (clean_folder(b.get("folder", j["folder"])), json.dumps(clean_tags(b.get("tags", json.loads(j["tags"] or "[]")))),
            repo[:500], str(b.get("ref") or j["ref"])[:100], str(b.get("file") or j["file"])[:200], ws,
-           _flag(b.get("poll", j["poll"])), labels, limit, jid))
+           _flag(b.get("poll", j["poll"])), labels, limit, defs, jid))
     write("UPDATE runs SET workspace=? WHERE job=?", (ws, jid))
 
 
