@@ -7,6 +7,9 @@
 #       host_volume "docker-sock"  { path = "/var/run/docker.sock" }              # root on the host!
 #       host_volume "conduit-work" { path = "/srv/conduit-work" }                 # workspaces, see below
 #   * Image conduit-agent:<image_tag> (sdk/Dockerfile) on the client or in image_registry.
+#   * Optional: step containers as Nomad jobs (-var steps_nomad=http://127.0.0.1:4646): Docker driver with
+#     volumes { enabled = true }, namespace "ci" and a token with acl/conduit-steps.policy.hcl stored as key
+#     steps_token next to token in nomad/jobs/conduit-agent.
 #   * Agent token in a Nomad Variable (only this job can read it):
 #       nomad alloc exec -task server <server alloc> python server.py token nomad-agent   (prints the token once)
 #       nomad var put nomad/jobs/conduit-agent token=<token>     (or -in=json from stdin, keeps it out of history)
@@ -41,6 +44,17 @@ variable "work_dir" {
 variable "parallel" {
   type    = number
   default = 2
+}
+
+variable "steps_nomad" {
+  type        = string
+  default     = ""                   # e.g. "http://127.0.0.1:4646": step containers become Nomad jobs; "" = docker run
+  description = "Nomad address for step jobs (token: key steps_token in nomad/jobs/conduit-agent)"
+}
+
+variable "steps_namespace" {
+  type    = string
+  default = "ci"
 }
 
 variable "args" {
@@ -112,7 +126,18 @@ job "conduit-agent" {
         EOT
       }
 
+      template {
+        destination = "local/steps.token"
+        perms       = "0400"
+        data        = <<-EOT
+          {{- with nomadVar "nomad/jobs/conduit-agent" }}{{ with .steps_token }}{{ . }}{{ end }}{{ end }}
+        EOT
+      }
+
       env {
+        CONDUIT_STEPS_NOMAD            = var.steps_nomad
+        CONDUIT_STEPS_NOMAD_NAMESPACE  = var.steps_namespace
+        CONDUIT_STEPS_NOMAD_TOKEN_FILE = "${NOMAD_TASK_DIR}/steps.token"
         CONDUIT_TOKEN_FILE = "${NOMAD_TASK_DIR}/agent.token"
         TMPDIR             = var.work_dir
       }

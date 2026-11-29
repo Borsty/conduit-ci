@@ -164,6 +164,33 @@ The token is rendered to the task's `local/` directory, not `secrets/`: when Nom
 `secrets/` is a tmpfs the host's Docker daemon cannot see, and the agent would start without a token. The image is
 `sdk/Dockerfile`; `--nomad` (on by default, `-var 'args=[]'` turns it off) reports the clusters' state.
 
+#### Step containers as Nomad jobs (optional)
+
+With `-var steps_nomad=http://127.0.0.1:4646` the agent starts every step container and every `ctx.service` as a
+Nomad batch job `ci-<run>-<n>` (namespace `ci`, meta `conduit_pipeline`, `conduit_run`, `conduit_host`), so builds
+show up in the Nomad UI with their CPU and memory. Nomad only starts and stops the containers; commands still go in
+with `docker exec`, so the agent must share the Docker daemon with that Nomad client. Off (the default), steps use
+`docker run` as before. Setup:
+
+```sh
+# client config: plugin "docker" { config { volumes { enabled = true } } }   (workspace bind mount)
+nomad namespace apply -description "Conduit build steps" ci
+nomad acl policy apply conduit-steps deploy/nomad/acl/conduit-steps.policy.hcl
+nomad acl token create -name conduit-steps -policy conduit-steps   # SecretID → key steps_token:
+nomad var put -force nomad/jobs/conduit-agent token=<agent token> steps_token=<SecretID>
+```
+
+| Agent variable | Default | |
+|---|---|---|
+| `CONDUIT_STEPS_NOMAD` | empty (off) | Nomad address as the agent sees it |
+| `CONDUIT_STEPS_NOMAD_NAMESPACE` | `default` (`ci` in the job file) | |
+| `CONDUIT_STEPS_NOMAD_TOKEN` / `_TOKEN_FILE` | | token with `conduit-steps.policy.hcl` |
+| `CONDUIT_STEPS_CPU` / `CONDUIT_STEPS_MEMORY` | 500 MHz / 2048 MB | reservation per container; memory is a hard limit |
+
+The environment of a service (it can hold secrets) is stored in a Nomad Variable of its job and rendered with
+`env = true`; it is not in the job spec and is deleted with the job. A container that dies fails the step (no
+restarts, no rescheduling). At start the agent purges `ci-*` jobs its host left behind.
+
 ### Self-update from Git
 
 [`deploy/conduit.pipeline.py`](../deploy/conduit.pipeline.py) lets Conduit deploy itself. Create a job with the

@@ -95,6 +95,10 @@ def main(argv=None):
         if not client:
             sys.exit("no server/token (conduit login or CONDUIT_SERVER/CONDUIT_TOKEN)")
         print(f"[conduit] agent waiting for jobs from {client.server}")
+        from . import nomad_steps
+        if nomad_steps.enabled():
+            print(f"[conduit] step containers as Nomad jobs on {nomad_steps.ADDR} (namespace {nomad_steps.NAMESPACE})")
+            nomad_steps.sweep()
         if a.nomad:
             from . import nomad_watch
             nomad_watch.start(client, a.nomad)

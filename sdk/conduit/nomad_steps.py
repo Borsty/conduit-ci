@@ -1,0 +1,127 @@
+"""Step containers and services as Nomad batch jobs, so they show up (with CPU/memory) in Nomad.
+
+Turned on with ``CONDUIT_STEPS_NOMAD=http://nomad:4646`` on the agent (token: ``CONDUIT_STEPS_NOMAD_TOKEN`` or
+``CONDUIT_STEPS_NOMAD_TOKEN_FILE``). Nomad starts the container; the agent then talks to it with ``docker exec``
+exactly as before, so the agent and the Nomad client must share one Docker daemon (and the Docker driver needs
+``volumes { enabled = true }`` for the workspace bind mount). One job per container: ``ci-<run>-<n>``, meta
+``conduit_run``, ``conduit_pipeline``, ``conduit_host``. Environment of services goes into a Nomad Variable of the
+job (rendered with ``env = true``), never into the job spec.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+ADDR = os.environ.get("CONDUIT_STEPS_NOMAD", "").rstrip("/")
+NAMESPACE = os.environ.get("CONDUIT_STEPS_NOMAD_NAMESPACE", "default")
+CPU = int(os.environ.get("CONDUIT_STEPS_CPU", 500))          # MHz, what Nomad reserves (not a hard limit)
+MEMORY = int(os.environ.get("CONDUIT_STEPS_MEMORY", 2048))   # MB, hard limit of the container
+START_TIMEOUT = 600                                            # pulling a big image can take a while
+HOST = os.uname().nodename
+
+
+def enabled() -> bool:
+    return bool(ADDR)
+
+
+def _token() -> str:
+    t = os.environ.get("CONDUIT_STEPS_NOMAD_TOKEN", "")
+    f = os.environ.get("CONDUIT_STEPS_NOMAD_TOKEN_FILE", "")
+    return t or (Path(f).read_text().strip() if f and Path(f).exists() else "")
+
+
+def _api(method, path, body=None, **q):
+    q = {"namespace": NAMESPACE, **q}
+    req = urllib.request.Request(f"{ADDR}{path}?{urllib.parse.urlencode(q)}", method=method,
+                                 data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"X-Nomad-Token": _token(), "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            raw = r.read()
+            return json.loads(raw) if raw else None
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"Nomad {method} {path}: HTTP {e.code} {e.read().decode(errors='replace').strip()[:300]}")
+
+
+def _env_template(job_id):
+    path = f"nomad/jobs/{job_id}"
+    return {"DestPath": "secrets/env", "Envvars": True, "ChangeMode": "noop", "EmbeddedTmpl": (
+        '{{- with nomadVar "' + path + '" }}{{ range $k, $v := . }}\n{{ $k }}={{ $v | toJSON }}{{ end }}{{ end }}\n')}
+
+
+def start(run, job_id: str, image: str, *, args=None, entrypoint=None, mounts=(), aliases=(), env=None,
+          kind="step") -> str:
+    """Submits the job, waits until its container runs and returns the Docker container ID."""
+    if env:
+        _api("PUT", f"/v1/var/nomad/jobs/{job_id}", {"Namespace": NAMESPACE, "Path": f"nomad/jobs/{job_id}",
+                                                     "Items": {k: str(v) for k, v in env.items()}})
+    config = {"image": image, "network_mode": run.network(), "labels": [{"conduit.run": run.tag, "conduit.job": job_id}],   # JSON block: list of maps
+              "mount": [dict(m) for m in mounts]}
+    if aliases:
+        config["network_aliases"] = list(aliases)
+    if entrypoint:
+        config["entrypoint"] = list(entrypoint)
+    if args:
+        config["args"] = [str(a) for a in args]
+    task = {"Name": kind, "Driver": "docker", "Config": config, "KillTimeout": 5_000_000_000,
+            "Resources": {"CPU": CPU, "MemoryMB": MEMORY}, "Templates": [_env_template(job_id)] if env else []}
+    job = {"ID": job_id, "Name": job_id, "Type": "batch", "Namespace": NAMESPACE, "Datacenters": ["*"],
+           "Meta": {"conduit_run": run.server_run or "", "conduit_pipeline": run.pipeline.name,
+                    "conduit_host": HOST, "conduit_kind": kind, "conduit_image": image},
+           "TaskGroups": [{"Name": kind, "Count": 1, "Tasks": [task],
+                           "RestartPolicy": {"Attempts": 0, "Mode": "fail"},
+                           "ReschedulePolicy": {"Attempts": 0, "Unlimited": False}}]}
+    _api("PUT", "/v1/jobs", {"Job": job})
+    deadline = time.time() + START_TIMEOUT
+    while True:
+        allocs = _api("GET", f"/v1/job/{job_id}/allocations") or []
+        a = allocs[0] if allocs else None
+        if a and a["ClientStatus"] in ("failed", "complete", "lost"):
+            stop(job_id)
+            raise RuntimeError(f"Nomad job {job_id}: {a['ClientStatus']}: {_why(a)}")
+        if a and a["ClientStatus"] == "running":
+            cid = subprocess.run(["docker", "ps", "-q", "--filter", f"label=conduit.job={job_id}"],
+                                 capture_output=True, text=True).stdout.split()
+            if cid:
+                return cid[0]
+        if time.time() > deadline:
+            why = _why(a) if a else "not placed (no capacity? check `nomad job status`)"
+            stop(job_id)
+            raise RuntimeError(f"Nomad job {job_id} not running after {START_TIMEOUT}s: {why}")
+        time.sleep(1)
+
+
+def _why(alloc) -> str:
+    events = [e for t in (alloc.get("TaskStates") or {}).values() for e in t.get("Events") or []]
+    return "; ".join(e.get("DisplayMessage") or e.get("Type", "") for e in events[-3:]) or alloc["ClientStatus"]
+
+
+def stop(job_id: str):
+    for path in (f"/v1/job/{job_id}", f"/v1/var/nomad/jobs/{job_id}"):
+        try:
+            _api("DELETE", path, **({"purge": "true"} if "/job/" in path else {}))
+        except Exception:
+            pass   # already gone; the variable only exists for services with env
+
+
+def sweep():
+    """At agent start: purge jobs this host left behind (agent killed mid-run)."""
+    try:
+        jobs = _api("GET", "/v1/jobs", prefix="ci-") or []
+    except Exception as e:
+        print(f"[conduit] Nomad steps: {e}", flush=True)
+        return
+    n = 0
+    for j in jobs:
+        full = _api("GET", f"/v1/job/{j['ID']}") or {}
+        if (full.get("Meta") or {}).get("conduit_host") == HOST:
+            stop(j["ID"])
+            n += 1
+    if n:
+        print(f"[conduit] Nomad steps: removed {n} leftover job(s)", flush=True)

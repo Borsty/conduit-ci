@@ -20,6 +20,7 @@ import uuid
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
+from . import nomad_steps
 from .client import Client
 from .pipeline import Pipeline, StepFailed
 
@@ -410,7 +411,16 @@ class Run:
 
     def _container(self, image):
         if image not in self.containers:
-            self.reporter.emit("log", step="docker", text=f"starting {image}")
+            self.reporter.emit("log", step="docker", text=f"starting {image}" + (" (Nomad)" if nomad_steps.enabled() else ""))
+            if nomad_steps.enabled():
+                mounts = [{"type": "bind", "source": self.workspace, "target": "/workspace"}]
+                mounts += [{"type": "volume", "source": f"conduit-cache-{n}", "target": p} for n, p in self.pipeline.caches.items()]
+                try:
+                    self.containers[image] = nomad_steps.start(self, self._nomad_id(), image, entrypoint=["sh"],
+                                                               args=["-c", "sleep infinity"], mounts=mounts)
+                except RuntimeError as e:
+                    raise StepFailed(str(e))
+                return self.containers[image]
             argv = ["docker", "run", "-d", "--rm", "--label", "conduit.run=" + self.tag, "--network", self.network(),
                     "-v", f"{self.workspace}:/workspace"]
             for name, path in self.pipeline.caches.items():
@@ -428,6 +438,8 @@ class Run:
         if name in self.services:
             raise StepFailed(f"service {name!r} is already running")
         host_mode = self.no_docker
+        if nomad_steps.enabled() and not host_mode:
+            return self._nomad_service(ctx, name, image, env, port, wait_http, wait_log, timeout, args)
         argv = ["docker", "run", "-d", "--rm", "--label", "conduit.run=" + self.tag, "--name", f"{self.tag}-{name}"]
         argv += ["-p", f"127.0.0.1:{port}:{port}"] if host_mode and port else ["--network", self.network(), "--network-alias", name]
         for k in env:
@@ -437,8 +449,27 @@ class Run:
         out = subprocess.run(argv, capture_output=True, text=True, env={**os.environ, **{k: str(v) for k, v in env.items()}})
         if out.returncode:
             raise StepFailed(f"Service {name}: {out.stderr.strip()}")
-        cid = out.stdout.strip()
-        self.services[name] = cid
+        self.services[name] = out.stdout.strip()
+        return self._wait_service(ctx, name, image, port, wait_http, wait_log, timeout, host_mode)
+
+    def _nomad_id(self) -> str:
+        with self.lock:
+            self._nomad_n = getattr(self, "_nomad_n", 0) + 1
+            self.nomad_jobs = getattr(self, "nomad_jobs", [])
+            self.nomad_jobs.append(f"ci-{self.tag[8:]}-{self._nomad_n}")
+            return self.nomad_jobs[-1]
+
+    def _nomad_service(self, ctx, name, image, env, port, wait_http, wait_log, timeout, args):
+        self.reporter.emit("log", step=ctx.step, text=f"⚙ Service {name} ← {image} (Nomad)", cmd=True)
+        try:
+            self.services[name] = nomad_steps.start(self, self._nomad_id(), image, args=args, aliases=[name],
+                                                    env=env, kind="service")
+        except RuntimeError as e:
+            raise StepFailed(f"Service {name}: {e}")
+        return self._wait_service(ctx, name, image, port, wait_http, wait_log, timeout, False)
+
+    def _wait_service(self, ctx, name, image, port, wait_http, wait_log, timeout, host_mode):
+        cid = self.services[name]
         base = f"http://{'localhost' if host_mode else name}:{port}" if port else name
         deadline = time.time() + timeout
         while wait_http or wait_log:
@@ -502,6 +533,8 @@ class Run:
             if logs:
                 for line in logs.splitlines():
                     self.reporter.emit("log", step=f"svc:{name}", text=line)
+        for job_id in getattr(self, "nomad_jobs", []):
+            nomad_steps.stop(job_id)
         for cid in [*self.services.values(), *self.containers.values()]:
             subprocess.run(["docker", "rm", "-f", cid], capture_output=True)
         if getattr(self, "_net", None):
