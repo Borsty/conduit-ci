@@ -67,6 +67,7 @@ function shell(active, inner) {
   $app.innerHTML = `<div class="shell"><aside class="side"><div class="brand"><img src="favicon.svg" alt=""><span class="bt">Conduit CI</span></div>
     <select id="wssel" class="wssel" aria-label="Workspace"><option value="">All workspaces</option>${WSLIST.map(w => `<option value="${esc(w.name)}" ${w.name === WS ? 'selected' : ''}>${esc(w.title || w.name)}</option>`).join('')}</select>
     <nav class="nav">${nav.map(([h, t, d]) => `<a href="${h}" class="${active === h ? 'on' : ''}${h === '#/docs' ? ' nophone' : ''}">${ic(d)}<span class="l">${t}</span><span class="s">${SHORT[h] || t}</span></a>`).join('')}<a href="monitor.html${WS ? '#ws=' + encodeURIComponent(WS) : ''}" target="_blank" rel="noopener">${ic('M3 5h18v12H3zM8 21h8M12 17v4M7 13l3-3 2 2 4-4')}<span class="l">Build-Monitor ↗</span><span class="s">Monitor</span></a></nav>
+    <div id="activity" class="act">${actHtml()}</div>
     <div class="foot"><span title="Role ${esc(ROLE)}">${esc(me)} <span class="sub">· ${esc(ROLE)}</span></span>${me.startsWith('sso:') ? '' : '<button class="btn sm ghost" data-act="mypw">Password</button>'}<button class="btn sm ghost" data-act="logout">Sign out</button></div></aside>
     <main id="main">${inner}</main></div>`;
   document.getElementById('wssel').addEventListener('change', e => { WS = e.target.value; localStorage.setItem('conduit.ws', WS); route(); });
@@ -276,18 +277,48 @@ function editWs(w) {
 async function viewRuns() {
   shell('#/runs', '<div class="head"><h1>Runs</h1></div><div class="empty">loading …</div>');
   const runs = await api('/runs?limit=100' + wsq('&'));
-  document.getElementById('main').innerHTML = `<div class="head"><h1>Runs</h1><span class="sub">the last ${runs.length}</span><span style="flex:1"></span>
+  document.getElementById('main').innerHTML = `<div class="head"><h1>Runs</h1><span class="sub" id="runcount">the last ${runs.length} · live</span><span style="flex:1"></span>
     <form id="logsearch" class="row" style="gap:6px"><input name="q" minlength="3" maxlength="200" placeholder="Search logs (last 500 runs)" value="${esc(LOGQ)}" style="width:280px"><button class="btn">Search</button></form></div>
-    <div id="loghits"></div>
-    <div class="card" style="padding:4px 8px">${runs.length ? `<table class="runs"><thead><tr><th>Status</th><th>Pipeline</th><th>Source</th><th>Commit</th><th>Duration</th><th>Started</th></tr></thead><tbody>
-    ${runs.map(r => `<tr class="click" data-go="#/runs/${r.id}"><td>${st(r.status)}</td><td><b>${esc(r.pipeline)}</b> <span class="sub">#${r.number}</span></td>
-      <td>${esc(r.source)}${r.meta.route ? ` · <b>${esc(ROUTE[r.meta.route] || r.meta.route)}</b>` : ''}${r.agent ? ` · <span class="sub">${esc(r.agent)}</span>` : r.meta.host ? ` · <span class="sub">${esc(r.meta.host)}</span>` : ''}</td>
-      <td class="mono">${esc(r.meta.commit || '')} <span class="sub">${esc((r.meta.message || '').slice(0, 50))}</span></td>
-      <td class="nw">${r.finished && r.started ? dur(r.finished - r.started) : '–'}</td><td class="nw">${ago(r.created)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No runs yet.</div>'}</div>`;
+    <div id="loghits"></div><div class="card" style="padding:4px 8px" id="runlist"></div>`;
+  drawRunList(runs);
   const f = document.getElementById('logsearch');
   f.addEventListener('submit', e => { e.preventDefault(); LOGQ = f.q.value.trim(); searchLogs(); });
   if (LOGQ) searchLogs();
 }
+function drawRunList(runs) {
+  const box = document.getElementById('runlist'); if (!box) return;
+  document.getElementById('runcount').textContent = `the last ${runs.length} · live`;
+  box.innerHTML = runs.length ? `<table class="runs"><thead><tr><th>Status</th><th>Pipeline</th><th>Source</th><th>Commit</th><th>Duration</th><th>Started</th></tr></thead><tbody>
+    ${runs.map(r => `<tr class="click" data-go="#/runs/${r.id}"><td>${st(r.status)}</td><td><b>${esc(r.pipeline)}</b> <span class="sub">#${r.number}</span></td>
+      <td>${esc(r.source)}${r.meta.route ? ` · <b>${esc(ROUTE[r.meta.route] || r.meta.route)}</b>` : ''}${r.agent ? ` · <span class="sub">${esc(r.agent)}</span>` : r.meta.host ? ` · <span class="sub">${esc(r.meta.host)}</span>` : ''}</td>
+      <td class="mono">${esc(r.meta.commit || '')} <span class="sub">${esc((r.meta.message || '').slice(0, 50))}</span></td>
+      <td class="nw">${r.finished && r.started ? dur(r.finished - r.started) : r.started && ACTIVE.includes(r.status) ? dur(Date.now() / 1000 - r.started) + '…' : '–'}</td><td class="nw">${ago(r.created)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No runs yet.</div>';
+}
+// ---------- Activity: running and queued runs in the sidebar, live Runs list (polled, paused in background tabs) ----------
+const ACTIVE = ['running', 'starting', 'waiting', 'queued'];
+const ACT = { runs: [], sig: '', busy: false };
+function actHtml() {
+  const a = ACT.runs.filter(r => ACTIVE.includes(r.status));
+  if (!a.length) return '<div class="sub">Idle</div>';
+  const q = a.filter(r => r.status === 'queued').length, run = a.length - q;
+  return `<div class="sub">${run} running${q ? ` · ${q} queued` : ''}</div>` + a.slice(0, 6).map(r =>
+    `<a href="#/runs/${r.id}" title="${esc(ST[r.status] || r.status)}"><i class="dot ${esc(r.status)}"></i><span>${esc(r.pipeline)}</span><span class="sub">#${r.number}</span></a>`).join('') +
+    (a.length > 6 ? `<a href="#/runs" class="sub">+${a.length - 6} more</a>` : '');
+}
+async function activity() {
+  if (!me || ACT.busy || document.hidden) return;
+  ACT.busy = true;
+  try {
+    const runs = await api('/runs?limit=100' + wsq('&'));
+    const sig = JSON.stringify(runs.map(r => [r.id, r.status, r.finished]));
+    ACT.runs = runs;
+    const box = document.getElementById('activity'); if (box) box.innerHTML = actHtml();
+    if (location.hash === '#/runs') { if (sig !== ACT.sig) drawRunList(runs); else if (runs.some(r => ACTIVE.includes(r.status))) drawRunList(runs); }
+    ACT.sig = sig;
+  } catch { /* offline or logged out: next tick */ } finally { ACT.busy = false; }
+}
+setInterval(activity, 3000);
+document.addEventListener('visibilitychange', activity);
 let LOGQ = '';
 async function searchLogs() {
   const box = document.getElementById('loghits');
@@ -679,7 +710,7 @@ async function route() {
 async function boot() {
   try { const w = await api('/whoami'); me = w.name; ROLE = w.role; } catch { return; }
   await loadWs();
-  route();
+  route(); activity();
 }
 window.addEventListener('hashchange', route);
 boot();
