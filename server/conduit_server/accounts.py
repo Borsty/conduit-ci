@@ -147,21 +147,29 @@ def clean_scope(v) -> str:
     return ",".join(globs)[:500]
 
 
-def new_token(name: str, scope: str = "*") -> str:
+def clean_trigger(v) -> str:
+    """Pipelines a token may start: comma-separated job name globs (``app-*,release``), ``*`` = all, ``-`` = none."""
+    globs = [g.strip() for g in str(v if v is not None else "-").split(",") if g.strip()]
+    if not globs or not all(re.fullmatch(r"[A-Za-z0-9_.*?-]{1,64}", g) for g in globs):
+        raise ValueError("trigger: comma-separated pipeline names or globs like app-*, * for all, - for none")
+    return ",".join(globs)[:500]
+
+
+def new_token(name: str, scope: str = "*", trigger: str = "-") -> str:
     t = "conduit_" + secrets.token_urlsafe(32)
-    write("INSERT INTO tokens (hash,name,created,last_used,secrets) VALUES (?,?,?,NULL,?)",
-          (token_hash(t), name, time.time(), clean_scope(scope)))
+    write("INSERT INTO tokens (hash,name,created,last_used,secrets,trigger) VALUES (?,?,?,NULL,?,?)",
+          (token_hash(t), name, time.time(), clean_scope(scope), clean_trigger(trigger)))
     return t
 
 
-def token_info(raw: str) -> tuple[str, str] | None:
-    """(name, secret scope) of an API token, or None."""
+def token_info(raw: str) -> tuple[str, str, str] | None:
+    """(name, secret scope, trigger scope) of an API token, or None."""
     h = token_hash(raw)
-    r = one("SELECT name, secrets FROM tokens WHERE hash=?", (h,))
+    r = one("SELECT name, secrets, trigger FROM tokens WHERE hash=?", (h,))
     if not r:
         return None
     write("UPDATE tokens SET last_used=? WHERE hash=?", (time.time(), h))
-    return r["name"], r["secrets"] or "*"
+    return r["name"], r["secrets"] or "*", r["trigger"] or "-"
 
 
 def token_name(raw: str) -> str | None:

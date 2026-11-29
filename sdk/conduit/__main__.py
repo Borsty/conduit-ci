@@ -46,6 +46,11 @@ def main(argv=None):
                     help="labels of this agent (e.g. docker,arm64); it only takes jobs whose labels it all has")
     ag.add_argument("--idle", type=float, metavar="SEC", help="exit when no run arrived for SEC seconds")
 
+    tr = sub.add_parser("trigger", help="start a pipeline on the server (token needs it in its trigger scope)")
+    tr.add_argument("pipeline"), tr.add_argument("--server"), tr.add_argument("--token")
+    tr.add_argument("-p", "--param", action="append", default=[], metavar="K=V", help="parameter (repeatable)")
+    tr.add_argument("--wait", action="store_true", help="wait for the result; exit code 0 only on success")
+
     pv = sub.add_parser("provision", help="start agents on demand (Docker, EC2 or a custom provider)")
     pv.add_argument("--server"), pv.add_argument("--token")
     pv.add_argument("--provider", required=True, help="docker, ec2, nomad or module:Class")
@@ -80,6 +85,9 @@ def main(argv=None):
         if run.server_run:
             print(f"[conduit] Run {run.server_run} → {client.server}/#/runs/{run.server_run}")
         return 0 if run.execute() else 1
+
+    if a.cmd == "trigger":
+        return trigger(a)
 
     if a.cmd == "provision":
         from . import provision
@@ -214,6 +222,36 @@ def run_job(client, job, no_docker):
     finally:
         beat.set()
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+
+
+def trigger(a) -> int:
+    import time
+    client = Client.from_env(a.server, a.token)
+    if not client:
+        sys.exit("no server/token (conduit login or CONDUIT_SERVER/CONDUIT_TOKEN)")
+    bad = [p for p in a.param if "=" not in p]
+    if bad:
+        sys.exit(f"parameters must be K=V: {', '.join(bad)}")
+    job = next((j for j in client.get("/api/jobs") if j["name"] == a.pipeline), None)
+    if not job:
+        sys.exit(f"no pipeline {a.pipeline!r}")
+    try:
+        rid = client.post(f"/api/jobs/{job['id']}/trigger", {"params": dict(p.split("=", 1) for p in a.param)})["id"]
+    except RuntimeError as e:
+        sys.exit(str(e))
+    print(f"{a.pipeline}: {client.server}/#/runs/{rid}", flush=True)
+    if not a.wait:
+        return 0
+    status = None
+    while status not in ("success", "failed", "cancelled"):
+        time.sleep(3)
+        r = client.get(f"/api/runs/{rid}")
+        if r["status"] != status:
+            status = r["status"]
+            print(f"{a.pipeline} #{r.get('number')}: {status}", flush=True)
+    return 0 if status == "success" else 1
 
 
 if __name__ == "__main__":

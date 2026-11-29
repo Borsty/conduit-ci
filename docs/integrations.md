@@ -40,14 +40,26 @@ YAML/env are never editable in the UI).
 
 ## API tokens
 
-Create tokens under **Agents & Tokens** in the UI or with `server.py token <name> [scope]`. Only the SHA-256 hash is
-stored. Send them as `Authorization: Bearer conduit_…`. A token can claim runs, report events, trigger pipelines and
-use the MCP endpoint.
+Create tokens under **Agents & Tokens** in the UI or with `server.py token <name> [scope] [trigger]`. Only the
+SHA-256 hash is stored. Send them as `Authorization: Bearer conduit_…`. A token can claim runs, report events, read
+runs and logs and use the MCP endpoint; it starts pipelines only within its trigger scope (below).
 
 Which **secrets** it may read is its scope: comma-separated names or globs (`NOMAD_*,DOCKER_TOKEN`), `*` for all
 (default, also for tokens created before scopes existed) or `-` for none. The scope applies to the secret's name,
 global and workspace secrets alike. A refused read answers 403. Give agents of different teams their own token
 with only their secrets; a laptop token for `--report` usually needs none.
+
+Which **pipelines it may start** is its trigger scope: comma-separated pipeline names or globs (`app-*,release`),
+`*` for all, `-` for none (default, also for tokens created before this existed). It applies to
+`POST /api/jobs/<id>/trigger`, `python -m conduit trigger` and the MCP tool `trigger_pipeline`; outside it they
+answer 403 (MCP: a tool error). Runs started by a token show `<token> (token)` as their starter, source `api`.
+Re-runs and approvals stay with signed-in users.
+
+```sh
+python -m conduit trigger release -p version=1.4.0 --wait   # exit code 0 only if the run succeeded
+curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"params": {"version": "1.4.0"}}' https://ci.example.com/api/jobs/<job id>/trigger
+```
 
 Every secret read by a token (allowed or denied, with run and workspace), every secret set/delete, token
 create/delete and user create/role/password/delete is written to the **audit log** (Admin page, `GET /api/audit`,
@@ -125,7 +137,8 @@ claude mcp add --transport http conduit https://ci.example.com/mcp \
 ```
 
 Tools: `list_workspaces`, `list_pipelines`, `list_runs`, `get_run`, `get_run_log`, `list_deployments`,
-`list_secrets` (names only), `trigger_pipeline`, `cancel_run` (queued runs only).
+`list_secrets` (names only), `trigger_pipeline` (only within the token's trigger scope), `cancel_run` (queued runs
+only).
 
 Deliberately missing: reading secret values, granting approvals, creating or deleting anything.
 Requests with a foreign `Origin` header are rejected.

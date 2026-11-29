@@ -11,6 +11,7 @@ import re
 from urllib.parse import urlparse
 
 from . import views
+from .accounts import scope_allows
 from .inputs import clean_params, clean_ws
 from .runs import cancel, new_run
 from .settings import BASE
@@ -71,18 +72,18 @@ class Mcp:
             msg = json.loads(req.handler.rfile.read(n) or b"null")
         except (ValueError, json.JSONDecodeError):
             return Reply(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "not JSON"}})
-        out = self.handle(msg, who)
+        out = self.handle(msg, who, req.trigger)
         return Reply(202) if out is None else Reply(200, out)
 
     # ---------- JSON-RPC ----------
-    def handle(self, msg, who: str):
+    def handle(self, msg, who: str, trigger: str = "-"):
         """One message or a batch; returns the response (None for notifications only)."""
         if isinstance(msg, list):
-            out = [r for r in (self._one(m, who) for m in msg) if r is not None]
+            out = [r for r in (self._one(m, who, trigger) for m in msg) if r is not None]
             return out or None
-        return self._one(msg, who)
+        return self._one(msg, who, trigger)
 
-    def _one(self, m, who):
+    def _one(self, m, who, trigger="-"):
         if not isinstance(m, dict) or m.get("jsonrpc") != "2.0" or "method" not in m:
             return self._err(m.get("id") if isinstance(m, dict) else None, -32600, "invalid request")
         mid, method, params = m.get("id"), m["method"], m.get("params") or {}
@@ -111,7 +112,7 @@ class Mcp:
                 if not fn or name not in {t[0] for t in TOOLS}:
                     return self._err(mid, -32602, f"unknown tool {name!r}")
                 try:
-                    res = fn(args, who)
+                    res = fn(args, who, trigger) if name == "trigger_pipeline" else fn(args, who)
                 except (ValueError, KeyError) as e:
                     return self._ok(mid, {"content": [{"type": "text", "text": f"error: {e}"}], "isError": True})
                 return self._ok(mid, {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False, default=str)}],
@@ -226,10 +227,13 @@ class Mcp:
             out.append({"name": n, "scope": scope or "global", "updated": s["updated"], "updated_by": s["updated_by"]})
         return {"secrets": out, "note": "Values are never readable through MCP."}
 
-    def t_trigger_pipeline(self, a, who):
+    def t_trigger_pipeline(self, a, who, trigger="-"):
         j = db().execute("SELECT * FROM jobs WHERE name=?", (str(a.get("pipeline", "")),)).fetchone()
         if not j:
             raise KeyError(f"Pipeline {a.get('pipeline')!r} does not exist (list_pipelines)")
+        if not scope_allows(trigger, j["name"]):
+            raise ValueError(f"this token may not start {j['name']!r} (trigger scope {trigger}; "
+                             "an admin sets it on the page Agents & Tokens)")
         params = clean_params(a.get("params"))
         meta = {"by": f"{who} (MCP)", "ref": j["ref"]} | ({"params": params} if params else {})
         rid = new_run(j["id"], j["name"], "mcp", meta, j["workspace"] or "default")

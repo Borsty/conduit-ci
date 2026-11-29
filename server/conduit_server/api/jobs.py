@@ -3,7 +3,7 @@ import json
 import time
 import uuid
 
-from .. import scm, views
+from .. import accounts, scm, views
 from ..inputs import clean_folder, clean_params, clean_tags, clean_ws
 from ..runs import new_run
 from ..settings import NAME_RE
@@ -54,12 +54,15 @@ def create_job(req):
     return created({"id": jid})
 
 
-@route("POST", JOB + "/trigger", by="user")
+@route("POST", JOB + "/trigger")   # users; tokens only for the pipelines in their trigger scope
 def run_job(req, jid):
     j = _job(jid)
+    if req.kind == "token" and not accounts.scope_allows(req.trigger, j["name"]):
+        return Reply(403, {"error": f"token may not start {j['name']!r} (trigger scope: {req.trigger})"})
     params = clean_params(req.body().get("params"))
-    meta = {"by": req.name, "ref": j["ref"]} | ({"params": params} if params else {})
-    return created({"id": new_run(jid, j["name"], "ui", meta, j["workspace"] or "default")})
+    by = req.name if req.is_user else f"{req.name} (token)"
+    meta = {"by": by, "ref": j["ref"]} | ({"params": params} if params else {})
+    return created({"id": new_run(jid, j["name"], "ui" if req.is_user else "api", meta, j["workspace"] or "default")})
 
 
 @route("DELETE", JOB, by="user")

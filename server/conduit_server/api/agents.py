@@ -35,7 +35,8 @@ def stream(req):
 
 @route("GET", "/agents")
 def list_agents(req):
-    return rows("SELECT name, created, last_used, COALESCE(secrets,'*') AS secrets FROM tokens ORDER BY name")
+    return rows("SELECT name, created, last_used, COALESCE(secrets,'*') AS secrets, COALESCE(trigger,'-') AS trigger "
+                "FROM tokens ORDER BY name")
 
 
 @route("POST", "/tokens", role="admin", by="user")
@@ -43,9 +44,10 @@ def create_token(req):
     b = req.body()
     name = accounts.require_name(str(b.get("name", "")).strip())
     scope = accounts.clean_scope(b.get("secrets"))
-    token = accounts.new_token(name, scope)
-    audit.log(req.name, "token.create", name, f"secrets={scope}")
-    return created({"name": name, "token": token, "secrets": scope})
+    trigger = accounts.clean_trigger(b.get("trigger"))
+    token = accounts.new_token(name, scope, trigger)
+    audit.log(req.name, "token.create", name, f"secrets={scope} trigger={trigger}")
+    return created({"name": name, "token": token, "secrets": scope, "trigger": trigger})
 
 
 @route("DELETE", "/tokens/(?P<name>[A-Za-z0-9_.-]{1,64})", role="admin", by="user")

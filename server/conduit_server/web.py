@@ -85,7 +85,7 @@ class Request:
     def __init__(self, handler: "Handler", method: str, path: str, query: dict):
         self.handler, self.method, self.path, self.q = handler, method, path, query
         self.headers = handler.headers
-        self.kind = self.name = self.role = self.scope = None   # set after authentication
+        self.kind = self.name = self.role = self.scope = self.trigger = None   # set after authentication
         self._body = self._raw = None
 
     def raw(self) -> bytes:
@@ -139,6 +139,7 @@ class Request:
         a = self.headers.get("Authorization", "")
         info = accounts.token_info(a[7:].strip()) if a.startswith("Bearer ") else None
         self.scope = info[1] if info else None
+        self.trigger = info[2] if info else None
         return info[0] if info else None
 
     def authenticate(self) -> bool:
