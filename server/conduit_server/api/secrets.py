@@ -41,7 +41,7 @@ def save_secret(req, ws, name):
     b = req.body()
     kind = b.get("type") or ""
     if kind not in vault.TYPES:
-        raise ValueError("type must be key, token, login or empty (text)")
+        raise ValueError("type must be key, token, login, file or empty (text)")
     if kind == "login":   # stored as username:password
         user, pw = str(b.get("username") or ""), str(b.get("password") or "")
         if not user or not pw or ":" in user:

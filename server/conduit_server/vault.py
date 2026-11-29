@@ -63,7 +63,7 @@ def decrypt(name: str, stored: str, aes=None) -> str:
     return (aes or master_key()).decrypt(raw[:12], raw[12:], name.encode()).decode()
 
 
-TYPES = ("", "key", "token", "login")   # text, SSH private key, access token, username:password
+TYPES = ("", "key", "token", "login", "file")   # text, SSH private key, access token, username:password, config file
 
 
 def store_secret(name: str, value: str, by: str, kind: str = ""):

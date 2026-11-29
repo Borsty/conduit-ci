@@ -126,6 +126,7 @@ Cycles and unknown dependencies are reported before anything runs.
 |---|---|
 | `ctx.sh(cmd, env=None, check=True, image=None)` | Run a shell command in the step's container. Returns the exit code; raises on failure if `check`. |
 | `ctx.log(text)` | Write a line to the step log. |
+| `ctx.secret_file(name)` | Writes a secret (e.g. type *Config file*: a Maven `settings.xml`, `.npmrc`, kubeconfig) to `.conduit-secrets/<name>` in the workspace and returns that relative path, valid in `ctx.sh` on the host and in containers: `ctx.sh(f"mvn -s {ctx.secret_file('MAVEN_SETTINGS')} deploy")`. Deleted when the run ends; its content is not masked line by line, so don't print it, and keep `.conduit-secrets/` out of anything you commit or archive. |
 | `ctx.login(name)` | A *Username / password* secret as `(user, password)`; the password is masked in the log. |
 | `ctx.secret(name)` | Secret value: `CONDUIT_SECRET_<NAME>` from the environment first, then the server. Masked as `•••` in all logs. |
 | `ctx.vars` | Dict shared between steps of the run. Parallel steps must not write the same key. JSON values are kept with each passed step (secrets masked, up to 64 KB) for a re-run from the failed step. |

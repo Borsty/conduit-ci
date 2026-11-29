@@ -11,6 +11,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import signal
 import urllib.parse
 import urllib.request
@@ -205,6 +206,9 @@ class UI:
         self._w(type="theme", accent=accent, title=title, tone="info")
 
 
+SECRET_DIR = ".conduit-secrets"   # ctx.secret_file(), removed at the end of a run
+
+
 class Context:
     def __init__(self, run, step):
         self.run, self.step_obj, self.step = run, step, step.name
@@ -225,6 +229,19 @@ class Context:
         v = self.run.secrets.get(name)
         self.reporter.masks.append(v)
         return v
+
+    def secret_file(self, name: str) -> str:
+        """A secret written to a file (mode 600) in the workspace, e.g. a Maven ``settings.xml``: returns its path
+        relative to the workspace (the working directory of ``ctx.sh`` on the host and in containers).
+        Deleted when the run ends. Its lines are not masked: do not print the file."""
+        v = self.run.secrets.get(name)
+        d = os.path.join(self.workspace, SECRET_DIR)
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        path = os.path.join(d, name)
+        with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+            f.write(v)
+        os.chmod(path, 0o644 if not self.run.no_docker else 0o600)   # steps may run as another user in containers
+        return f"{SECRET_DIR}/{name}"
 
     def login(self, name: str) -> tuple[str, str]:
         """A username/password secret (stored as ``user:password``) → (user, password); the password is masked."""
@@ -610,6 +627,7 @@ class Run:
         self.reporter.emit("log", step="conduit", text="▶ server reachable again: run resumed")
 
     def cleanup(self):
+        shutil.rmtree(os.path.join(self.workspace, SECRET_DIR), ignore_errors=True)
         self._signal_procs(signal.SIGKILL)   # host commands of aborted steps (stopped ones die too)
         for name, cid in self.services.items():   # service logs at the end, helps with red tests
             logs = self.service_logs(name, 60).strip()

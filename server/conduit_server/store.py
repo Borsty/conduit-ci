@@ -68,7 +68,7 @@ MIGRATIONS = [
     ("jobs", "max_parallel", "INTEGER"),         # runs of this job at once (NULL/0 = no limit)
     ("jobs", "git_secret", "TEXT DEFAULT ''"),
     ("jobs", "branches", "TEXT DEFAULT ''"),     # multibranch: regex of the branches to build (empty = only ref)
-    ("secrets", "type", "TEXT DEFAULT ''"),      # '' text, key (SSH private key), token, login (username:password)
+    ("secrets", "type", "TEXT DEFAULT ''"),      # '' text, key (SSH private key), token, login (username:password), file (config file)
     ("tokens", "secrets", "TEXT DEFAULT '*'"),
     ("tokens", "trigger", "TEXT DEFAULT '-'"),   # pipelines the token may start: comma-separated name globs, - = none
     ("runs", "attempt", "INTEGER DEFAULT 1"),
