@@ -856,7 +856,7 @@ async function boot() {
 window.addEventListener('hashchange', route);
 boot();
 
-// ---------- Progress panels from the log (docker build, Maven, Nomad, Apidog CLI) and ETA from recent step times ----------
+// ---------- Progress panels from the log (docker build, Maven, Nomad, Apidog CLI, Terraform) and ETA from recent step times ----------
 const RX = {
   bk: /^#(\d+) \[(?:([^\]\s]+) )?(\d+)\/(\d+)\] (.*)$/, bkDone: /^#(\d+) (DONE ([\d.]+)s|CACHED|ERROR.*)$/, legacy: /^Step (\d+)\/(\d+) : (.*)$/,
   mvnMod: /^\[INFO\] Building (.+?) (\S+)\s+\[(\d+)\/(\d+)\]$/, mvnGoal: /^\[INFO\] --- (.+?) @ (\S+) ---$/,
@@ -864,17 +864,22 @@ const RX = {
   mvnReactor: /^\[INFO\] (.+?) [. ]{2,}(SUCCESS|FAILURE|SKIPPED)(?: \[\s*([^\]]+)\])?$/, mvnEnd: /^\[(?:INFO|ERROR)\] BUILD (SUCCESS|FAILURE)/,
   adReq: /^\s*(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\S+)(?:\s+\[(\d{3}[^\]]*|errored)\])?/,
   adSum: /^\s*│?\s*(Iterations|Http Requests|Socket Requests|Assertions)\s*│\s*(\d+)\s*│\s*(\d+)\s*│/,
+  tfRes: /^\s*# (\S+) (?:will be|must be) (created|updated in-place|destroyed|replaced|read during apply)/, tfPlan: /^Plan: (\d+) to add, (\d+) to change, (\d+) to destroy/,
+  tfAct: /^(\S+): (Creating|Modifying|Destroying|Reading)\.\.\.(?: \[id=.*\])?$/, tfDone: /^(\S+): (Creation|Modifications|Destruction|Read) complete after (\S+)/,
+  tfStill: /^(\S+): Still \w+\.\.\. \[(?:id=[^,]*, )?(\S+) elapsed\]/, tfApplied: /^(?:Apply|Destroy) complete! Resources: (\d+) added, (\d+) changed, (\d+) destroyed/,
   nmd: /^\s*(?:==>\s*)?(?:\d{4}-\d\d-\d\dT[\d:.]+\S*:\s*)?(.*)$/, nmdTg: /^\s*(\S+)\s+(?:(true|false)\s+)?(\d+)\s+(\d+)\s+(\d+)\s+(\d+)(?:\s+(\S.*))?$/,
 };
 function parseActivity(lines) {   // lines: [{text, cmd}] of one step
   const out = [];
-  let dk = null, mv = null, nm = null, ad = null;
+  let dk = null, mv = null, nm = null, ad = null, tf = null;
   for (const { text, cmd, t: at } of lines) {
     const mark = o => { if (o) o.since = at; };
+    let m0;
     if (cmd) {
       if (/\bdocker (buildx )?build\b/.test(text)) out.push(dk = { t0: at, since: at, kind: 'docker', cmd: text, stages: {}, total: 0, legacy: 0, done: null });
       else if (/(^|[\s/])(mvnw?|mvn)\s/.test(text)) out.push(mv = { t0: at, since: at, kind: 'maven', cmd: text, modules: [], total: 0, goal: '', tests: null, result: null });
       else if (/\bapidog run\b/.test(text)) out.push(ad = { t0: at, since: at, kind: 'apidog', cmd: text, items: [], folder: '', iter: null, sum: {}, done: false });
+      else if ((m0 = /\bterraform\b(?:\s+-\S+)*\s+(plan|apply|destroy)\b/.exec(text))) out.push(tf = { t0: at, since: at, kind: 'terraform', cmd: text, mode: m0[1], res: {}, plan: null, applied: null, noChanges: false, err: null });
       else if (/\bnomad job (run|plan)\b/.test(text)) out.push(nm = { t0: at, since: at, kind: 'nomad', cmd: text, mode: /job plan/.test(text) ? 'plan' : 'run', phase: 'starting', allocs: 0, groups: {}, status: '', changes: [] });
       continue;
     }
@@ -905,6 +910,17 @@ function parseActivity(lines) {   // lines: [{text, cmd}] of one step
       else if (it && /^\s*\[errored\]/.test(t)) it.res = 'errored', it.code = 0;
       else if (it && /^\s*[✓√]\s/.test(t)) it.ok++;
       else if (it && (m = /^\s*\d+[.⠄]\s+(.+)$/.exec(t)) && it.fail.length < 10) it.fail.push(m[1].trim());
+    }
+    if (tf && !tf.applied) {   // -no-color text output of plan / apply
+      const t = text.replace(/\x1b\[[\d;]*m/g, '').trim(), R = a => tf.res[a] ??= { addr: a, act: '', st: 'plan' };
+      if ((m = RX.tfRes.exec(t))) R(m[1]).act = m[2].split(' ')[0];
+      else if ((m = RX.tfPlan.exec(t))) { tf.plan = { add: +m[1], change: +m[2], destroy: +m[3] }; mark(tf); }
+      else if (/^No changes\./.test(t)) { tf.noChanges = true; tf.plan = { add: 0, change: 0, destroy: 0 }; }
+      else if ((m = RX.tfAct.exec(t))) { Object.assign(R(m[1]), { st: 'run', act: R(m[1]).act || { Creating: 'created', Modifying: 'updated', Destroying: 'destroyed', Reading: 'read' }[m[2]] }); mark(tf); }
+      else if ((m = RX.tfStill.exec(t))) R(m[1]).took = m[2];
+      else if ((m = RX.tfDone.exec(t))) { Object.assign(R(m[1]), { st: 'ok', took: m[3] }); mark(tf); }
+      else if ((m = RX.tfApplied.exec(t))) tf.applied = { add: +m[1], change: +m[2], destroy: +m[3] };
+      else if (/^(│\s*)?Error: /.test(t) && !tf.err) tf.err = t.replace(/^│\s*/, '');
     }
     if (nm) {
       const t = RX.nmd.exec(text)[1];
@@ -963,6 +979,21 @@ function actPanel(step, a, running) {
       <div class="row" style="gap:6px;margin-top:4px">${a.done && req ? `<span class="st" style="--c:var(--ok)">${req.run - req.fail} requests ok</span>${req.fail ? `<span class="st" style="--c:var(--err)">${req.fail} request${req.fail === 1 ? '' : 's'} failed</span>` : ''}` : `<span class="st" style="--c:var(--ok)">${I.length - bad.length} ok</span>${bad.length ? `<span class="st" style="--c:var(--err)">${bad.length} failed</span>` : ''}`}<span class="st" style="--c:var(--dim)">${as ? `${as.run - as.fail}/${as.run}` : asr} assertions passed</span></div>
       ${running && !a.done && cur ? `<div class="sub">${cur.folder ? esc(cur.folder) + ' › ' : ''}${esc(cur.name)}${cur.method ? ` · <span class="mono">${esc(cur.method)} ${esc(cur.url.slice(0, 100))}</span>` : ''} · ${ago2(a.since)}</div>` : ''}
       ${I.length ? `<table class="acts">${I.slice(-15).map(i => { const st = i.fail.length || i.res === 'errored' || i.code >= 400 ? 'err' : i.res ? 'ok' : 'run'; return `<tr class="${st}"><td>${st === 'ok' ? '✓' : st === 'err' ? '✗' : '…'}</td><td class="mono">${esc(i.method || '')} <span style="font-family:inherit">${esc(i.name)}</span>${i.fail.map(f => `<div class="sub bad">${esc(f.slice(0, 160))}</div>`).join('')}</td><td class="sub">${esc((i.res || '').split(/[ ,]/)[0])}</td></tr>`; }).join('')}</table>${I.length > 15 ? `<div class="sub">… ${I.length - 15} earlier</div>` : ''}` : ''}</div>`;
+  }
+  if (a.kind === 'terraform') {
+    const R = Object.values(a.res).filter(r => r.act !== 'read'), p = a.plan, apply = a.mode !== 'plan';
+    const want = p ? p.add + p.change + p.destroy : R.length, done = R.filter(r => r.st === 'ok').length;
+    const tone = a.err ? 'err' : a.applied || (!apply && p) ? 'ok' : 'run', fin = a.applied || (!apply && p) || a.err;
+    const frac = a.applied || (!apply && p) ? 1 : !running ? (want ? done / want : 0) : apply && want ? creep(done / want, Math.min(want, done + 1) / want, a.since, 30) : creep(0, .9, a.t0, 40);
+    const head = a.err ? '✗ error' : a.applied ? `✓ ${a.mode === 'destroy' ? 'destroyed' : 'applied'}` : !apply && p ? (a.noChanges ? '✓ no changes' : `${want} change${want === 1 ? '' : 's'} planned`) : running ? (apply && want ? `${done}/${want} resources` : 'planning …') : 'stopped';
+    const ic = { created: '+', updated: '~', destroyed: '−', replaced: '±' }, col = { created: 'ok', updated: 'warn', destroyed: 'err', replaced: 'warn' };
+    const chips = p ? [['add', 'ok', 'to add'], ['change', 'warn', 'to change'], ['destroy', 'err', 'to destroy']].filter(([k]) => p[k]).map(([k, c, l]) => `<span class="st" style="--c:var(--${c})">${p[k]} ${l}</span>`).join('') : '';
+    return `<div class="act"><div class="row"><b>▦ Terraform ${esc(a.mode)}</b><span class="sub">${step ? esc(step) : ''}</span><span style="flex:1"></span><span>${head}</span></div>
+      ${bar(frac, tone + (running && !fin ? ' live' : ''))}
+      ${chips ? `<div class="row" style="gap:6px;margin-top:4px">${chips}</div>` : ''}
+      ${running && !fin ? `<div class="sub">${ago2(a.since)} since the last output · ${ago2(a.t0)} total</div>` : ''}
+      ${R.length ? `<table class="acts">${R.slice(0, 40).map(r => `<tr class="${r.st === 'ok' ? 'ok' : r.st === 'run' ? 'run' : ''}"><td style="color:var(--${col[r.act] || 'dim'})">${r.st === 'ok' ? '✓' : r.st === 'run' ? '…' : ic[r.act] || '·'}</td><td class="mono">${esc(r.addr)}</td><td class="sub" style="white-space:nowrap">${esc(r.act)}${r.took ? ' · ' + esc(r.took) : ''}</td></tr>`).join('')}</table>${R.length > 40 ? `<div class="sub">… ${R.length - 40} more</div>` : ''}` : ''}
+      ${a.err ? `<div class="bad">${esc(a.err)}</div>` : ''}</div>`;
   }
   const G = Object.entries(a.groups), tone = a.status === 'successful' || a.submitted ? 'ok' : ['failed', 'cancelled'].includes(a.status) || a.err ? 'err' : 'run';
   const want = G.reduce((s, [, g]) => s + g.desired, 0), ok = G.reduce((s, [, g]) => s + g.healthy, 0);
