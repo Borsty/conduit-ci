@@ -142,6 +142,11 @@ def init_db():
             if col not in {r[1] for r in c.execute(f"PRAGMA table_info({table})")}:
                 c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
         c.execute("INSERT OR IGNORE INTO workspaces VALUES ('default', 'Standard', ?)", (time.time(),))
+        # build monitor: drop flags of pipelines that no longer exist (no job, no runs), e.g. deleted before this was handled
+        n = c.execute("DELETE FROM monitor WHERE pipeline NOT IN (SELECT name FROM jobs) "
+                      "AND pipeline NOT IN (SELECT DISTINCT pipeline FROM runs)").rowcount
+        if n:
+            print(f"[conduit] build monitor: removed {n} entr{'y' if n == 1 else 'ies'} of deleted pipelines", flush=True)
 
 
 def run_row(r) -> dict:
