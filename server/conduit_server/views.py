@@ -39,6 +39,12 @@ def jobs(ws: str = "") -> list[dict]:
         j["hook"] = bool(j.get("hook"))   # never the stored (encrypted) secret
         j["labels"] = json.loads(j.get("labels") or "[]")
         j["params"] = json.loads(j.get("params") or "[]")
+        if j.get("branches"):   # multibranch: newest run per branch
+            j["branch_runs"] = [run_row(r) for r in rows(
+                "SELECT * FROM runs WHERE id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY "
+                "json_extract(meta,'$.ref') ORDER BY number DESC) AS k FROM runs WHERE job=?) WHERE k=1) "
+                "ORDER BY created DESC LIMIT 50", (j["id"],))]
+            j["known_branches"] = [r["branch"] for r in rows("SELECT branch FROM job_branches WHERE job=? ORDER BY branch", (j["id"],))]
         last = _last_run(j["id"])
         j["last"] = run_row(last) if last else None
     return out

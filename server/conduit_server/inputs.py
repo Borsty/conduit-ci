@@ -25,6 +25,24 @@ def clean_secret_name(v) -> str:
     return v
 
 
+def clean_branches(v) -> str:
+    """Multibranch filter: a regex the whole branch name must match (empty = single branch)."""
+    v = str(v or "").strip()[:200]
+    if v:
+        try:
+            re.compile(v)
+        except re.error as e:
+            raise ValueError(f"branch filter: bad regex ({e})") from None
+    return v
+
+
+def branch_ok(job, branch: str) -> bool:
+    """May a run of this job build ``branch``? Multibranch: matches the filter; else only the job's branch."""
+    if not branch or len(branch) > 200 or branch.startswith("-") or ".." in branch or any(c in branch for c in " ~^:?*[\\"):
+        return False
+    return bool(re.fullmatch(job["branches"], branch)) if job["branches"] else branch == job["ref"]
+
+
 def clean_folder(v) -> str:
     """Folder path ``team/backend``: segments like names, no empty ones, at most 5 levels."""
     parts = [x.strip() for x in str(v or "").strip("/").split("/") if x.strip()]

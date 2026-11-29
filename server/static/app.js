@@ -81,7 +81,7 @@ document.addEventListener('click', async e => {
     if (act === 'pwuser') editUser(id, true);
     if (act === 'deluser' && confirm(`Delete user ${id}? Their sessions end immediately.`)) { await api(`/users/${encodeURIComponent(id)}`, { method: 'DELETE' }); toast('deleted'); route(); }
     if (act === 'logout') { await api('/logout', { method: 'POST' }); me = null; renderLogin(); }
-    if (act === 'trigger') { const j = pipeData?.jobs.find(x => x.id === id); if (j ? j.params?.length : (await api(`/jobs/${id}/params`)).params.length) return buildForm(id); const r = await api(`/jobs/${id}/trigger`, { method: 'POST' }); location.hash = `#/runs/${r.id}`; }
+    if (act === 'trigger') { const j = pipeData?.jobs.find(x => x.id === id); if (j ? j.params?.length || j.branches : (await api(`/jobs/${id}/params`)).params.length) return buildForm(id); const r = await api(`/jobs/${id}/trigger`, { method: 'POST' }); location.hash = `#/runs/${r.id}`; }
     if (act === 'rerun') { const r = await api(`/runs/${id}/rerun`, { method: 'POST' }); location.hash = `#/runs/${r.id}`; }
     if (act === 'approve' || act === 'reject') { await api(`/runs/${id}/approvals/${encodeURIComponent(a.dataset.step)}`, { method: 'POST', body: { ok: act === 'approve' } }); toast(act === 'approve' ? 'Approved' : 'Rejected'); if (!es) refreshRun(); }
     if (act === 'newjob') newJob();
@@ -137,7 +137,8 @@ function drawPipelines() {
       <div class="top"><span class="name">${esc(n)}</span><button class="btn sm ghost mon${flags.includes(n) ? ' on' : ''}" data-act="monflag" data-id="${esc(n)}" data-on="${flags.includes(n) ? 0 : 1}" title="${flags.includes(n) ? 'Shown on the build monitor (click to hide)' : 'Show on the build monitor'}" aria-label="Build monitor">📺</button>${last ? st(last.status) : '<span class="st pending">never</span>'}</div>
       <div class="spark">${spark || '<span class="sub">no runs yet</span>'}</div>
       ${i.tags.length || (i.folder && view.group !== 'folder') ? `<div class="tags">${i.folder && view.group !== 'folder' ? `<span class="fold">📁 ${esc(i.folder)}</span>` : ''}${i.tags.map(t => tagChip(t, t === view.tag)).join('')}</div>` : ''}
-      <div class="meta"><span>${job ? `⎇ ${esc(job.ref)} · ${esc(job.file)}` : 'local runs only'}</span>${last ? `<span>#${last.number} ${ago(last.created)}</span><span>${esc(last.meta.commit || '')}</span>` : ''}</div>
+      ${job?.branch_runs?.length ? `<div class="brs">${job.branch_runs.slice(0, 12).map(r => `<a href="#/runs/${r.id}" title="${esc(ST[r.status] || r.status)} · #${r.number}"><i style="--c:${COL[r.status] || 'var(--dim)'}"></i>${esc(r.meta.ref || '?')}</a>`).join('')}</div>` : ''}
+      <div class="meta"><span>${job ? `⎇ ${job.branches ? `<code>${esc(job.branches)}</code>` : esc(job.ref)} · ${esc(job.file)}` : 'local runs only'}</span>${last ? `<span>#${last.number} ${ago(last.created)}</span><span>${esc(last.meta.commit || '')}</span>` : ''}</div>
       ${job ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm pri" data-act="trigger" data-id="${job.id}">▶ Build</button><button class="btn sm ghost" data-act="editjob" data-id="${job.id}">Edit</button></div>` : ''}
     </div>`;
   };
@@ -177,7 +178,8 @@ function drawPipelines() {
 function jobForm(j = {}) {
   api('/secrets').then(l => { const d = document.getElementById('dl-secrets'); if (d) d.innerHTML = [...new Set(l.map(x => x.name.split('/').pop()))].map(n => `<option value="${esc(n)}">`).join(''); }).catch(() => {});
   const folders = [...new Set((pipeData?.jobs || []).map(x => x.folder).filter(Boolean))].sort();
-  return `${j.id ? '' : `<p class="sub">Workspace: <b>${esc(wsTitle(WS || 'default'))}</b> (switch in the menu)</p>`}<label>Folder (optional, nest with /)</label><input name="folder" list="dl-folders" value="${esc(j.folder || '')}" placeholder="team-a/backend">
+  return `${j.id ? '' : `<p class="sub">Workspace: <b>${esc(wsTitle(WS || 'default'))}</b> (switch in the menu)</p>`}<label>Multibranch: build all branches matching this regex (optional; empty = only the branch above)</label><input name="branches" value="${esc(j.branches || '')}" placeholder="main|release/.*|feature/.*">
+    <p class="sub">With a filter, "watch branch" and the webhook build every matching branch (new branches too); the branch above is the default for "Build". Use <code>{branch}</code> and <code>{branch~REGEX}</code> in parameter defaults.</p><label>Folder (optional, nest with /)</label><input name="folder" list="dl-folders" value="${esc(j.folder || '')}" placeholder="team-a/backend">
     <datalist id="dl-folders">${folders.map(f => `<option value="${esc(f)}">`).join('')}</datalist>
     <label>Tags (comma-separated)</label><input name="tags" value="${esc((j.tags || []).join(', '))}" placeholder="java, nomad, demo">
     <label>Agent labels (comma-separated; only agents with all of them take this job)</label><input name="labels" value="${esc((j.labels || []).join(', '))}" placeholder="docker, arm64">
@@ -198,8 +200,8 @@ document.addEventListener('click', e => {
 function paramRow(p = {}) {
   const i = PSEQ++, o = (v, l) => `<option value="${v}"${(p.type || 'text') === v ? ' selected' : ''}>${l}</option>`;
   return `<div class="prow"><input name="p${i}_name" placeholder="name (e.g. revision)" value="${esc(p.name || '')}" pattern="[A-Za-z_][A-Za-z0-9_]*">
-    <select name="p${i}_type">${o('text', 'Text')}${o('textarea', 'Multi-line text')}${o('choice', 'Dropdown')}${o('number', 'Number')}</select>
-    <input name="p${i}_label" placeholder="label" value="${esc(p.label || '')}"><input name="p${i}_default" placeholder="default, e.g. R-{next}" value="${esc(p.default || '')}">
+    <select name="p${i}_type">${o('text', 'Text')}${o('textarea', 'Multi-line text')}${o('choice', 'Dropdown')}${o('number', 'Number')}${o('bool', 'Checkbox (true/false)')}</select>
+    <input name="p${i}_label" placeholder="label" value="${esc(p.label || '')}"><input name="p${i}_default" placeholder="default, e.g. R-{next}, {branch~main}" value="${esc(p.default || '')}">
     <input name="p${i}_choices" placeholder="dropdown choices, comma-separated" value="${esc((p.choices || []).join(', '))}">
     <span style="display:flex;gap:6px"><input name="p${i}_min" type="number" step="any" placeholder="min" value="${p.min ?? ''}"><input name="p${i}_max" type="number" step="any" placeholder="max" value="${p.max ?? ''}"></span>
     <input class="full" name="p${i}_help" placeholder="help text" value="${esc(p.help || '')}">
@@ -212,19 +214,23 @@ function paramDefs(d) {
   return Object.keys(by).sort((a, b) => a - b).map(i => by[i]).filter(p => p.name?.trim())
     .map(p => ({ ...p, name: p.name.trim(), required: !!p.required, choices: p.choices || '' }));
 }
-async function buildForm(id) {
-  const { params, next } = await api(`/jobs/${id}/params`), j = pipeData?.jobs.find(x => x.id === id);
+async function buildForm(id, ref) {
+  const j = pipeData?.jobs.find(x => x.id === id); ref = ref || j?.ref || '';
+  const { params, next } = await api(`/jobs/${id}/params?ref=${encodeURIComponent(ref)}`);
   const field = p => {
     const n = `v_${esc(p.name)}`, req = p.required ? ' required' : '', v = esc(p.value);
+    if (p.type === 'bool') return `<input type="hidden" name="${n}" value="false"><label class="check"><input type="checkbox" name="${n}" value="true"${p.value === 'true' ? ' checked' : ''}> ${esc(p.label || p.name)} <span class="sub mono">${esc(p.name)}</span></label>${p.help ? `<p class="sub">${esc(p.help)}</p>` : ''}`;
     const inp = p.type === 'choice' ? `<select name="${n}"${req}>${p.choices.map(c => `<option${c === p.value ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>`
       : p.type === 'textarea' ? `<textarea name="${n}" rows="4"${req}>${v}</textarea>`
       : `<input name="${n}"${p.type === 'number' ? ` type="number" step="any"${p.min != null ? ` min="${p.min}"` : ''}${p.max != null ? ` max="${p.max}"` : ''}` : ''} value="${v}"${req}>`;
     return `<label>${esc(p.label || p.name)}${p.required ? ' *' : ''} <span class="sub mono">${esc(p.name)}</span></label>${inp}${p.help ? `<p class="sub">${esc(p.help)}</p>` : ''}`;
   };
-  drawer(`<h1>Build ${esc(j?.name || '')} #${next}</h1><p class="sub">Values are available in the pipeline as <code>ctx.params</code>.</p>${params.map(field).join('')}`, async d => {
+  drawer(`<h1>Build ${esc(j?.name || '')} #${next}</h1><p class="sub">Values are available in the pipeline as <code>ctx.params</code>.</p>
+    ${j?.branches ? `<label>Branch <span class="sub">(defaults below follow it)</span></label><input name="ref" id="bref" list="dl-br" value="${esc(ref)}" required><datalist id="dl-br">${(j.known_branches || []).map(b => `<option value="${esc(b)}">`).join('')}</datalist>` : ''}${params.map(field).join('')}`, async d => {
     const body = Object.fromEntries(Object.entries(d).filter(([k]) => k.startsWith('v_')).map(([k, v]) => [k.slice(2), v]));
-    const r = await api(`/jobs/${id}/trigger`, { method: 'POST', body: { params: body } }); location.hash = `#/runs/${r.id}`;
+    const r = await api(`/jobs/${id}/trigger`, { method: 'POST', body: { params: body, ...(d.ref ? { ref: d.ref } : {}) } }); location.hash = `#/runs/${r.id}`;
   }).querySelector('[type=submit]').textContent = 'Build';
+  document.getElementById('bref')?.addEventListener('change', e => { if (e.target.value && e.target.value !== ref) { e.target.closest('.scrim').remove(); buildForm(id, e.target.value).catch(err => toast(err.message)); } });
 }
 function newJob() {
   drawer(`<h1>New job</h1><p class="sub">An agent clones the repository and runs the pipeline file.</p>
@@ -272,7 +278,7 @@ function drawRunList(runs) {
   box.innerHTML = runs.length ? `<table class="runs"><thead><tr><th>Status</th><th>Pipeline</th><th>Source</th><th>Commit</th><th>Duration</th><th>Started</th></tr></thead><tbody>
     ${runs.map(r => `<tr class="click" data-go="#/runs/${r.id}"><td>${st(r.status)}</td><td><b>${esc(r.pipeline)}</b> <span class="sub">#${r.number}</span></td>
       <td>${esc(r.source)}${r.meta.route ? ` · <b>${esc(ROUTE[r.meta.route] || r.meta.route)}</b>` : ''}${r.agent ? ` · <span class="sub">${esc(r.agent)}</span>` : r.meta.host ? ` · <span class="sub">${esc(r.meta.host)}</span>` : ''}</td>
-      <td class="mono">${esc(r.meta.commit || '')} <span class="sub">${esc((r.meta.message || '').slice(0, 50))}</span></td>
+      <td class="mono">${r.meta.ref ? `<span class="tag">⎇ ${esc(r.meta.ref)}</span> ` : ''}${esc(r.meta.commit || '')} <span class="sub">${esc((r.meta.message || '').slice(0, 50))}</span></td>
       <td class="nw">${r.finished && r.started ? dur(r.finished - r.started) : r.started && ACTIVE.includes(r.status) ? dur(Date.now() / 1000 - r.started) + '…' : '–'}</td><td class="nw">${ago(r.created)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No runs yet.</div>';
 }
 // ---------- Activity: running and queued runs in the sidebar, live Runs list (polled, paused in background tabs) ----------

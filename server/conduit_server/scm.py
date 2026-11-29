@@ -25,6 +25,7 @@ import urllib.request
 
 from . import vault
 from .store import one, write
+from .inputs import branch_ok
 
 SKIP = re.compile(r"\[(skip ci|ci skip|no ci|skip conduit|conduit skip)\]", re.I)
 MAX_RUNS = int(os.environ.get("CONDUIT_HOOK_MAX_RUNS", 6))
@@ -82,8 +83,10 @@ def github_push(job: dict, headers, raw: bytes) -> dict:
     repo = p.get("repository") or {}
     if repo_key(job["repo"]) not in {repo_key(repo.get(k, "")) for k in ("clone_url", "html_url", "ssh_url")}:
         raise Refused(403, "repository does not match the job")
-    if p.get("ref") != f"refs/heads/{job['ref']}":
-        raise Refused(202, f"{p.get('ref')} is not the job's branch")
+    ref = str(p.get("ref") or "")
+    branch = ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ""
+    if not branch_ok(job, branch):
+        raise Refused(202, f"{ref} is not built by this job")
     sha = str(p.get("after") or "")
     if p.get("deleted") or not re.fullmatch(r"[0-9a-f]{40}", sha) or set(sha) == {"0"}:
         raise Refused(202, "branch deleted")
@@ -95,15 +98,26 @@ def github_push(job: dict, headers, raw: bytes) -> dict:
         raise Refused(202, f"sender {sender} is ignored")
     if one("SELECT 1 FROM runs WHERE job=? AND json_extract(meta,'$.sha')=?", (job["id"], sha)):
         raise Refused(202, "commit already built")
-    write("UPDATE jobs SET polled_sha=? WHERE id=?", (sha, job["id"]))   # the poller must not queue it again
-    if one("SELECT 1 FROM runs WHERE job=? AND status IN ('queued','starting')", (job["id"],)):
+    remember_sha(job, branch, sha)   # the poller must not queue it again
+    if one("SELECT 1 FROM runs WHERE job=? AND status IN ('queued','starting') AND json_extract(meta,'$.ref') IS ?",
+           (job["id"], branch)):
         raise Refused(202, "a run is still queued, it builds the newest commit")
     n = one("SELECT COUNT(*) AS n FROM runs WHERE job=? AND source='webhook' AND created > ?",
             (job["id"], time.time() - 3600))["n"]
     if n >= MAX_RUNS:
         raise Refused(429, f"{n} webhook runs in the last hour (limit {MAX_RUNS})")
-    return {"by": f"github:{sender}"[:64], "ref": job["ref"], "commit": sha[:12], "sha": sha,
+    return {"by": f"github:{sender}"[:64], "ref": branch, "commit": sha[:12], "sha": sha,
             "message": msg.splitlines()[0][:200] if msg else ""}
+
+
+
+def remember_sha(job, branch: str, sha: str):
+    """Last seen commit of a branch: ``jobs.polled_sha`` for single-branch jobs, ``job_branches`` for multibranch."""
+    if job["branches"]:
+        write("INSERT INTO job_branches VALUES (?,?,?) ON CONFLICT(job, branch) DO UPDATE SET sha=excluded.sha",
+              (job["id"], branch, sha))
+    else:
+        write("UPDATE jobs SET polled_sha=? WHERE id=?", (sha, job["id"]))
 
 
 # ---------- commit status ----------

@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, run TE
 CREATE INDEX IF NOT EXISTS events_run ON events(run, seq);
 CREATE TABLE IF NOT EXISTS secrets (name TEXT PRIMARY KEY, value TEXT, updated REAL, updated_by TEXT);
 CREATE TABLE IF NOT EXISTS monitor (pipeline TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS job_branches (job TEXT, branch TEXT, sha TEXT, PRIMARY KEY (job, branch));
 CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS artifacts (id INTEGER PRIMARY KEY AUTOINCREMENT, run TEXT, pipeline TEXT, number INTEGER,
   step TEXT, kind TEXT, name TEXT, digest TEXT, t REAL);
@@ -65,7 +66,8 @@ MIGRATIONS = [
     ("jobs", "hook", "TEXT"),                    # encrypted webhook secret, NULL = no webhook
     ("jobs", "labels", "TEXT DEFAULT '[]'"),     # agent labels a run of this job needs
     ("jobs", "max_parallel", "INTEGER"),         # runs of this job at once (NULL/0 = no limit)
-    ("jobs", "git_secret", "TEXT DEFAULT ''"),   # name of the secret with the SSH key / HTTPS token for cloning
+    ("jobs", "git_secret", "TEXT DEFAULT ''"),
+    ("jobs", "branches", "TEXT DEFAULT ''"),   # multibranch: regex of the branches to build (empty = only ref)   # name of the secret with the SSH key / HTTPS token for cloning
     ("tokens", "secrets", "TEXT DEFAULT '*'"),
     ("tokens", "trigger", "TEXT DEFAULT '-'"),   # pipelines the token may start: comma-separated name globs, - = none   # secret names the token may read: comma-separated globs
     ("runs", "attempt", "INTEGER DEFAULT 1"),

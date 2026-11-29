@@ -4,7 +4,7 @@ import time
 import uuid
 
 from .. import accounts, params as P, scm, views
-from ..inputs import clean_secret_name, clean_folder, clean_params, clean_tags, clean_ws
+from ..inputs import branch_ok, clean_branches, clean_secret_name, clean_folder, clean_params, clean_tags, clean_ws
 from ..runs import new_run
 from ..settings import NAME_RE
 from ..store import db, one, write
@@ -46,12 +46,13 @@ def create_job(req):
     if not NAME_RE.match(name) or not b.get("repo"):
         raise ValueError("name (A-Z, 0-9, _.-) and repository required")
     jid = uuid.uuid4().hex[:12]
-    write("INSERT INTO jobs (id,name,repo,ref,file,created,folder,tags,workspace,poll,labels,max_parallel,params,git_secret) "
-          "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    write("INSERT INTO jobs (id,name,repo,ref,file,created,folder,tags,workspace,poll,labels,max_parallel,params,git_secret,branches) "
+          "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
           (jid, name, str(b["repo"])[:500], str(b.get("ref") or "main")[:100], str(b.get("file") or "pipeline.py")[:200],
            time.time(), clean_folder(b.get("folder")), json.dumps(clean_tags(b.get("tags"))), clean_ws(b.get("workspace")),
            _flag(b.get("poll")), json.dumps(clean_tags(b.get("labels"))), _limit(b.get("max_parallel")),
-           json.dumps(P.clean_defs(b.get("params"))), clean_secret_name(b.get("git_secret"))))
+           json.dumps(P.clean_defs(b.get("params"))), clean_secret_name(b.get("git_secret")),
+           clean_branches(b.get("branches"))))
     return created({"id": jid})
 
 
@@ -60,9 +61,12 @@ def run_job(req, jid):
     j = _job(jid)
     if req.kind == "token" and not accounts.scope_allows(req.trigger, j["name"]):
         return Reply(403, {"error": f"token may not start {j['name']!r} (trigger scope: {req.trigger})"})
-    params = clean_params(req.body().get("params"))
+    b = req.body()
+    params, ref = clean_params(b.get("params")), str(b.get("ref") or j["ref"]).strip()
+    if not branch_ok(j, ref):
+        raise ValueError(f"branch {ref!r} is not built by this job" + (f" (filter {j['branches']})" if j["branches"] else ""))
     by = req.name if req.is_user else f"{req.name} (token)"
-    meta = {"by": by, "ref": j["ref"]} | ({"params": params} if params else {})
+    meta = {"by": by, "ref": ref} | ({"params": params} if params else {})
     return created({"id": new_run(jid, j["name"], "ui" if req.is_user else "api", meta, j["workspace"] or "default")})
 
 
@@ -73,7 +77,10 @@ def job_params(req, jid):
     defs = json.loads(j["params"] or "[]")
     c = db()
     number = c.execute("SELECT COALESCE(MAX(number),0)+1 FROM runs WHERE pipeline=?", (j["name"],)).fetchone()[0]
-    ctx = P.context(c, j["name"], j["ref"], number)
+    ref = req.q.get("ref") or j["ref"]
+    if not branch_ok(j, ref):
+        raise ValueError(f"branch {ref!r} is not built by this job")
+    ctx = P.context(c, j["name"], ref, number)
     out = []
     for d in defs:
         try:
@@ -88,6 +95,7 @@ def job_params(req, jid):
 def delete_job(req, jid):
     j = _job(jid)
     write("DELETE FROM jobs WHERE id=?", (jid,))
+    write("DELETE FROM job_branches WHERE job=?", (jid,))
     write("DELETE FROM monitor WHERE pipeline=? AND pipeline NOT IN (SELECT name FROM jobs)", (j["name"],))   # no orphaned monitor tile
 
 
@@ -101,12 +109,12 @@ def update_job(req, jid):
     labels = json.dumps(clean_tags(b.get("labels", json.loads(j["labels"] or "[]"))))
     limit = _limit(b.get("max_parallel", j["max_parallel"]))
     defs = json.dumps(P.clean_defs(b["params"])) if "params" in b else j["params"]
-    write("UPDATE jobs SET folder=?, tags=?, repo=?, ref=?, file=?, workspace=?, poll=?, labels=?, max_parallel=?, params=?, git_secret=? "
-          "WHERE id=?",
+    write("UPDATE jobs SET folder=?, tags=?, repo=?, ref=?, file=?, workspace=?, poll=?, labels=?, max_parallel=?, params=?, git_secret=?, "
+          "branches=? WHERE id=?",
           (clean_folder(b.get("folder", j["folder"])), json.dumps(clean_tags(b.get("tags", json.loads(j["tags"] or "[]")))),
            repo[:500], str(b.get("ref") or j["ref"])[:100], str(b.get("file") or j["file"])[:200], ws,
            _flag(b.get("poll", j["poll"])), labels, limit, defs,
-           clean_secret_name(b.get("git_secret", j["git_secret"])), jid))
+           clean_secret_name(b.get("git_secret", j["git_secret"])), clean_branches(b.get("branches", j["branches"])), jid))
     write("UPDATE runs SET workspace=? WHERE job=?", (ws, jid))
 
 

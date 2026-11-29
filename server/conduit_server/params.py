@@ -1,15 +1,18 @@
 """Build parameters of a job: typed fields with defaults that can be small scripts (placeholders).
 
-A definition: ``{"name", "type": text|textarea|choice|number, "label", "default", "choices", "min", "max",
+A definition: ``{"name", "type": text|textarea|choice|number|bool, "label", "default", "choices", "min", "max",
 "required", "help"}``. Defaults (and choices) may contain placeholders, filled when a run is created:
 
   {next}          number the new run gets          {last}        number of the previous run (0 if none)
   {date}          2026-11-29 (UTC)                 {datetime}    20261129-1731 (UTC)
-  {ref}           branch of the job                {prev:NAME}   value of parameter NAME in the previous run
+  {branch}        branch the run builds ({ref})    {prev:NAME}   value of parameter NAME in the previous run
+  {branch~REGEX}  "true" if the whole branch name matches REGEX, else "false" (REGEX without braces)
   {inc:NAME}      that value with its last number + 1 (R-41 → R-42; no number: value + "1"; none yet: "")
   {inc:NAME|R-1}  ... with a fallback if there is no previous value
 
 ``{{`` and ``}}`` are literal braces. Example "revision" default: ``1.4.{next}`` or ``{inc:revision|R-1}``.
+A ``bool`` parameter is "true" or "false" (given 1/0, yes/no, on/off are accepted), e.g. default
+``{branch~main|release/.*}`` for "publish" only on main and release branches.
 Values given when triggering win over defaults; parameters without a definition pass through unchanged.
 """
 from __future__ import annotations
@@ -19,8 +22,11 @@ import re
 import time
 
 NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
-TYPES = ("text", "textarea", "choice", "number")
-PH = re.compile(r"\{\{|\}\}|\{([a-z]+)(?::([A-Za-z_][A-Za-z0-9_]*))?(?:\|([^{}]*))?\}")
+TYPES = ("text", "textarea", "choice", "number", "bool")
+PH = re.compile(r"\{\{|\}\}|\{branch~([^{}]*)\}|\{([a-z]+)(?::([A-Za-z_][A-Za-z0-9_]*))?(?:\|([^{}]*))?\}")
+
+
+BOOL = {**dict.fromkeys(("true", "1", "yes", "on"), "true"), **dict.fromkeys(("false", "0", "no", "off", ""), "false")}
 
 
 def clean_defs(v) -> list[dict]:
@@ -61,9 +67,14 @@ def render(tpl: str, ctx: dict) -> str:
     def one(m):
         if m.group(0) in ("{{", "}}"):
             return m.group(0)[0]
-        key, arg, fb = m.groups()
-        if key in ("next", "last", "ref"):
-            return str(ctx[key])
+        rx, key, arg, fb = m.groups()
+        if rx is not None:
+            try:
+                return "true" if re.fullmatch(rx, ctx["ref"]) else "false"
+            except re.error as e:
+                raise ValueError(f"bad regex in {m.group(0)}: {e}") from None
+        if key in ("next", "last", "ref", "branch"):
+            return str(ctx["ref" if key == "branch" else key])
         if key == "date":
             return time.strftime("%Y-%m-%d", time.gmtime())
         if key == "datetime":
@@ -73,7 +84,7 @@ def render(tpl: str, ctx: dict) -> str:
             if prev in (None, ""):
                 return fb or ""
             return prev if key == "prev" else _inc(prev)
-        raise ValueError(f"unknown placeholder {m.group(0)} (next, last, date, datetime, ref, prev:NAME, inc:NAME)")
+        raise ValueError(f"unknown placeholder {m.group(0)} (next, last, date, datetime, branch, branch~REGEX, prev:NAME, inc:NAME)")
     rest = PH.sub("", tpl)
     if "{" in rest or "}" in rest:
         raise ValueError(f"unbalanced brace in {tpl!r} (use {{{{ and }}}} for literal braces)")
@@ -100,6 +111,11 @@ def resolve(defs: list[dict], given: dict, ctx: dict) -> dict[str, str]:
             raise ValueError(f"parameter {label} is required")
         if v and d["type"] == "choice" and v not in d["choices"]:
             raise ValueError(f"parameter {label}: {v!r} is not one of {', '.join(d['choices'])}")
+        if d["type"] == "bool":
+            b = v.lower()
+            if b not in BOOL:
+                raise ValueError(f"parameter {label}: {v!r} is not true or false")
+            v = BOOL[b]
         if v and d["type"] == "number":
             try:
                 x = float(v)

@@ -104,7 +104,7 @@ def claim_next(agent: str, labels=()) -> dict | None:
     if not r:
         return None
     m = json.loads(r["meta"] or "{}")
-    return {"run": r["id"], "repo": r["repo"], "ref": r["ref"], "file": r["file"], "workspace": r["workspace"],
+    return {"run": r["id"], "repo": r["repo"], "ref": m.get("ref") or r["ref"], "file": r["file"], "workspace": r["workspace"],
             "params": m.get("params") or {}, "attempt": r["attempt"] or 1,
             **({"git_secret": r["git_secret"]} if r["git_secret"] else {}),
             **({"skip": m["skip"], "rerun_number": m.get("rerun_number"), "vars": m.get("vars") or {}} if m.get("skip") else {}),
