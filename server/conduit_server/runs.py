@@ -55,7 +55,7 @@ def rerun(rid: str, by: str) -> str:
         raise ValueError("run has no job (started from the command line)")
     passed = [s["name"] for s in old["steps"] if s.get("status") == "success"]
     if not passed:
-        raise ValueError("no step passed: use Run again")
+        raise ValueError("no step passed: use Build")
     last = one("SELECT data FROM events WHERE run=? AND kind='step_end' AND data LIKE '%\"vars\"%' "
                "ORDER BY seq DESC LIMIT 1", (rid,))
     vars_ = (json.loads(last["data"]).get("vars") if last else None) or {}
