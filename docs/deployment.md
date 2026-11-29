@@ -314,6 +314,26 @@ ones) and `launch(count) -> list[str]`, and pass `--provider mypkg.mod:MyProvide
 
 An agent that dies mid-run (Spot interruption, OOM) is noticed by the server: after `agent_timeout` (120 s) without a sign of life the run is marked failed.
 
+## Monitoring (Prometheus)
+
+`GET /api/metrics` serves the Prometheus text format. It needs an API token; give the scraper its own one without
+secret access: `python server.py token prometheus -` (printed once).
+
+```yaml
+scrape_configs:
+  - job_name: conduit
+    scheme: https
+    metrics_path: /api/metrics
+    authorization: {credentials_file: /etc/prometheus/conduit.token}
+    static_configs: [{targets: ["ci.example.com"]}]
+```
+
+Series: `conduit_runs{pipeline,status}`, `conduit_queue_length`, `conduit_queue_oldest_seconds`, `conduit_running`,
+`conduit_last_run_{duration_seconds,success,finished_timestamp_seconds}{pipeline}`, `conduit_tests{pipeline,result}`
+(newest run with a test report), `conduit_http_{connections,in_flight}`, `conduit_streams`,
+`conduit_agent_{streams,last_seen_timestamp_seconds}{agent}`, `conduit_start_timestamp_seconds`. Run counts come from
+the database, so retention lowers them; alert on `conduit_last_run_success == 0` or a growing queue age, not on rates.
+
 ## Backups
 
 | What | Where | Note |
