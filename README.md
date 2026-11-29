@@ -31,12 +31,12 @@ python -m conduit run            # runs locally, in Docker, exactly like the age
 
 ## Features
 
-- **Pipelines in Python**: steps, dependencies (`needs`), ordering (`after`), conditions (`when`), parallel execution,
+- **Pipelines in Python**: steps, dependencies (`needs`), ordering (`after`), conditions (`when`, also declarative on parameters: `when="publish"`, `when={"env": "prod"}`), parallel execution,
   parameters, shared variables. No YAML DSL to learn.
 - **Docker per image**: steps with the same image share one container, steps with their own image get their own.
   Service containers (databases, the app under test) in a per-run network, named build caches, `docker build`.
 - **Local first**: `python -m conduit run` works offline; `--report` streams the run into the UI.
-- **Server**: Python standard library + SQLite, one dependency for crypto. Web UI, workspaces, folders and tags,
+- **Server**: Python standard library + SQLite, one dependency for crypto. Web UI, workspaces (defined in the config, switched in the nav), folders and tags,
   build monitor for wall screens, deployments page with live Nomad status.
 - **Secrets**: AES-256-GCM encrypted at rest, master key kept apart from the database, masked in every log,
   write-only in the UI.
@@ -50,7 +50,8 @@ python -m conduit run            # runs locally, in Docker, exactly like the age
 - **Test reports**: JUnit, Surefire and Apidog results via `ctx.test_report`, failing cases, a trend per pipeline and
   flaky-test detection. Log search over recent runs.
   Live progress panels for docker build, Maven and Nomad deploys (raw console toggleable), ETA from recent step times.
-- **Build parameters** per job: text, multi-line, dropdown and number fields with scripted defaults (`R-{next}`, `{inc:revision}`, `{date}`), validated on the server.
+- **Build parameters** per job: text, multi-line, dropdown, number and checkbox fields with scripted defaults (`R-{next}`, `{inc:revision}`, `{date}`, `{branch}`, `{branch~main|release/.*}`), validated on the server.
+- **Multibranch jobs**: a branch regex per job; new branches are discovered by the poller and webhooks, each built on its own, branch chosen when triggering.
 - **Re-run from the failed step**: same commit and parameters, passed steps skipped, their uploads and `ctx.vars`
   restored.
 - **Scaling**: agent labels, re-queue of runs whose agent was lost, concurrency limits (global and per job), agents

@@ -91,6 +91,18 @@ the filter is refused with 400. The pipeline card shows the latest run per branc
 | `description` | One line under the title; default: the first line of the docstring. |
 | `when` | Condition; skips the step when not met (steps that `need` it are skipped too). `callable(ctx) -> bool`, or on build parameters: `"publish"` (true: anything but empty/false/0/no/off), `"!publish"` (the opposite), or `{"env": "prod", "region": ["eu", "us"], "tag": re.compile(r"v\d+")}` (all must match: equal, one of a list, whole-value regex). Parameter conditions are shown on the step in the run graph. |
 
+### Conditional steps
+
+```python
+@p.step(needs=[build], when="publish")            # checkbox parameter "publish" (e.g. default {branch~main})
+def push_image(ctx): ...
+
+@p.step(needs=[push_image], when={"env": ["stage", "prod"]})
+def deploy(ctx): ...                               # skipped (with push_image) when publish is false
+```
+
+A skipped step shows the reason in the run graph ("condition not met (publish)", "dependency skipped").
+
 Steps without a relation run in parallel, at most `Pipeline(parallel=N)` at once (`1` = sequential).
 Cycles and unknown dependencies are reported before anything runs.
 
