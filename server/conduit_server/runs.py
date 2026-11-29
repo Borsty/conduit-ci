@@ -200,8 +200,9 @@ def agent_frames(agent: str) -> Iterator[str]:
     stream can look open for a long time, so only the agent's POSTs count."""
     gen, queued, cancelled = -1, None, set()
     yield "event: hello\ndata: {}\n\n"
+    sent = time.time()
     while True:
-        woke, gen = wait_for_change(gen, KEEPALIVE)
+        _, gen = wait_for_change(gen, KEEPALIVE)
         out = []
         q = [r["id"] for r in rows("SELECT id FROM runs WHERE status='queued' ORDER BY created")]
         if q and q != queued:
@@ -213,9 +214,12 @@ def agent_frames(agent: str) -> Iterator[str]:
         if new:
             cancelled.update(new)
             out.append(f"event: cancel\ndata: {json.dumps(new)}\n\n")
-        if not out and not woke:
+        # by time, not by "nothing changed": other writes (reports, cluster status) wake this loop every few
+        # seconds, and without a frame the agent's read timeout drops the stream
+        if not out and time.time() - sent >= KEEPALIVE:
             out.append(": keepalive\n\n")
         if out:
+            sent = time.time()
             yield "".join(out)
 
 
@@ -286,9 +290,9 @@ def stream_frames(rid: str, after: int) -> Iterator[str]:
     """Server-Sent Events for the run view: 'run' (run, approvals, child runs) on change, 'events' (new events,
     id = last seq), 'end' when everything is done. Keepalive every 15 s. Writes wake the stream immediately."""
     get_run(rid)
-    last_state, gen = None, -1
+    last_state, gen, sent = None, -1, time.time()
     while True:
-        woke, gen = wait_for_change(gen, KEEPALIVE)
+        _, gen = wait_for_change(gen, KEEPALIVE)
         out = []
         run, kids = get_run(rid), children(rid)
         evs = events_after(rid, after)
@@ -305,9 +309,10 @@ def stream_frames(rid: str, after: int) -> Iterator[str]:
         done = run["status"] in DONE and all(k["status"] in DONE for k in kids) and not full_page
         if done:
             out.append("event: end\ndata: {}\n\n")
-        if not out and not woke:
+        if not out and time.time() - sent >= KEEPALIVE:   # by time: unrelated writes wake this loop too
             out.append(": keepalive\n\n")
         if out:
+            sent = time.time()
             yield "".join(out)
         if done:
             return
