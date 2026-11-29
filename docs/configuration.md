@@ -49,6 +49,7 @@ A fully commented template: [`deploy/conduit.example.yaml`](../deploy/conduit.ex
 | `trusted_proxies` | `CONDUIT_TRUSTED_PROXIES` | `1` | Reverse proxies in front of the server that append to `X-Forwarded-For` (e.g. `2` for an edge Traefik plus one on the Nomad node). The client IP for the login lockout is the N-th entry from the right. |
 | `trigger_depth` | `CONDUIT_TRIGGER_DEPTH` | `3` | Max. length of a `ctx.trigger` chain (release → service → …). A job that already ran earlier in the same chain is refused, so pipelines cannot trigger each other in a loop. |
 | `requeue_max` | `CONDUIT_REQUEUE_MAX` | `2` | Attempts of a run whose agent was lost. A lost run goes back into the queue only if it has not deployed or asked for an approval yet; otherwise, or after the last attempt, it fails. `1` = never re-queue. |
+| `max_runs` | `CONDUIT_MAX_RUNS` | `0` | Runs at once over all agents (`0` = no limit). Per job: "Max. parallel runs" in the job settings. Runs over a limit wait in the queue, in order. |
 | `insecure_cookie` | `CONDUIT_INSECURE_COOKIE` | `false` | `true` drops the `Secure` cookie flag. Only for plain-HTTP development. |
 
 ### `retention` (cleanup of old runs, optional)

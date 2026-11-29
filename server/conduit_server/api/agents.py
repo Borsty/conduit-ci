@@ -1,7 +1,7 @@
 """Agents claim queued runs; API tokens are managed by admins."""
 from .. import accounts, audit
 from ..inputs import clean_tags
-from ..runs import agent_frames, claim_next
+from ..runs import agent_frames, claim_next, ready_count
 from ..store import rows, write
 from .. import metrics
 from ..web import Reply, Stream, created, route
@@ -60,4 +60,5 @@ def queue(req):
     counts = dict.fromkeys(("queued", "starting", "running"), 0)
     for r in rows("SELECT status, COUNT(*) AS n FROM runs WHERE status IN ('queued','starting','running') GROUP BY status"):
         counts[r["status"]] = r["n"]
+    counts["ready"] = ready_count()   # queued runs within the concurrency limits
     return counts

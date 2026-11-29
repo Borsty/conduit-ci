@@ -47,7 +47,8 @@ def wanted(queue: dict, alive: int, maximum: int, per_agent: int) -> int:
     Agents that are alive but idle (booting, or between runs) count as capacity for queued runs."""
     busy = queue.get("starting", 0) + queue.get("running", 0)
     free = max(0, alive * per_agent - busy)
-    need = math.ceil(max(0, queue.get("queued", 0) - free) / per_agent)
+    waiting = queue.get("ready", queue.get("queued", 0))   # "ready": within the server's concurrency limits
+    need = math.ceil(max(0, waiting - free) / per_agent)
     return max(0, min(need, maximum - alive))
 
 

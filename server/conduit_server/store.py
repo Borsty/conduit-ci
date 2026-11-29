@@ -60,6 +60,7 @@ MIGRATIONS = [
     ("jobs", "polled_sha", "TEXT"),
     ("jobs", "hook", "TEXT"),                    # encrypted webhook secret, NULL = no webhook
     ("jobs", "labels", "TEXT DEFAULT '[]'"),     # agent labels a run of this job needs
+    ("jobs", "max_parallel", "INTEGER"),         # runs of this job at once (NULL/0 = no limit)
     ("tokens", "secrets", "TEXT DEFAULT '*'"),   # secret names the token may read: comma-separated globs
     ("runs", "attempt", "INTEGER DEFAULT 1"),
     ("artifacts", "size", "INTEGER"),            # kind 'file': uploaded files (kind 'image': built images)

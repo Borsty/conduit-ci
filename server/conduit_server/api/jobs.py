@@ -13,6 +13,16 @@ from ..web import Reply, created, route
 JOB = "/jobs/(?P<jid>[a-f0-9]{12})"
 
 
+def _limit(v) -> int | None:   # max. parallel runs: empty/0 = no limit
+    try:
+        n = int(v or 0)
+    except (TypeError, ValueError):
+        raise ValueError("max. parallel runs must be a number")
+    if not 0 <= n <= 1000:
+        raise ValueError("max. parallel runs: 0 to 1000")
+    return n or None
+
+
 def _flag(v) -> int:   # JSON true/1 or the form's "1"/"0"
     return int(v is True or str(v).lower() in ("1", "true", "on"))
 
@@ -36,10 +46,11 @@ def create_job(req):
     if not NAME_RE.match(name) or not b.get("repo"):
         raise ValueError("name (A-Z, 0-9, _.-) and repository required")
     jid = uuid.uuid4().hex[:12]
-    write("INSERT INTO jobs (id,name,repo,ref,file,created,folder,tags,workspace,poll,labels) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+    write("INSERT INTO jobs (id,name,repo,ref,file,created,folder,tags,workspace,poll,labels,max_parallel) "
+          "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
           (jid, name, str(b["repo"])[:500], str(b.get("ref") or "main")[:100], str(b.get("file") or "pipeline.py")[:200],
            time.time(), clean_folder(b.get("folder")), json.dumps(clean_tags(b.get("tags"))), clean_ws(b.get("workspace")),
-           _flag(b.get("poll")), json.dumps(clean_tags(b.get("labels")))))
+           _flag(b.get("poll")), json.dumps(clean_tags(b.get("labels"))), _limit(b.get("max_parallel"))))
     return created({"id": jid})
 
 
@@ -65,10 +76,11 @@ def update_job(req, jid):
         raise ValueError("repository required")
     ws = clean_ws(b.get("workspace", j["workspace"]))
     labels = json.dumps(clean_tags(b.get("labels", json.loads(j["labels"] or "[]"))))
-    write("UPDATE jobs SET folder=?, tags=?, repo=?, ref=?, file=?, workspace=?, poll=?, labels=? WHERE id=?",
+    limit = _limit(b.get("max_parallel", j["max_parallel"]))
+    write("UPDATE jobs SET folder=?, tags=?, repo=?, ref=?, file=?, workspace=?, poll=?, labels=?, max_parallel=? WHERE id=?",
           (clean_folder(b.get("folder", j["folder"])), json.dumps(clean_tags(b.get("tags", json.loads(j["tags"] or "[]")))),
            repo[:500], str(b.get("ref") or j["ref"])[:100], str(b.get("file") or j["file"])[:200], ws,
-           _flag(b.get("poll", j["poll"])), labels, jid))
+           _flag(b.get("poll", j["poll"])), labels, limit, jid))
     write("UPDATE runs SET workspace=? WHERE job=?", (ws, jid))
 
 

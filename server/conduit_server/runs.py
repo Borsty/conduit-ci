@@ -24,6 +24,8 @@ def ws_of_pipeline(pl: str) -> str:
 
 
 REQUEUE_MAX = max(1, int(os.environ.get("CONDUIT_REQUEUE_MAX", 2) or 2))
+MAX_RUNS = int(os.environ.get("CONDUIT_MAX_RUNS", 0) or 0)   # runs at once over all agents, 0 = no limit
+ACTIVE = "('starting','running')"
 
 
 def new_run(job, pipeline, source, meta, ws, steps="[]") -> str:
@@ -74,12 +76,19 @@ def cancel_requested(rid: str) -> bool:
 
 
 def claim_next(agent: str, labels=()) -> dict | None:
-    """Hands the oldest queued run whose job labels the agent all has (no labels: any agent)."""
+    """Hands the oldest queued run whose job labels the agent all has (no labels: any agent), within the limits:
+    ``CONDUIT_MAX_RUNS`` over all runs and the job's ``max_parallel``. Runs over a limit stay queued, in order."""
     have = set(labels or ())
     with transaction() as c:
         r = None
-        for q in c.execute("SELECT r.id, r.meta, r.workspace, r.attempt, j.repo, j.ref, j.file, j.labels FROM runs r "
-                           "JOIN jobs j ON j.id=r.job WHERE r.status='queued' ORDER BY r.created LIMIT 200"):
+        if MAX_RUNS and c.execute(f"SELECT COUNT(*) FROM runs WHERE status IN {ACTIVE}").fetchone()[0] >= MAX_RUNS:
+            return None
+        busy = {x[0]: x[1] for x in c.execute(f"SELECT job, COUNT(*) FROM runs WHERE status IN {ACTIVE} GROUP BY job")}
+        for q in c.execute("SELECT r.id, r.job, r.meta, r.workspace, r.attempt, j.repo, j.ref, j.file, j.labels, "
+                           "j.max_parallel FROM runs r JOIN jobs j ON j.id=r.job WHERE r.status='queued' "
+                           "ORDER BY r.created LIMIT 200"):
+            if q["max_parallel"] and busy.get(q["job"], 0) >= q["max_parallel"]:
+                continue
             if set(json.loads(q["labels"] or "[]")) <= have:
                 r = q
                 break
@@ -92,6 +101,21 @@ def claim_next(agent: str, labels=()) -> dict | None:
             "params": m.get("params") or {}, "attempt": r["attempt"] or 1,
             **({"skip": m["skip"], "rerun_number": m.get("rerun_number"), "vars": m.get("vars") or {}} if m.get("skip") else {}),
             **({"sha": m["sha"]} if m.get("sha") and m.get("rerun_of") else {})}
+
+
+def ready_count() -> int:
+    """Queued runs the limits would hand out now (what a provisioner should start agents for)."""
+    busy = {r["job"]: r["n"] for r in rows(f"SELECT job, COUNT(*) n FROM runs WHERE status IN {ACTIVE} GROUP BY job")}
+    room = {}
+    n = 0
+    for q in rows("SELECT r.job, j.max_parallel FROM runs r JOIN jobs j ON j.id=r.job WHERE r.status='queued'"):
+        left = room.setdefault(q["job"], (q["max_parallel"] - busy.get(q["job"], 0)) if q["max_parallel"] else 10 ** 9)
+        if left > 0:
+            room[q["job"]] -= 1
+            n += 1
+    if MAX_RUNS:
+        n = min(n, max(0, MAX_RUNS - sum(busy.values())))
+    return n
 
 
 def set_steps(rid: str, steps: list[dict], meta: dict):

@@ -10,6 +10,7 @@ server:
   insecure_cookie: false              # CONDUIT_INSECURE_COOKIE  true only for plain-HTTP development
   trigger_depth: 3                    # CONDUIT_TRIGGER_DEPTH  max. ctx.trigger chain; a job twice in one chain is refused
   requeue_max: 2                      # CONDUIT_REQUEUE_MAX  attempts of a run whose agent was lost (1 = never re-queue)
+  max_runs: 0                         # CONDUIT_MAX_RUNS     runs at once over all agents, 0 = no limit (per job: job settings)
 
 security:
   master_key_file: /keys/master.key   # CONDUIT_MASTER_KEY_FILE  32-byte hex key that encrypts secrets; keep off the data volume

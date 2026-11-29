@@ -184,6 +184,7 @@ function jobForm(j = {}) {
     <datalist id="dl-folders">${folders.map(f => `<option value="${esc(f)}">`).join('')}</datalist>
     <label>Tags (comma-separated)</label><input name="tags" value="${esc((j.tags || []).join(', '))}" placeholder="java, nomad, demo">
     <label>Agent labels (comma-separated; only agents with all of them take this job)</label><input name="labels" value="${esc((j.labels || []).join(', '))}" placeholder="docker, arm64">
+    <label>Max. parallel runs (empty = no limit; 1 = one after the other, e.g. for deploys)</label><input name="max_parallel" type="number" min="0" max="1000" value="${j.max_parallel || ''}">
     <input type="hidden" name="poll" value="0"><label class="check"><input type="checkbox" name="poll" value="1"${j.poll ? ' checked' : ''}> Watch branch: run automatically on a new commit (http(s) repositories only)</label>`;
 }
 function newJob() {
