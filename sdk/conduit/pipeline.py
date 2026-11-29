@@ -2,10 +2,15 @@
 
 ``needs``: dependency; the step only runs after the named ones succeeded (otherwise skipped).
 ``after``: ordering only; the step runs after the named ones, however they ended.
+``when``: condition; a callable ``when(ctx) -> bool``, or on build parameters: ``"publish"`` (parameter is true:
+true/1/yes/on/any other non-empty text; ``"!publish"`` the opposite), or ``{"env": "prod", "region": ["eu", "us"],
+"tag": re.compile(r"v\\d+")}`` (all must match: value, any of a list, regex on the whole value). A skipped step
+also skips the steps that ``need`` it.
 Unrelated steps run in parallel (up to ``Pipeline(parallel=…)``, default 4; 1 = sequential).
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -25,6 +30,39 @@ class Step:
     when: Callable | None = None   # when(ctx) -> bool; False → step is skipped
     title: str = ""                # shown instead of the name in the flow graph
     description: str = ""          # one line under it; default: first docstring line
+    cond: str = ""                 # readable form of a parameter condition (shown in the UI)
+
+
+FALSE = ("", "false", "0", "no", "off")
+
+
+def param_true(v) -> bool:
+    return str(v if v is not None else "").strip().lower() not in FALSE
+
+
+def condition(when) -> tuple[Callable | None, str]:
+    """``when`` as given to ``step`` → (callable, readable text)."""
+    if when is None or callable(when):
+        return when, ""
+    if isinstance(when, str):
+        neg, name = when.startswith("!"), when.lstrip("!").strip()
+        if not name:
+            raise ValueError("when: empty parameter name")
+        return (lambda ctx: param_true(ctx.params.get(name)) != neg), f"if {'not ' if neg else ''}{name}"
+    if isinstance(when, dict):
+        def one(v, want):
+            v = "" if v is None else str(v)
+            if isinstance(want, re.Pattern):
+                return bool(want.fullmatch(v))
+            if isinstance(want, (list, tuple, set)):
+                return v in {str(w) for w in want}
+            if isinstance(want, bool):
+                return param_true(v) == want
+            return v == str(want)
+        show = lambda w: f"/{w.pattern}/" if isinstance(w, re.Pattern) else " | ".join(map(str, w)) if isinstance(w, (list, tuple, set)) else str(w)
+        return (lambda ctx: all(one(ctx.params.get(k), w) for k, w in when.items())), \
+            "if " + ", ".join(f"{k} = {show(w)}" for k, w in when.items())
+    raise TypeError("when: callable, parameter name or {parameter: value}")
 
 
 class Pipeline:
@@ -47,8 +85,9 @@ class Pipeline:
                 raise ValueError(f"Step {n!r} defined twice")
             ref = lambda d: d if isinstance(d, str) else getattr(d, "__conduit_step__", d.__name__)
             desc = description if description is not None else ((fn.__doc__ or "").strip().splitlines() or [""])[0]
-            self.steps[n] = Step(n, fn, [ref(d) for d in needs], [ref(d) for d in after], image, allow_failure, when,
-                                 title, desc)
+            fn_when, cond = condition(when)
+            self.steps[n] = Step(n, fn, [ref(d) for d in needs], [ref(d) for d in after], image, allow_failure, fn_when,
+                                 title, desc, cond)
             fn.__conduit_step__ = n
             return fn
         return deco
@@ -77,5 +116,6 @@ class Pipeline:
 
     def describe(self) -> list[dict]:
         return [{"name": s.name, "needs": s.needs, "after": s.after, "image": s.image or self.image or "host",
-                 **({"title": s.title} if s.title else {}), **({"description": s.description} if s.description else {})}
+                 **({"title": s.title} if s.title else {}), **({"description": s.description} if s.description else {}),
+                 **({"when": s.cond} if s.cond else {})}
                 for s in self.order()]

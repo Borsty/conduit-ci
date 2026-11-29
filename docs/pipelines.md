@@ -89,7 +89,7 @@ the filter is refused with 400. The pipeline card shows the latest run per branc
 | `allow_failure` | A failure is shown as such but does not fail the run. |
 | `title` | Shown instead of the name in the flow graph (the name stays the id for `needs`, tabs and logs). |
 | `description` | One line under the title; default: the first line of the docstring. |
-| `when` | `callable(ctx) -> bool`; `False` skips the step. |
+| `when` | Condition; skips the step when not met (steps that `need` it are skipped too). `callable(ctx) -> bool`, or on build parameters: `"publish"` (true: anything but empty/false/0/no/off), `"!publish"` (the opposite), or `{"env": "prod", "region": ["eu", "us"], "tag": re.compile(r"v\d+")}` (all must match: equal, one of a list, whole-value regex). Parameter conditions are shown on the step in the run graph. |
 
 Steps without a relation run in parallel, at most `Pipeline(parallel=N)` at once (`1` = sequential).
 Cycles and unknown dependencies are reported before anything runs.

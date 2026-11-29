@@ -281,6 +281,7 @@ table.acts tr.cached { opacity: .6; } table.acts tr.err td { color: var(--err); 
 
 td.nw { white-space: nowrap; }
 @media (max-width: 1300px) { .widgets.none { display: none; } }
+.node .cond { color: var(--acc); font-size: 11px; margin: 0 0 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .node .desc { color: var(--mute); font-size: 12px; margin: 2px 0 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .brs { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 8px 0; }

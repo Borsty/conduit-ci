@@ -620,10 +620,11 @@ class Run:
     def _skip_reason(self, s, state, ctx):
         if self.only and s.name not in self.only:
             return "not selected"
-        if any(state[d] not in ("success", "allowed_failure") for d in s.needs):
-            return "dependency failed"
+        bad = [d for d in s.needs if state[d] not in ("success", "allowed_failure")]
+        if bad:
+            return "dependency skipped" if all(state[d] == "skipped" for d in bad) else "dependency failed"
         if s.when and not s.when(ctx):
-            return "condition not met"
+            return f"condition not met ({s.cond[3:]})" if s.cond else "condition not met"
         return None
 
     def _run_step(self, s, ctx) -> str:
