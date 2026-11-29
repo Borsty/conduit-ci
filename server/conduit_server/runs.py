@@ -144,6 +144,24 @@ def test_trend(pipeline: str, limit=30) -> list[dict]:
                 "GROUP BY run ORDER BY number DESC LIMIT ?) ORDER BY number", (pipeline, limit))
 
 
+def step_times(pipeline: str, limit=10) -> dict:
+    """Median duration of each step over the pipeline's last ``limit`` successful runs (for the ETA), and of the run."""
+    steps, total = {}, []
+    for r in rows("SELECT steps, started, finished FROM runs WHERE pipeline=? AND status='success' "
+                  "ORDER BY number DESC LIMIT ?", (pipeline, limit)):
+        if r["started"] and r["finished"]:
+            total.append(r["finished"] - r["started"])
+        for s in json.loads(r["steps"] or "[]"):
+            if s.get("status") == "success" and s.get("duration"):   # 0 = restored by a re-run
+                steps.setdefault(s["name"], []).append(s["duration"])
+
+    def med(v):
+        v = sorted(v)
+        return round(v[len(v) // 2] if len(v) % 2 else (v[len(v) // 2 - 1] + v[len(v) // 2]) / 2, 1)
+    return {"runs": len(total), "total": med(total) if total else None,
+            "steps": {k: {"median": med(v), "max": round(max(v), 1), "n": len(v)} for k, v in steps.items()}}
+
+
 def flaky_tests(pipeline: str, limit=30) -> list[dict]:
     """Cases that both failed and passed within the last ``limit`` runs that reported tests. Only non-passed cases
     are stored, so a case counts as passed in a run whose report with the same label does not list it. Flaky: the

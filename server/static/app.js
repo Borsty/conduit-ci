@@ -273,14 +273,14 @@ let es = null, drawQ = false;   // live stream of the run view (SSE); polling on
 function stopStream() { if (es) { es.close(); es = null; } }
 function redraw() { if (drawQ) return; drawQ = true; requestAnimationFrame(() => { drawQ = false; if (RUN.run && location.hash === '#/runs/' + RUN.id) drawRun(RUN.run); }); }
 async function viewRun(id) {
-  if (RUN.id !== id) Object.assign(RUN, { id, after: 0, events: [], step: null, run: null, tests: [], trend: null, flaky: [], trendKey: '' });
+  if (RUN.id !== id) Object.assign(RUN, { id, after: 0, events: [], step: null, run: null, tests: [], trend: null, flaky: [], trendKey: '', times: null, timesFor: '', act: [], actKey: '' });
   shell('#/runs', '<div class="empty">loading …</div>');
   stopStream();
   if (!window.EventSource) return pollRun();
   const src = new EventSource(`api/runs/${id}/stream?after=${RUN.after}`);
   es = src;
   src.addEventListener('events', e => { if (es !== src) return; const evs = JSON.parse(e.data); RUN.events.push(...evs); RUN.after = evs.at(-1).seq; redraw(); });
-  src.addEventListener('run', e => { if (es !== src) return; const d = JSON.parse(e.data); RUN.run = d.run; RUN.appr = d.approvals; RUN.kids = d.kids; RUN.arts = d.artifacts || []; RUN.tests = d.tests || []; loadTrend(d.run); redraw(); });
+  src.addEventListener('run', e => { if (es !== src) return; const d = JSON.parse(e.data); RUN.run = d.run; RUN.appr = d.approvals; RUN.kids = d.kids; RUN.arts = d.artifacts || []; RUN.tests = d.tests || []; loadTrend(d.run); loadTimes(d.run); redraw(); });
   src.addEventListener('end', () => { if (es === src) stopStream(); });
   src.onerror = () => {   // dropped connection: the browser reconnects by itself (Last-Event-ID); closed for good (401/503): polling
     if (es === src && src.readyState === EventSource.CLOSED) { stopStream(); pollRun(); }
@@ -291,7 +291,7 @@ async function refreshRun(force = false) {
   const id = RUN.id;
   const [run, evs, appr, kids, arts, tests] = await Promise.all([api(`/runs/${id}`), api(`/runs/${id}/events?after=${RUN.after}`), api(`/runs/${id}/approvals`), api(`/runs?parent=${id}`), api(`/runs/${id}/artifacts`), api(`/runs/${id}/tests`)]);
   if (RUN.id !== id) return;
-  RUN.appr = appr; RUN.kids = kids; RUN.run = run; RUN.arts = arts; RUN.tests = tests; loadTrend(run);
+  RUN.appr = appr; RUN.kids = kids; RUN.run = run; RUN.arts = arts; RUN.tests = tests; loadTrend(run); loadTimes(run);
   RUN.events.push(...evs); if (evs.length) RUN.after = evs.at(-1).seq;
   const done = ['success', 'failed', 'cancelled'].includes(run.status) && !kids.some(k => !['success', 'failed', 'cancelled'].includes(k.status));
   if (done && !evs.length && !force && document.getElementById('log')) { clearInterval(timer); return; }
@@ -312,9 +312,15 @@ function drawRun(run) {
   if (theme.accent && CSS.supports('color', theme.accent)) main.style.setProperty('--acc', theme.accent); else main.style.removeProperty('--acc');
   const logEl = document.getElementById('log');
   const stick = !logEl || logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 30;
-  const runtime = run.started ? dur((run.finished || Date.now() / 1000) - run.started) : '–';
+  const now = Date.now() / 1000, runtime = run.started ? dur((run.finished || now) - run.started) : '–', eta = runEta(run, now);
+  const nodeTime = s => {
+    const [el, med] = stepEta(s, now);
+    if (el == null) return s.duration != null ? dur(s.duration) : s.reason ? esc(s.reason) : '–';
+    return dur(el) + (med ? (el > med * 1.2 ? ` <span class="eta" title="usually ${dur(med)}">⚠ usually ${dur(med)}</span>` : ` <span class="eta">/ ~${dur(med)}</span>`) : '');
+  };
+  const nodeBar = s => { const [el, med] = stepEta(s, now); return el != null && med ? ` style="width:${Math.min(97, 100 * el / med).toFixed(1)}%"` : ''; };
   const graph = levels(run.steps).map(col => `<div class="col">${col.map(s => `<div class="node ${esc(s.status)} ${RUN.step === s.name ? 'sel' : ''}" data-step="${esc(s.name)}">
-      <div class="n"><span>${esc(s.name)}</span>${st(s.status || 'pending')}</div><div class="img" title="${esc(s.image)}${s.after?.length ? ' · after: ' + esc(s.after.join(', ')) : ''}">${esc(s.image || '')} · ${s.duration != null ? dur(s.duration) : s.reason ? esc(s.reason) : '–'}</div><div class="bar"></div></div>`).join('')}</div>`).join('');
+      <div class="n"><span>${esc(s.name)}</span>${st(s.status || 'pending')}</div><div class="img" title="${esc(s.image)}${s.after?.length ? ' · after: ' + esc(s.after.join(', ')) : ''}">${esc(s.image || '')} · ${nodeTime(s)}</div><div class="bar"${nodeBar(s)}></div></div>`).join('')}</div>`).join('');
   const logs = RUN.events.filter(e => (e.kind === 'log' || e.kind === 'step_end') && (!RUN.step || e.step === RUN.step));
   let ln = 0;
   const lines = logs.map(e => {
@@ -329,16 +335,16 @@ function drawRun(run) {
     ${run.status === 'queued' ? `<button class="btn sm danger" data-act="cancel" data-id="${run.id}">Cancel</button>` : ['starting', 'running'].includes(run.status) ? (run.cancel_req ? '<span class="sub">aborting…</span>' : `<button class="btn sm danger" data-act="cancel" data-id="${run.id}">■ Abort</button>`) : ''}
     ${run.job && ['failed', 'cancelled'].includes(run.status) && (run.steps || []).some(s => s.status === 'success') ? `<button class="btn sm" data-act="rerun" data-id="${run.id}" title="New run of the same commit that skips the steps that passed">↻ From failed step</button>` : ''}
     ${run.job ? `<button class="btn sm pri" data-act="trigger" data-id="${run.job}">↻ Run again</button>` : ''}</div>
-    <div class="meta" style="margin-top:8px"><span>⏱ ${runtime}</span><span>${esc(run.source)}${run.agent ? ' · ' + esc(run.agent) : ''}</span>${m.host ? `<span>🖥 ${esc(m.host)}</span>` : ''}${m.branch ? `<span>⎇ ${esc(m.branch)}</span>` : ''}${m.commit ? `<span class="mono">${esc(m.commit)} ${esc(m.message || '')}</span>` : ''}<span>by ${esc(m.by || '?')}</span><span>${ago(run.created)}</span>${m.route ? `<span>Route: <b>${esc(ROUTE[m.route] || m.route)}</b></span>` : ''}${m.parent ? `<span>↖ <a href="#/runs/${esc(m.parent)}">Release-Run</a></span>` : ''}${m.rerun_of ? `<span>↻ <a href="#/runs/${esc(m.rerun_of)}">re-run of #${esc(m.rerun_number)}</a></span>` : ''}${m.params && Object.keys(m.params).length ? `<span class="mono">${esc(Object.entries(m.params).map(([k, v]) => k + '=' + v).join(' '))}</span>` : ''}</div></div>
+    <div class="meta" style="margin-top:8px"><span>⏱ ${runtime}${eta != null ? ` · ETA ~${dur(eta)}` : ''}</span>${RUN.times?.total && !['running', 'starting'].includes(run.status) ? `<span class="sub" title="median of the last ${RUN.times.runs} successful runs">usually ${dur(RUN.times.total)}</span>` : ''}<span>${esc(run.source)}${run.agent ? ' · ' + esc(run.agent) : ''}</span>${m.host ? `<span>🖥 ${esc(m.host)}</span>` : ''}${m.branch ? `<span>⎇ ${esc(m.branch)}</span>` : ''}${m.commit ? `<span class="mono">${esc(m.commit)} ${esc(m.message || '')}</span>` : ''}<span>by ${esc(m.by || '?')}</span><span>${ago(run.created)}</span>${m.route ? `<span>Route: <b>${esc(ROUTE[m.route] || m.route)}</b></span>` : ''}${m.parent ? `<span>↖ <a href="#/runs/${esc(m.parent)}">Release-Run</a></span>` : ''}${m.rerun_of ? `<span>↻ <a href="#/runs/${esc(m.rerun_of)}">re-run of #${esc(m.rerun_number)}</a></span>` : ''}${m.params && Object.keys(m.params).length ? `<span class="mono">${esc(Object.entries(m.params).map(([k, v]) => k + '=' + v).join(' '))}</span>` : ''}</div></div>
     ${(RUN.appr || []).filter(a => a.status === 'pending').map(a => `<div class="card approval"><b>⏸ ${esc(a.step)}</b> awaits approval: ${esc(a.message)} <span class="sp" style="flex:1"></span><button class="btn sm pri" data-act="approve" data-id="${run.id}" data-step="${esc(a.step)}">✓ Approve</button> <button class="btn sm danger" data-act="reject" data-id="${run.id}" data-step="${esc(a.step)}">Reject</button></div>`).join('')}
     ${RUN.kids?.length ? `<div class="card" style="margin-bottom:16px"><h2>Triggered pipelines</h2><table class="runs"><tbody>${RUN.kids.map(k => `<tr class="click" data-go="#/runs/${k.id}"><td>${st(k.status)}</td><td><b>${esc(k.pipeline)}</b> #${k.number}</td><td class="mono">${esc(Object.entries(k.meta.params || {}).map(([a, b]) => a + '=' + b).join(' '))}</td><td>${k.finished && k.started ? dur(k.finished - k.started) : '–'}</td></tr>`).join('')}</tbody></table></div>` : ''}
     ${testCard()}
     <div class="card" style="margin-bottom:16px"><h2>Flow</h2><div class="graph">${graph || '<span class="sub">Steps appear once an agent picks up the run …</span>'}</div></div>
-    <div class="split"><div><div class="tabs"><button data-step="" class="${RUN.step ? '' : 'on'}">All steps</button>${run.steps.map(s => `<button data-step="${esc(s.name)}" class="${RUN.step === s.name ? 'on' : ''}">${esc(s.name)}</button>`).join('')}</div>
-      <div class="log" id="log">${lines || '<div class="l"><span></span><span></span><span class="ev">no output yet</span></div>'}</div></div>
+    <div class="split"><div><div class="tabs"><button data-step="" class="${RUN.step ? '' : 'on'}">All steps</button>${run.steps.map(s => `<button data-step="${esc(s.name)}" class="${RUN.step === s.name ? 'on' : ''}">${esc(s.name)}</button>`).join('')}<button class="tgl ${CONSOLE ? 'on' : ''}" data-act="console" title="Show or hide the raw log">▤ Console</button></div>
+      ${activityHtml(run)}${CONSOLE ? `<div class="log" id="log">${lines || '<div class="l"><span></span><span></span><span class="ev">no output yet</span></div>'}</div>` : RUN.act.length ? '' : '<div class="empty">Console hidden. Docker builds, Maven and Nomad deploys show up here as progress panels.</div>'}</div>
       <div class="widgets"><h2>Results</h2>${widgets || '<div class="sub">The pipeline can show badges, metrics, links, tables and text here with <code>ctx.ui.*</code>.</div>'}${artCard(run)}</div></div>`;
   const nl = document.getElementById('log');
-  if (stick) nl.scrollTop = nl.scrollHeight; else nl.scrollTop = logEl.scrollTop;
+  if (nl) nl.scrollTop = stick || !logEl ? nl.scrollHeight : logEl.scrollTop;
 }
 document.addEventListener('click', e => { const s = e.target.closest('[data-step]'); if (s && !s.closest('[data-act]') && RUN.id && location.hash.startsWith('#/runs/')) { RUN.step = s.dataset.step === RUN.step ? null : (s.dataset.step || null); if (RUN.run) drawRun(RUN.run); else refreshRun(true); } });
 
@@ -646,3 +652,114 @@ async function boot() {
 }
 window.addEventListener('hashchange', route);
 boot();
+
+// ---------- Progress panels from the log (docker build, Maven, Nomad) and ETA from recent step times ----------
+const RX = {
+  bk: /^#(\d+) \[(?:([^\]\s]+) )?(\d+)\/(\d+)\] (.*)$/, bkDone: /^#(\d+) (DONE ([\d.]+)s|CACHED|ERROR.*)$/, legacy: /^Step (\d+)\/(\d+) : (.*)$/,
+  mvnMod: /^\[INFO\] Building (.+?) (\S+)\s+\[(\d+)\/(\d+)\]$/, mvnGoal: /^\[INFO\] --- (.+?) @ (\S+) ---$/,
+  mvnTests: /^\[(?:INFO|WARNING|ERROR)\] Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+)$/,
+  mvnReactor: /^\[INFO\] (.+?) [. ]{2,}(SUCCESS|FAILURE|SKIPPED)(?: \[\s*([^\]]+)\])?$/, mvnEnd: /^\[(?:INFO|ERROR)\] BUILD (SUCCESS|FAILURE)/,
+  nmd: /^\s*(?:==>\s*)?(?:\d{4}-\d\d-\d\dT[\d:.]+\S*:\s*)?(.*)$/, nmdTg: /^\s*(\S+)\s+(?:(true|false)\s+)?(\d+)\s+(\d+)\s+(\d+)\s+(\d+)(?:\s+(\S.*))?$/,
+};
+function parseActivity(lines) {   // lines: [{text, cmd}] of one step
+  const out = [];
+  let dk = null, mv = null, nm = null;
+  for (const { text, cmd } of lines) {
+    if (cmd) {
+      if (/\bdocker (buildx )?build\b/.test(text)) out.push(dk = { kind: 'docker', cmd: text, stages: {}, total: 0, legacy: 0, done: null });
+      else if (/(^|[\s/])(mvnw?|mvn)\s/.test(text)) out.push(mv = { kind: 'maven', cmd: text, modules: [], total: 0, goal: '', tests: null, result: null });
+      else if (/\bnomad job (run|plan)\b/.test(text)) out.push(nm = { kind: 'nomad', cmd: text, mode: /job plan/.test(text) ? 'plan' : 'run', phase: 'starting', allocs: 0, groups: {}, status: '', changes: [] });
+      continue;
+    }
+    let m;
+    if (dk && !dk.done) {
+      if ((m = RX.bk.exec(text))) { const s = dk.stages[m[1]] ??= { n: +m[3], of: +m[4], stage: m[2] || '', what: m[5], st: 'run' }; dk.total = Math.max(dk.total, +m[4]); }
+      else if ((m = RX.bkDone.exec(text)) && dk.stages[m[1]]) Object.assign(dk.stages[m[1]], { st: m[2].startsWith('DONE') ? 'ok' : m[2] === 'CACHED' ? 'cached' : 'err', secs: m[3] ? +m[3] : null });
+      else if ((m = RX.legacy.exec(text))) { dk.legacy = +m[1]; dk.total = +m[2]; dk.cur = m[3]; }
+      else if (/naming to |^Successfully (built|tagged)/.test(text)) dk.done = 'ok';
+      else if (/^ERROR: |failed to solve/.test(text)) dk.done = 'err';
+    }
+    if (mv && !mv.result) {
+      if ((m = RX.mvnMod.exec(text))) { mv.modules.push({ name: m[1], n: +m[3] }); mv.total = +m[4]; mv.goal = ''; }
+      else if ((m = RX.mvnGoal.exec(text))) mv.goal = m[1];
+      else if ((m = RX.mvnTests.exec(text))) { const t = mv.tests ??= { run: 0, fail: 0, err: 0, skip: 0 }; t.run += +m[1]; t.fail += +m[2]; t.err += +m[3]; t.skip += +m[4]; }
+      else if ((m = RX.mvnReactor.exec(text))) { const x = mv.modules.find(o => o.name === m[1]); if (x) Object.assign(x, { st: m[2], took: m[3] }); }
+      else if ((m = RX.mvnEnd.exec(text))) mv.result = m[1];
+    }
+    if (nm) {
+      const t = RX.nmd.exec(text)[1];
+      if (/^Monitoring evaluation/.test(t)) nm.phase = 'evaluating';
+      else if (/^Allocation ".+" created/.test(t)) nm.allocs++;
+      else if (/^Monitoring deployment/.test(t)) nm.phase = 'deploying';
+      else if ((m = /^(?:✓|!|✗)?\s*Deployment ".+" (successful|failed|cancelled)/i.exec(t))) { nm.status = m[1].toLowerCase(); nm.phase = 'done'; }
+      else if ((m = /^Status\s+=\s+(\S+)/.exec(t))) nm.status = nm.phase === 'done' ? nm.status : m[1];
+      else if ((m = /^Evaluation status changed: "(\w+)" -> "(\w+)"/.exec(t))) nm.eval = m[2];
+      else if ((m = /^([+\-~]\/?[+\-]?)\s*(Job|Task Group|Task): "([^"]+)"(.*)$/.exec(t)) && nm.changes.length < 20) nm.changes.push({ op: m[1], what: m[2], name: m[3], rest: m[4].trim() });
+      else if (/^Task Group\s+/.test(t)) nm.cols = /Auto Revert/.test(t);
+      else if (nm.cols !== undefined && (m = RX.nmdTg.exec(text))) nm.groups[m[1]] = { desired: +m[3], placed: +m[4], healthy: +m[5], unhealthy: +m[6] };
+      else if (/^Job Warnings|^Error /.test(t)) nm.err = t;
+    }
+  }
+  return out;
+}
+function bar(frac, tone = 'run') { return `<div class="pbar"><i style="width:${Math.max(0, Math.min(100, frac * 100)).toFixed(1)}%;--c:var(--${tone})"></i></div>`; }
+function actPanel(step, a, running) {
+  if (a.kind === 'docker') {
+    const S = Object.values(a.stages).sort((x, y) => x.stage.localeCompare(y.stage) || x.n - y.n);
+    const done = a.legacy ? a.legacy - (a.done ? 0 : 1) : S.filter(s => s.st !== 'run').length, of = a.legacy ? a.total : S.length || a.total;
+    const tone = a.done === 'err' || S.some(s => s.st === 'err') ? 'err' : a.done ? 'ok' : 'run';
+    return `<div class="act"><div class="row"><b>🐳 docker build</b><span class="sub">${esc(step)}</span><span style="flex:1"></span><span>${a.done ? (a.done === 'ok' ? '✓ built' : '✗ failed') : running ? `${done}/${of || '?'} steps` : 'stopped'}</span></div>
+      ${bar(a.done === 'ok' ? 1 : of ? done / of : 0, tone)}
+      ${a.legacy ? `<div class="mono sub">${esc(a.cur || '')}</div>` : `<table class="acts">${S.map(s => `<tr class="${s.st}"><td>${s.st === 'ok' ? '✓' : s.st === 'cached' ? '⟳' : s.st === 'err' ? '✗' : '…'}</td><td class="sub">${esc(s.stage)} ${s.n}/${s.of}</td><td class="mono">${esc(s.what.slice(0, 120))}</td><td class="sub">${s.st === 'cached' ? 'cached' : s.secs != null ? dur(s.secs) : ''}</td></tr>`).join('')}</table>`}</div>`;
+  }
+  if (a.kind === 'maven') {
+    const cur = a.modules.at(-1), doneN = a.modules.filter(m => m.st).length || (cur ? cur.n - (a.result ? 0 : 1) : 0);
+    const t = a.tests, tone = a.result === 'FAILURE' ? 'err' : a.result ? 'ok' : 'run';
+    return `<div class="act"><div class="row"><b>☕ Maven</b><span class="sub">${esc(step)}</span><span style="flex:1"></span><span>${a.result ? (a.result === 'SUCCESS' ? '✓ BUILD SUCCESS' : '✗ BUILD FAILURE') : cur ? `module ${cur.n}/${a.total}` : running ? 'starting …' : 'stopped'}</span></div>
+      ${bar(a.result === 'SUCCESS' ? 1 : a.total ? doneN / a.total : 0, tone)}
+      ${!a.result && cur ? `<div class="sub">${esc(cur.name)}${a.goal ? ` · <span class="mono">${esc(a.goal)}</span>` : ''}</div>` : ''}
+      ${t ? `<div class="row" style="gap:6px;margin-top:4px"><span class="st" style="--c:var(--ok)">${t.run - t.fail - t.err - t.skip} passed</span>${t.fail + t.err ? `<span class="st" style="--c:var(--err)">${t.fail + t.err} failed</span>` : ''}${t.skip ? `<span class="st" style="--c:var(--dim)">${t.skip} skipped</span>` : ''}</div>` : ''}
+      ${a.modules.length > 1 ? `<table class="acts">${a.modules.map(m => `<tr class="${m.st === 'SUCCESS' ? 'ok' : m.st === 'FAILURE' ? 'err' : m.st ? 'cached' : 'run'}"><td>${m.st === 'SUCCESS' ? '✓' : m.st === 'FAILURE' ? '✗' : m.st ? '–' : m === cur && !a.result ? '…' : '·'}</td><td>${esc(m.name)}</td><td class="sub">${esc(m.took || '')}</td></tr>`).join('')}</table>` : ''}</div>`;
+  }
+  const G = Object.entries(a.groups), tone = a.status === 'successful' ? 'ok' : ['failed', 'cancelled'].includes(a.status) || a.err ? 'err' : 'run';
+  const want = G.reduce((s, [, g]) => s + g.desired, 0), ok = G.reduce((s, [, g]) => s + g.healthy, 0);
+  return `<div class="act"><div class="row"><b>◆ Nomad ${a.mode}</b><span class="sub">${esc(step)}</span><span style="flex:1"></span><span>${a.mode === 'plan' ? `${a.changes.length} change${a.changes.length === 1 ? '' : 's'}` : a.status ? esc(a.status) : running ? esc(a.phase) : 'stopped'}</span></div>
+    ${a.mode === 'run' ? bar(a.status === 'successful' ? 1 : want ? ok / want : { starting: .05, evaluating: .2, deploying: .4 }[a.phase] || 0, tone) : ''}
+    ${a.changes.length ? `<div class="mono sub">${a.changes.map(c => `${esc(c.op)} ${esc(c.what)} "${esc(c.name)}" ${esc(c.rest)}`).join('<br>')}</div>` : ''}
+    ${G.length ? `<table class="acts"><tr class="sub"><td>Group</td><td>desired</td><td>placed</td><td>healthy</td><td>unhealthy</td></tr>${G.map(([n, g]) => `<tr><td>${esc(n)}</td><td>${g.desired}</td><td>${g.placed}</td><td>${g.healthy}</td><td>${g.unhealthy || ''}</td></tr>`).join('')}</table>` : a.allocs ? `<div class="sub">${a.allocs} allocation(s) created</div>` : ''}
+    ${a.err ? `<div class="bad">${esc(a.err)}</div>` : ''}</div>`;
+}
+function activityHtml(run) {
+  const key = RUN.events.length + ':' + RUN.step;
+  if (RUN.actKey !== key) {
+    RUN.actKey = key;
+    const by = {};
+    for (const e of RUN.events) if (e.kind === 'log' && (!RUN.step || e.step === RUN.step)) (by[e.step] ??= []).push(e);
+    RUN.act = Object.entries(by).flatMap(([s, L]) => parseActivity(L).map(a => [s, a]));
+  }
+  const status = Object.fromEntries((run.steps || []).map(s => [s.name, s.status]));
+  return RUN.act.map(([s, a]) => actPanel(s, a, status[s] === 'running')).join('');
+}
+async function loadTimes(run) {   // once per run view
+  if (RUN.timesFor === run.pipeline) return;
+  RUN.timesFor = run.pipeline;
+  const id = RUN.id, t = await api(`/pipelines/${encodeURIComponent(run.pipeline)}/steptimes?limit=10`).catch(() => null);
+  if (RUN.id === id) { RUN.times = t; redraw(); }
+}
+function stepEta(s, now) {   // [elapsed, expected] of a step, expected from the median of recent successful runs
+  const med = RUN.times?.steps?.[s.name]?.median;
+  return [s.status === 'running' && s.started ? now - s.started : null, med ?? null];
+}
+function runEta(run, now) {   // steps of one level run in parallel: sum over levels of the slowest remaining step
+  if (!RUN.times?.runs || !['running', 'starting'].includes(run.status)) return null;
+  let rest = 0;
+  for (const col of levels(run.steps)) rest += Math.max(0, ...col.map(s => {
+    if (['success', 'failed', 'skipped', 'allowed_failure', 'cancelled'].includes(s.status)) return 0;
+    const [el, med] = stepEta(s, now);
+    return med == null ? 0 : Math.max(0, med - (el || 0));
+  }));
+  return rest;
+}
+setInterval(() => { if (RUN.run && ['running', 'starting'].includes(RUN.run.status)) redraw(); }, 1000);   // live timers and ETA
+let CONSOLE = localStorage.getItem('conduit.console') !== '0';
+document.addEventListener('click', e => { const b = e.target.closest('[data-act="console"]'); if (!b) return; e.stopPropagation(); CONSOLE = !CONSOLE; localStorage.setItem('conduit.console', CONSOLE ? '1' : '0'); if (RUN.run) drawRun(RUN.run); }, true);

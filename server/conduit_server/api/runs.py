@@ -151,6 +151,11 @@ def pipeline_flaky(req, name):
     return runs.flaky_tests(name, max(2, min(100, int(req.q.get("limit", 30)))))
 
 
+@route("GET", "/pipelines/(?P<name>[A-Za-z0-9_.-]{1,64})/steptimes")   # ETA: median step durations
+def pipeline_steptimes(req, name):
+    return runs.step_times(name, max(1, min(50, int(req.q.get("limit", 10)))))
+
+
 @route("GET", "/search/logs")
 def search_logs(req):
     q = (req.q.get("q") or "").strip()

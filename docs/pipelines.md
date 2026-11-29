@@ -184,6 +184,19 @@ Everything else runs normally, including steps that were skipped because of the 
 outside the workspace and the uploads (a pushed image, a started service, files it never uploaded) is not restored:
 a later step that needs a file from an earlier one should `ctx.upload` it.
 
+## Progress panels, console toggle and ETA
+
+The run view reads the step logs and shows a progress panel for each `docker build` (BuildKit steps with
+done/cached/error and their times, or `Step n/m` of the legacy builder), each Maven build (module n/m of the
+reactor, current plugin goal, test counts, reactor summary) and each `nomad job plan`/`nomad job run` (plan changes,
+evaluation → deployment, desired/placed/healthy per task group). Nothing to configure: `ctx.sh`, `docker_build`,
+`kit.maven` and `kit.nomad_deploy` all produce output it recognises. **▤ Console** hides or shows the raw log (kept
+per browser).
+
+Running steps show their elapsed time against the median of the pipeline's last 10 successful runs
+(`GET /api/pipelines/<name>/steptimes?limit=10`), with a warning once a step takes 20 % longer than usual; the run
+header shows an ETA (steps of one level run in parallel, so per level the slowest remaining step counts).
+
 ## Finding things in logs and flaky tests
 
 **Log search** (page *Runs*, `GET /api/search/logs?q=…[&pipeline=…][&ws=…]`): log lines containing the text

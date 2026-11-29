@@ -247,3 +247,13 @@ label.check input { width: auto; margin: 0; }
 .cases { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; }
 .cases summary { cursor: pointer; }
 .cases pre { white-space: pre-wrap; max-height: 320px; overflow: auto; margin: 6px 0 8px; padding: 8px; font-size: 12px; background: rgba(127,127,127,.08); border-radius: 6px; }
+.pbar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin: 6px 0; }
+.pbar i { display: block; height: 100%; background: var(--c); transition: width .4s; }
+.act { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; }
+.act .row { gap: 8px; }
+table.acts { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 4px; }
+table.acts td { padding: 1px 6px 1px 0; vertical-align: top; }
+table.acts td.mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 0; width: 100%; }
+table.acts tr.cached { opacity: .6; } table.acts tr.err td { color: var(--err); }
+.node .eta { font-size: 11px; color: var(--dim); }
+.tabs .tgl { margin-left: auto; }
