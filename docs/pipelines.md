@@ -76,6 +76,7 @@ Cycles and unknown dependencies are reported before anything runs.
 | `ctx.artifact(name, type="image", digest=None)` | Record a build artifact for the Deployments page. |
 | `ctx.upload(*globs, required=True)` | Keep workspace files with the run (e.g. `"dist/*.tar.gz"`), stored under their relative path and downloadable in the run view. No match fails the step unless `required=False`. Returns the names. |
 | `ctx.download(name, run=None, dest=None)` | Fetch an artifact of this run (or of run `run`) into the workspace; returns the path. |
+| `ctx.test_report(*globs, label="", fail=True, upload=False)` | Read JUnit XML reports (Surefire/Failsafe `"**/surefire-reports/TEST-*.xml"`, pytest `--junitxml`, Apidog `apidog run … -r junit`, anything JUnit-shaped) and attach them to the run: counts, a per-pipeline trend and the failing cases in the run view (up to 200 cases per report). Fails the step if a test failed or errored, unless `fail=False`; `upload=True` also keeps the XML files as artifacts. Run the test command with `check=False` so the report is read even when it exits non-zero. |
 | `ctx.deployed(job, cluster="default", image=None, ...)` | Record a deployment (done by `kit.nomad_deploy`). |
 | `ctx.trigger(*jobs, params=None, wait=True, timeout=3600)` | Start other pipelines on the server, wait for all, return `{job: status}`. |
 | `ctx.approve(message, timeout=86400)` | Wait for a human to approve in the UI; returns the approver, raises on rejection. Local runs need `CONDUIT_APPROVE=1`. |

@@ -256,14 +256,14 @@ let es = null, drawQ = false;   // live stream of the run view (SSE); polling on
 function stopStream() { if (es) { es.close(); es = null; } }
 function redraw() { if (drawQ) return; drawQ = true; requestAnimationFrame(() => { drawQ = false; if (RUN.run && location.hash === '#/runs/' + RUN.id) drawRun(RUN.run); }); }
 async function viewRun(id) {
-  if (RUN.id !== id) Object.assign(RUN, { id, after: 0, events: [], step: null, run: null });
+  if (RUN.id !== id) Object.assign(RUN, { id, after: 0, events: [], step: null, run: null, tests: [], trend: null, trendKey: '' });
   shell('#/runs', '<div class="empty">loading …</div>');
   stopStream();
   if (!window.EventSource) return pollRun();
   const src = new EventSource(`api/runs/${id}/stream?after=${RUN.after}`);
   es = src;
   src.addEventListener('events', e => { if (es !== src) return; const evs = JSON.parse(e.data); RUN.events.push(...evs); RUN.after = evs.at(-1).seq; redraw(); });
-  src.addEventListener('run', e => { if (es !== src) return; const d = JSON.parse(e.data); RUN.run = d.run; RUN.appr = d.approvals; RUN.kids = d.kids; RUN.arts = d.artifacts || []; redraw(); });
+  src.addEventListener('run', e => { if (es !== src) return; const d = JSON.parse(e.data); RUN.run = d.run; RUN.appr = d.approvals; RUN.kids = d.kids; RUN.arts = d.artifacts || []; RUN.tests = d.tests || []; loadTrend(d.run); redraw(); });
   src.addEventListener('end', () => { if (es === src) stopStream(); });
   src.onerror = () => {   // dropped connection: the browser reconnects by itself (Last-Event-ID); closed for good (401/503): polling
     if (es === src && src.readyState === EventSource.CLOSED) { stopStream(); pollRun(); }
@@ -272,9 +272,9 @@ async function viewRun(id) {
 async function pollRun() { await refreshRun(); clearInterval(timer); timer = setInterval(refreshRun, 1500); }
 async function refreshRun(force = false) {
   const id = RUN.id;
-  const [run, evs, appr, kids, arts] = await Promise.all([api(`/runs/${id}`), api(`/runs/${id}/events?after=${RUN.after}`), api(`/runs/${id}/approvals`), api(`/runs?parent=${id}`), api(`/runs/${id}/artifacts`)]);
+  const [run, evs, appr, kids, arts, tests] = await Promise.all([api(`/runs/${id}`), api(`/runs/${id}/events?after=${RUN.after}`), api(`/runs/${id}/approvals`), api(`/runs?parent=${id}`), api(`/runs/${id}/artifacts`), api(`/runs/${id}/tests`)]);
   if (RUN.id !== id) return;
-  RUN.appr = appr; RUN.kids = kids; RUN.run = run; RUN.arts = arts;
+  RUN.appr = appr; RUN.kids = kids; RUN.run = run; RUN.arts = arts; RUN.tests = tests; loadTrend(run);
   RUN.events.push(...evs); if (evs.length) RUN.after = evs.at(-1).seq;
   const done = ['success', 'failed', 'cancelled'].includes(run.status) && !kids.some(k => !['success', 'failed', 'cancelled'].includes(k.status));
   if (done && !evs.length && !force && document.getElementById('log')) { clearInterval(timer); return; }
@@ -314,6 +314,7 @@ function drawRun(run) {
     <div class="meta" style="margin-top:8px"><span>⏱ ${runtime}</span><span>${esc(run.source)}${run.agent ? ' · ' + esc(run.agent) : ''}</span>${m.host ? `<span>🖥 ${esc(m.host)}</span>` : ''}${m.branch ? `<span>⎇ ${esc(m.branch)}</span>` : ''}${m.commit ? `<span class="mono">${esc(m.commit)} ${esc(m.message || '')}</span>` : ''}<span>by ${esc(m.by || '?')}</span><span>${ago(run.created)}</span>${m.route ? `<span>Route: <b>${esc(ROUTE[m.route] || m.route)}</b></span>` : ''}${m.parent ? `<span>↖ <a href="#/runs/${esc(m.parent)}">Release-Run</a></span>` : ''}${m.params && Object.keys(m.params).length ? `<span class="mono">${esc(Object.entries(m.params).map(([k, v]) => k + '=' + v).join(' '))}</span>` : ''}</div></div>
     ${(RUN.appr || []).filter(a => a.status === 'pending').map(a => `<div class="card approval"><b>⏸ ${esc(a.step)}</b> awaits approval: ${esc(a.message)} <span class="sp" style="flex:1"></span><button class="btn sm pri" data-act="approve" data-id="${run.id}" data-step="${esc(a.step)}">✓ Approve</button> <button class="btn sm danger" data-act="reject" data-id="${run.id}" data-step="${esc(a.step)}">Reject</button></div>`).join('')}
     ${RUN.kids?.length ? `<div class="card" style="margin-bottom:16px"><h2>Triggered pipelines</h2><table class="runs"><tbody>${RUN.kids.map(k => `<tr class="click" data-go="#/runs/${k.id}"><td>${st(k.status)}</td><td><b>${esc(k.pipeline)}</b> #${k.number}</td><td class="mono">${esc(Object.entries(k.meta.params || {}).map(([a, b]) => a + '=' + b).join(' '))}</td><td>${k.finished && k.started ? dur(k.finished - k.started) : '–'}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${testCard()}
     <div class="card" style="margin-bottom:16px"><h2>Flow</h2><div class="graph">${graph || '<span class="sub">Steps appear once an agent picks up the run …</span>'}</div></div>
     <div class="split"><div><div class="tabs"><button data-step="" class="${RUN.step ? '' : 'on'}">All steps</button>${run.steps.map(s => `<button data-step="${esc(s.name)}" class="${RUN.step === s.name ? 'on' : ''}">${esc(s.name)}</button>`).join('')}</div>
       <div class="log" id="log">${lines || '<div class="l"><span></span><span></span><span class="ev">no output yet</span></div>'}</div></div>
@@ -323,6 +324,25 @@ function drawRun(run) {
 }
 document.addEventListener('click', e => { const s = e.target.closest('[data-step]'); if (s && !s.closest('[data-act]') && RUN.id && location.hash.startsWith('#/runs/')) { RUN.step = s.dataset.step === RUN.step ? null : (s.dataset.step || null); if (RUN.run) drawRun(RUN.run); else refreshRun(true); } });
 
+async function loadTrend(run) {   // once per run view, and again when the run's test count changes
+  const key = run.pipeline + ':' + (RUN.tests || []).length + ':' + run.status;
+  if (RUN.trendKey === key || !(RUN.tests || []).length) return;
+  RUN.trendKey = key;
+  const id = RUN.id, t = await api(`/pipelines/${encodeURIComponent(run.pipeline)}/tests?limit=30`).catch(() => null);
+  if (RUN.id === id) { RUN.trend = t; redraw(); }
+}
+function testCard() {
+  const T = (RUN.tests || []).filter(t => !RUN.step || t.step === RUN.step);
+  if (!T.length) return '';
+  const sum = k => T.reduce((a, t) => a + t[k], 0), bad = sum('failed') + sum('errors');
+  const pill = (n, label, c) => n ? `<span class="st" style="--c:${c}">${n} ${label}</span>` : '';
+  const tr = RUN.trend || [], max = Math.max(1, ...tr.map(x => x.total));
+  const trend = tr.length > 1 ? `<div class="trend" title="last ${tr.length} runs">${tr.map(x => `<a href="#/runs/${x.run}" title="#${x.number}: ${x.passed} passed, ${x.failed + x.errors} failed, ${x.skipped} skipped" class="${x.run === RUN.id ? 'cur' : ''}" style="height:${Math.max(8, 100 * x.total / max)}%"><i style="flex:${x.failed + x.errors};background:var(--err)"></i><i style="flex:${x.skipped};background:var(--dim)"></i><i style="flex:${x.passed};background:var(--ok)"></i></a>`).join('')}</div>` : '';
+  const cases = T.flatMap(t => t.cases.map(c => ({ ...c, step: t.step })));
+  return `<div class="card" style="margin-bottom:16px"><h2>Tests</h2><div class="row" style="gap:8px;flex-wrap:wrap">
+    <b>${sum('passed')}/${sum('total')} passed</b>${pill(sum('failed'), 'failed', 'var(--err)')}${pill(sum('errors'), 'errors', 'var(--err)')}${pill(sum('skipped'), 'skipped', 'var(--dim)')}<span class="sub">${dur(sum('time'))} · ${T.map(t => esc(t.label || t.step)).join(', ')}</span><span style="flex:1"></span>${trend}</div>
+    ${cases.length ? `<div class="cases">${cases.map(c => `<details${bad && c.status !== 'skipped' && cases.length < 6 ? ' open' : ''}><summary><span class="st ${c.status === 'skipped' ? 'skipped' : 'failed'}">${esc(c.status)}</span> <b>${esc(c.name)}</b> <span class="sub mono">${esc(c.classname)}</span> <span class="sub">${esc(c.message)}</span></summary>${c.output ? `<pre class="mono">${esc(c.output)}</pre>` : ''}</details>`).join('')}</div>` : ''}</div>`;
+}
 function fsize(n) { return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB'; }
 function artCard(run) {
   const a = (RUN.arts || []).filter(x => !RUN.step || x.step === RUN.step);

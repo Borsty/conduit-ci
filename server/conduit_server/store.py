@@ -35,6 +35,11 @@ CREATE TABLE IF NOT EXISTS audit (seq INTEGER PRIMARY KEY AUTOINCREMENT, t REAL,
   detail TEXT);
 CREATE INDEX IF NOT EXISTS audit_t ON audit(t);
 CREATE INDEX IF NOT EXISTS artifacts_run ON artifacts(run);
+CREATE TABLE IF NOT EXISTS tests (id INTEGER PRIMARY KEY AUTOINCREMENT, run TEXT, pipeline TEXT, number INTEGER,
+  step TEXT, label TEXT, total INTEGER, passed INTEGER, failed INTEGER, errors INTEGER, skipped INTEGER, time REAL,
+  cases TEXT, t REAL);
+CREATE INDEX IF NOT EXISTS tests_run ON tests(run);
+CREATE INDEX IF NOT EXISTS tests_pipeline ON tests(pipeline, number);
 """
 
 # Columns added after the first release: (table, column, type). Existing users stay admin (roles since 2026-11-28).

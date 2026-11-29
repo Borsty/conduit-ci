@@ -21,7 +21,7 @@ import uuid
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
-from . import nomad_steps
+from . import nomad_steps, testreport
 from .client import Client
 from .pipeline import Pipeline, StepFailed
 
@@ -357,6 +357,27 @@ class Context:
                 self.log(f"⬆ {name} (local run: not uploaded)")
             names.append(name)
         return names
+
+    def test_report(self, *patterns: str, label: str = "", fail: bool = True, upload: bool = False) -> dict:
+        """Reads JUnit XML reports (globs relative to the workspace), shows them in the run view and fails the step
+        if a test failed (``fail=False``: only report). Surefire: ``"**/target/surefire-reports/TEST-*.xml"``,
+        Apidog CLI: ``apidog run … -r junit`` then ``"apidog-reports/*.xml"``. ``upload=True`` keeps the files."""
+        files = testreport.files_of(self.workspace, patterns or ("**/TEST-*.xml",))
+        if not files:
+            raise StepFailed(f"test_report: no files match {', '.join(patterns)}")
+        r = testreport.collect(files)
+        bad = r["failed"] + r["errors"]
+        self.log(f"{'✗' if bad else '✓'} tests{' ' + label if label else ''}: {r['passed']} passed, {r['failed']} failed, "
+                 f"{r['errors']} errors, {r['skipped']} skipped ({r['files']} file(s), {r['time']:.1f}s)")
+        for c in r["cases"]:
+            if c["status"] != "skipped":
+                self.log(f"  ✗ {c['classname'] + '.' if c['classname'] else ''}{c['name']}: {c['message']}")
+        self.reporter.emit("tests", step=self.step, label=label[:64], **r)
+        if upload:
+            self.upload(*patterns)
+        if bad and fail:
+            raise StepFailed(f"{bad} test(s) failed")
+        return {k: v for k, v in r.items() if k != "cases"}
 
     def download(self, name: str, run: str | None = None, dest: str | None = None) -> str:
         """Fetches an artifact of this run (or of ``run``) into the workspace (at its name, or ``dest``)."""

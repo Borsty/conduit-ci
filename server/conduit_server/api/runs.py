@@ -128,3 +128,14 @@ def download_artifact(req, rid, aid):
     a = artifacts.find(rid, int(aid))
     path, temp = artifacts.local_path(a)
     return File(path, a["name"], temp=temp)
+
+
+@route("GET", RUN + "/tests")
+def run_tests(req, rid):
+    get_run(rid)
+    return runs.tests(rid)
+
+
+@route("GET", "/pipelines/(?P<name>[A-Za-z0-9_.-]{1,64})/tests")   # trend: totals of the last runs
+def pipeline_tests(req, name):
+    return runs.test_trend(name, min(100, int(req.q.get("limit", 30))))

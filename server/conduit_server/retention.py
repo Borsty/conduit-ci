@@ -22,7 +22,7 @@ KEEP_RUNS = int(os.environ.get("CONDUIT_KEEP_RUNS", 0) or 0)     # per pipeline,
 KEEP_DAYS = float(os.environ.get("CONDUIT_KEEP_DAYS", 0) or 0)   # 0 = no limit
 ARCHIVE = os.environ.get("CONDUIT_ARCHIVE", "").strip()           # "" | file:///dir | s3://bucket/prefix
 INTERVAL = 3600
-TABLES = ("events", "artifacts", "deployments", "approvals")
+TABLES = ("events", "artifacts", "deployments", "approvals", "tests")
 
 
 def enabled() -> bool:

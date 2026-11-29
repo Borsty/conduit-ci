@@ -238,3 +238,12 @@ body:not([data-role="admin"]) :is([data-act="newtoken"], [data-act="deltoken"], 
 
 label.check { display: flex; gap: .5em; align-items: center; }
 label.check input { width: auto; margin: 0; }
+
+/* test reports */
+.trend { display: flex; align-items: flex-end; gap: 2px; height: 32px; }
+.trend a { display: flex; flex-direction: column; width: 6px; border-radius: 2px; overflow: hidden; opacity: .75; }
+.trend a.cur, .trend a:hover { opacity: 1; outline: 1px solid var(--ink); }
+.trend i { display: block; min-height: 0; }
+.cases { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; }
+.cases summary { cursor: pointer; }
+.cases pre { white-space: pre-wrap; max-height: 320px; overflow: auto; margin: 6px 0 8px; padding: 8px; font-size: 12px; background: rgba(127,127,127,.08); border-radius: 6px; }

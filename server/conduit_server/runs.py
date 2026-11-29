@@ -82,6 +82,19 @@ def events_after(rid: str, after: int) -> list[dict]:
     return [{"seq": r["seq"], **json.loads(r["data"])} for r in found]
 
 
+def tests(rid: str) -> list[dict]:
+    return [{**t, "cases": json.loads(t["cases"] or "[]")} for t in
+            rows("SELECT step, label, total, passed, failed, errors, skipped, time, cases FROM tests WHERE run=? "
+                 "ORDER BY id", (rid,))]
+
+
+def test_trend(pipeline: str, limit=30) -> list[dict]:
+    """Totals per run of the last ``limit`` runs of a pipeline that reported tests (oldest first)."""
+    return rows("SELECT * FROM (SELECT run, number, SUM(total) total, SUM(passed) passed, SUM(failed) failed, "
+                "SUM(errors) errors, SUM(skipped) skipped, SUM(time) time, MAX(t) t FROM tests WHERE pipeline=? "
+                "GROUP BY run ORDER BY number DESC LIMIT ?) ORDER BY number", (pipeline, limit))
+
+
 def approvals(rid: str) -> list[dict]:
     return rows("SELECT * FROM approvals WHERE run=?", (rid,))
 
@@ -122,6 +135,7 @@ class _Batch:
         self.status, self.started, self.finished = run["status"], run["started"], run["finished"]
         self.route = None
         self.events, self.artifacts, self.deployments, self.clusters, self.approvals = [], [], [], [], []
+        self.tests = []
 
     def add(self, ev: dict):
         kind = str(ev.get("kind", ""))[:32]
@@ -155,6 +169,17 @@ class _Batch:
         self.artifacts.append((r["id"], r["pipeline"], r["number"], str(step)[:64], str(ev.get("type", "image"))[:16],
                                str(ev.get("name", ""))[:300], str(ev.get("digest") or "")[:100], t))
 
+    def on_tests(self, ev, t, step):
+        """Test report of ctx.test_report: counts and non-passed cases in their own table, the event stays small."""
+        r, n = self.run, lambda k: max(0, int(ev.get(k) or 0))
+        s = lambda c, k, cap: str(c.get(k) or "")[:cap]
+        cases = [{"name": s(c, "name", 300), "classname": s(c, "classname", 300), "status": s(c, "status", 16),
+                  "time": float(c.get("time") or 0), "message": s(c, "message", 500), "output": s(c, "output", 2000)}
+                 for c in (ev.pop("cases", None) or [])[:200] if isinstance(c, dict)]
+        self.tests.append((r["id"], r["pipeline"], r["number"], str(step)[:64], str(ev.get("label") or "")[:64],
+                           n("total"), n("passed"), n("failed"), n("errors"), n("skipped"),
+                           float(ev.get("time") or 0), json.dumps(cases, ensure_ascii=False)[:1_000_000], t))
+
     def on_deploy(self, ev, t, step):
         r, cluster = self.run, str(ev.get("cluster") or "default")[:64]
         self.deployments.append((r["id"], r["pipeline"], r["number"], str(step)[:64], cluster,
@@ -178,6 +203,8 @@ class _Batch:
             c.executemany("INSERT INTO events (run,t,kind,step,data) VALUES (?,?,?,?,?)", self.events)
             c.executemany("INSERT INTO artifacts (run,pipeline,number,step,kind,name,digest,t) VALUES (?,?,?,?,?,?,?,?)",
                           self.artifacts)
+            c.executemany("INSERT INTO tests (run,pipeline,number,step,label,total,passed,failed,errors,skipped,time,"
+                          "cases,t) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", self.tests)
             c.executemany("INSERT INTO deployments (run,pipeline,number,step,cluster,namespace,job,image,t) "
                           "VALUES (?,?,?,?,?,?,?,?,?)", self.deployments)
             # clusters appear with their first deploy; secret names follow the latest deploy
@@ -346,7 +373,8 @@ def stream_frames(rid: str, after: int) -> Iterator[str]:
             out.append(f"id: {after}\nevent: events\ndata: {json.dumps(evs, ensure_ascii=False)}\n\n")
             if full_page:
                 gen = -1   # send the rest right away
-        state = json.dumps({"run": run, "approvals": approvals(rid), "kids": kids, "artifacts": artifacts.listing(rid)},
+        state = json.dumps({"run": run, "approvals": approvals(rid), "kids": kids, "artifacts": artifacts.listing(rid),
+                            "tests": tests(rid)},
                            ensure_ascii=False)
         if state != last_state:
             out.append(f"event: run\ndata: {state}\n\n")
