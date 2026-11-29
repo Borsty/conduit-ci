@@ -67,7 +67,7 @@ function shell(active, inner) {
   $app.innerHTML = `<div class="shell"><aside class="side"><div class="brand"><img src="favicon.svg" alt=""><span class="bt">Conduit CI</span></div>
     <select id="wssel" class="wssel" aria-label="Workspace"><option value="">All workspaces</option>${WSLIST.map(w => `<option value="${esc(w.name)}" ${w.name === WS ? 'selected' : ''}>${esc(w.title || w.name)}</option>`).join('')}</select>
     <nav class="nav">${nav.map(([h, t, d]) => `<a href="${h}" class="${active === h ? 'on' : ''}${h === '#/docs' ? ' nophone' : ''}">${ic(d)}<span class="l">${t}</span><span class="s">${SHORT[h] || t}</span></a>`).join('')}<a href="monitor.html${WS ? '#ws=' + encodeURIComponent(WS) : ''}" target="_blank" rel="noopener">${ic('M3 5h18v12H3zM8 21h8M12 17v4M7 13l3-3 2 2 4-4')}<span class="l">Build-Monitor ↗</span><span class="s">Monitor</span></a></nav>
-    <div id="activity" class="act">${actHtml()}</div>
+    <div id="activity" class="actbox">${actHtml()}</div>
     <div class="foot"><span title="Role ${esc(ROLE)}">${esc(me)} <span class="sub">· ${esc(ROLE)}</span></span>${me.startsWith('sso:') ? '' : '<button class="btn sm ghost" data-act="mypw">Password</button>'}<button class="btn sm ghost" data-act="logout">Sign out</button></div></aside>
     <main id="main">${inner}</main></div>`;
   document.getElementById('wssel').addEventListener('change', e => { WS = e.target.value; localStorage.setItem('conduit.ws', WS); route(); });
@@ -398,7 +398,6 @@ function drawRun(run) {
     const cls = e.cmd ? 'cmd' : e.text.startsWith('✗') ? 'bad' : '';
     return sep + `<div class="l">${ts(e)}<span class="ln">${++ln}</span><span class="${cls}">${esc(e.text)}</span></div>`;
   }).join('');
-  const sel = RUN.step && byName[RUN.step], selHead = sel && (sel.title || sel.description) ? `<div class="stephead"><b>${esc(sel.title || sel.name)}</b>${sel.title ? ` <span class="sub mono">${esc(sel.name)}</span>` : ''}${sel.description ? `<div class="sub">${esc(sel.description)}</div>` : ''}</div>` : '';
   const widgets = RUN.events.filter(e => e.kind === 'ui' && e.widget.type !== 'theme' && (!RUN.step || e.widget.step === RUN.step)).map(e => widget(e.widget)).join('');
   const m = run.meta;
   main.innerHTML = `<div class="runhead"><div class="row"><a href="#/runs" class="sub">← Runs</a></div>
@@ -412,7 +411,7 @@ function drawRun(run) {
     ${testCard()}
     <div class="card" style="margin-bottom:16px"><h2>Flow</h2><div class="graph">${graph || '<span class="sub">Steps appear once an agent picks up the run …</span>'}</div></div>
     <div class="split"><div><div class="tabs"><button data-step="" class="${RUN.step ? '' : 'on'}">All steps</button>${run.steps.map(s => `<button data-step="${esc(s.name)}" class="${RUN.step === s.name ? 'on' : ''}" title="${esc(s.name + (s.description ? ' · ' + s.description : ''))}">${esc(s.title || s.name)}</button>`).join('')}<button class="tgl ${CONSOLE ? 'on' : ''}" data-act="console" title="Show or hide the raw log">▤ Console</button></div>
-      ${selHead}${activityHtml(run)}${CONSOLE ? `<div class="log" id="log">${lines || '<div class="l"><span></span><span></span><span class="ev">no output yet</span></div>'}</div>` : RUN.act.length ? '' : '<div class="empty">Console hidden. Docker builds, Maven and Nomad deploys show up here as progress panels.</div>'}</div>
+      ${activityHtml(run)}${CONSOLE ? `<div class="log" id="log">${lines || '<div class="l"><span></span><span></span><span class="ev">no output yet</span></div>'}</div>` : RUN.act.length ? '' : '<div class="empty">Console hidden. Docker builds, Maven and Nomad deploys show up here as progress panels.</div>'}</div>
       <div class="widgets${widgets || artCard(run) ? '' : ' none'}"><h2>Results</h2>${widgets || '<div class="sub">The pipeline can show badges, metrics, links, tables and text here with <code>ctx.ui.*</code>.</div>'}${artCard(run)}</div></div>`;
   const nl = document.getElementById('log');
   if (nl) nl.scrollTop = stick || !logEl ? nl.scrollHeight : logEl.scrollTop;
@@ -791,7 +790,7 @@ function actPanel(step, a, running) {
     const S = Object.values(a.stages).sort((x, y) => x.stage.localeCompare(y.stage) || x.n - y.n);
     const done = a.legacy ? a.legacy - (a.done ? 0 : 1) : S.filter(s => s.st !== 'run').length, of = a.legacy ? a.total : Math.max(S.length, Object.values(Object.fromEntries(S.map(s => [s.stage, s.of]))).reduce((x, y) => x + y, 0));
     const tone = a.done === 'err' || S.some(s => s.st === 'err') ? 'err' : a.done ? 'ok' : 'run';
-    return `<div class="act"><div class="row"><b>🐳 docker build</b><span class="sub">${esc(step)}</span><span style="flex:1"></span><span>${a.done ? (a.done === 'ok' ? '✓ built' : '✗ failed') : running ? `${done}/${of || '?'} steps` : 'stopped'}</span></div>
+    return `<div class="act"><div class="row"><b>🐳 docker build</b><span class="sub">${step ? esc(step) : ''}</span><span style="flex:1"></span><span>${a.done ? (a.done === 'ok' ? '✓ built' : '✗ failed') : running ? `${done}/${of || '?'} steps` : 'stopped'}</span></div>
       ${bar(a.done === 'ok' ? 1 : !of ? (running ? creep(0, .3, a.t0, 20) : 0) : running && tone === 'run' ? creep(done / of, (done + 1) / of, a.since, 20) : done / of, tone + (running && !a.done ? ' live' : ''))}
       ${running && !a.done ? `<div class="sub">${ago2(a.since)} since the last output · ${ago2(a.t0)} total</div>` : ''}
       ${a.legacy ? `<div class="mono sub">${esc(a.cur || '')}</div>` : `<table class="acts">${S.map(s => `<tr class="${s.st}"><td>${s.st === 'ok' ? '✓' : s.st === 'cached' ? '⟳' : s.st === 'err' ? '✗' : '…'}</td><td class="sub">${esc(s.stage)} ${s.n}/${s.of}</td><td class="mono">${esc(s.what.slice(0, 120))}</td><td class="sub">${s.st === 'cached' ? 'cached' : s.secs != null ? dur(s.secs) : ''}</td></tr>`).join('')}</table>`}</div>`;
@@ -799,7 +798,7 @@ function actPanel(step, a, running) {
   if (a.kind === 'maven') {
     const cur = a.modules.at(-1), doneN = a.modules.filter(m => m.st).length || (cur ? cur.n - (a.result ? 0 : 1) : 0);
     const t = a.tests, tone = a.result === 'FAILURE' ? 'err' : a.result ? 'ok' : 'run';
-    return `<div class="act"><div class="row"><b>☕ Maven</b><span class="sub">${esc(step)}</span><span style="flex:1"></span><span>${a.result ? (a.result === 'SUCCESS' ? '✓ BUILD SUCCESS' : '✗ BUILD FAILURE') : cur ? `module ${cur.n}/${a.total}` : running ? 'starting …' : 'stopped'}</span></div>
+    return `<div class="act"><div class="row"><b>☕ Maven</b><span class="sub">${step ? esc(step) : ''}</span><span style="flex:1"></span><span>${a.result ? (a.result === 'SUCCESS' ? '✓ BUILD SUCCESS' : '✗ BUILD FAILURE') : cur ? `module ${cur.n}/${a.total}` : running ? 'starting …' : 'stopped'}</span></div>
       ${bar(a.result === 'SUCCESS' ? 1 : !a.total ? (running ? creep(0, .15, a.t0, 30) : 0) : running && !a.result ? creep(doneN / a.total, (doneN + 1) / a.total, a.since, 45) : doneN / a.total, tone + (running && !a.result ? ' live' : ''))}
       ${!a.result && cur ? `<div class="sub">${esc(cur.name)}${a.goal ? ` · <span class="mono">${esc(a.goal)}</span>` : ''}${running ? ` · ${ago2(a.since)}` : ''}</div>` : ''}
       ${t ? `<div class="row" style="gap:6px;margin-top:4px"><span class="st" style="--c:var(--ok)">${t.run - t.fail - t.err - t.skip} passed</span>${t.fail + t.err ? `<span class="st" style="--c:var(--err)">${t.fail + t.err} failed</span>` : ''}${t.skip ? `<span class="st" style="--c:var(--dim)">${t.skip} skipped</span>` : ''}</div>` : ''}
@@ -807,7 +806,7 @@ function actPanel(step, a, running) {
   }
   const G = Object.entries(a.groups), tone = a.status === 'successful' || a.submitted ? 'ok' : ['failed', 'cancelled'].includes(a.status) || a.err ? 'err' : 'run';
   const want = G.reduce((s, [, g]) => s + g.desired, 0), ok = G.reduce((s, [, g]) => s + g.healthy, 0);
-  return `<div class="act"><div class="row"><b>◆ Nomad ${a.mode}</b><span class="sub">${esc(step)}</span><span style="flex:1"></span><span>${a.mode === 'plan' ? `${a.changes.length} change${a.changes.length === 1 ? '' : 's'}` : a.status ? esc(a.status) : running ? esc(a.phase) : a.submitted ? 'submitted' : 'stopped'}</span></div>
+  return `<div class="act"><div class="row"><b>◆ Nomad ${a.mode}</b><span class="sub">${step ? esc(step) : ''}</span><span style="flex:1"></span><span>${a.mode === 'plan' ? `${a.changes.length} change${a.changes.length === 1 ? '' : 's'}` : a.status ? esc(a.status) : running ? esc(a.phase) : a.submitted ? 'submitted' : 'stopped'}</span></div>
     ${a.mode === 'run' ? bar(nomadFrac(a, want, ok, running), tone + (running && !a.status ? ' live' : '')) : ''}
     ${a.mode === 'run' && running && a.phase !== 'done' ? `<div class="sub">${esc(a.phase)} for ${ago2(a.since)} · ${ago2(a.t0)} total</div>` : ''}
     ${a.changes.length ? `<div class="mono sub">${a.changes.map(c => `${esc(c.op)} ${esc(c.what)} "${esc(c.name)}" ${esc(c.rest)}`).join('<br>')}</div>` : ''}
@@ -828,7 +827,13 @@ function activityHtml(run) {
     RUN.act = Object.entries(by).flatMap(([s, L]) => parseActivity(L).map(a => [s, a]));
   }
   const status = Object.fromEntries((run.steps || []).map(s => [s.name, s.status]));
-  return RUN.act.map(([s, a]) => actPanel(s, a, status[s] === 'running')).join('');
+  const byName = Object.fromEntries((run.steps || []).map(s => [s.name, s]));
+  let prev = null;   // all steps: a header per step (title + name), the panels below it; one step: panels only
+  return RUN.act.map(([s, a]) => {
+    const x = byName[s] || {}, head = !RUN.step && s !== prev ? `<div class="actsec" data-step="${esc(s)}"><b>${esc(x.title || s)}</b>${x.title ? ` <span class="sub mono">${esc(s)}</span>` : ''}</div>` : '';
+    prev = s;
+    return head + actPanel('', a, status[s] === 'running');
+  }).join('');
 }
 async function loadTimes(run) {   // once per run view
   if (RUN.timesFor === run.pipeline) return;

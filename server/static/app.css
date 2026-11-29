@@ -105,6 +105,8 @@ tr.click:hover td { background: var(--panel2); }
 .log .ts { color: var(--dim); user-select: none; font-size: 11px; padding-top: 1px; }
 .log .lsec { position: sticky; top: -10px; z-index: 1; margin: 10px 0 4px; padding: 5px 14px; background: #141821; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-family: system-ui, -apple-system, "Segoe UI", Inter, Roboto, sans-serif; font-size: 12.5px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .log .lsec:first-child { margin-top: 0; }
+.actsec { margin: 14px 2px 6px; font-size: 13px; cursor: pointer; }
+.actsec:first-child { margin-top: 0; }
 .stephead { margin: 0 0 10px; padding: 8px 12px; border-left: 3px solid var(--acc); background: var(--panel); border-radius: 6px; }
 .tabs { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
 .tabs button { background: none; border: 1px solid var(--line); border-radius: 99px; padding: 3px 12px; cursor: pointer; color: var(--mute); font-size: 12.5px; }
@@ -152,14 +154,14 @@ pre.code { background: #0a0c10; border: 1px solid var(--line); border-radius: 10
 }
 
 /* sidebar activity: running and queued runs */
-.act { margin: 14px 4px 0; padding-top: 10px; border-top: 1px solid var(--line, #ffffff14); display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; }
-.act > .sub { padding: 0 8px 4px; }
-.act a { display: flex; align-items: center; gap: 7px; padding: 4px 8px; border-radius: 6px; color: inherit; text-decoration: none; min-width: 0; }
-.act a:hover { background: var(--panel2); }
-.act a span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.act .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--mute); }
-.act .dot.running, .act .dot.starting { background: var(--run); animation: pulse 1.2s infinite; }
-.act .dot.waiting { background: var(--warn); }
+.actbox { margin: 14px 4px 0; padding-top: 10px; border-top: 1px solid var(--line, #ffffff14); display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; }
+.actbox > .sub { padding: 0 8px 4px; }
+.actbox a { display: flex; align-items: center; gap: 7px; padding: 4px 8px; border-radius: 6px; color: inherit; text-decoration: none; min-width: 0; }
+.actbox a:hover { background: var(--panel2); }
+.actbox a span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.actbox .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--mute); }
+.actbox .dot.running, .actbox .dot.starting { background: var(--run); animation: pulse 1.2s infinite; }
+.actbox .dot.waiting { background: var(--warn); }
 /* phone (e.g. 412 px wide): header at the top, navigation as a tab bar at the bottom */
 @media (max-width: 700px) {
   body { font-size: 15px; }
@@ -186,7 +188,7 @@ pre.code { background: #0a0c10; border: 1px solid var(--line); border-radius: 10
   input, select, textarea { font-size: 16px; }   /* otherwise the browser zooms on focus */
   td, th { padding: 9px 6px; }
   table.runs tr > :nth-child(3), table.runs tr > :nth-child(4) { display: none; }   /* source, commit */
-  .act { display: none; }
+  .actbox { display: none; }
   .nav a.nophone, .brand .bt, .side .foot > span { display: none; }
   .side .foot { gap: 6px; }
   .runhead { padding: 14px; }
