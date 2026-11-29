@@ -60,6 +60,12 @@ tr.click:hover td { background: var(--panel2); }
 .st.allowed_failure { --c: var(--warn); color: var(--warn); }
 .st.waiting { --c: var(--warn); color: var(--warn); }
 .node.waiting .bar { background: var(--warn); }
+.wsdd { position: relative; margin: -8px 8px 12px; }
+.wsdd .wssel { margin: 0; width: 100%; display: flex; justify-content: space-between; gap: 8px; align-items: center; cursor: pointer; text-align: left; }
+.wsdd .wssel span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .wsdd .wssel b { color: var(--dim); font-weight: normal; }
+.wsmenu { position: absolute; z-index: 50; top: calc(100% + 4px); left: 0; min-width: 100%; max-height: 60vh; overflow-y: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.45); padding: 4px; }
+.wsmenu button { display: block; width: 100%; text-align: left; background: none; border: 0; color: var(--ink); font: inherit; font-size: 14px; padding: 10px 12px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.wsmenu button:hover, .wsmenu button.on { background: var(--panel2); } .wsmenu button.on { font-weight: 600; }
 .wssel { margin: -8px 8px 12px; padding: 6px 8px; background: var(--panel2); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; font: inherit; font-size: 13px; }
 .card.cur { border-color: var(--acc); }
 .card.approval { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; border-color: var(--warn); margin: 12px 0 16px; }
@@ -255,10 +261,10 @@ details.grp .dot { font-size: 11.5px; color: var(--c); display: inline-flex; ali
 details.grp .dot::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
 details.grp > .grid { margin-bottom: 6px; }
 @media (max-width: 600px) { details.grp { margin-left: calc(var(--d, 0) * 8px); } .filters input[type=search] { width: 100%; } }
-@media (max-width: 900px) { .wssel { margin: 0 6px; max-width: 150px; } }
+@media (max-width: 900px) { .wsdd { margin: 0 6px; max-width: 170px; } .wsdd .wssel { max-width: none; } }
 
 /* roles: the server enforces, the UI only hides */
-body[data-role="viewer"] [data-act]:not([data-act="logout"]):not([data-act="mypw"]):not([data-act="pickws"]):not([data-act="groupby"]):not([data-act="tagfilter"]):not([data-act="layout"]) { display: none !important; }
+body[data-role="viewer"] [data-act]:not([data-act="logout"]):not([data-act="mypw"]):not([data-act="pickws"]):not([data-act="wsmenu"]):not([data-act="groupby"]):not([data-act="tagfilter"]):not([data-act="layout"]) { display: none !important; }
 body:not([data-role="admin"]) :is([data-act="newtoken"], [data-act="deltoken"], [data-act="monkey"], [data-act="delmonkey"], [data-act="newsecret"], [data-act="editsecret"], [data-act="delsecret"], [data-act="newws"], [data-act="editws"], [data-act="delws"]) { display: none !important; }
 .rolesel { background: var(--panel2); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
 .pill { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--panel2); color: var(--mute); }
@@ -317,9 +323,6 @@ td.nw { white-space: nowrap; }
 @keyframes jkblink { to { opacity: .3; } }
 .wx { font-size: 16px; }
 .jklegend { margin-top: 8px; font-size: 12px; }
-.jkjob { display: grid; grid-template-columns: 220px 1fr; gap: 14px; align-items: start; }
-.hist { display: flex; align-items: center; gap: 8px; padding: 5px 2px; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; }
-.hist .sub { margin-left: auto; font-size: 12px; }
 .jkstage { min-width: 0; } .jkstage .scroll { overflow-x: auto; }
 .stv { border-collapse: separate; border-spacing: 2px; font-size: 12px; }
 .stv th { font-weight: 600; padding: 4px 10px; text-align: center; min-width: 90px; color: var(--mute); }
@@ -327,4 +330,3 @@ td.nw { white-space: nowrap; }
 .stv .bh { white-space: nowrap; padding: 4px 10px 4px 0; } .stv .bh a { color: inherit; text-decoration: none; font-weight: 600; display: flex; gap: 6px; align-items: center; } .stv .bh .sub { display: block; font-size: 11px; }
 .stc { text-align: center; padding: 8px 6px; border-radius: 3px; background: color-mix(in srgb, var(--c) 28%, transparent); border-left: 3px solid var(--c); }
 .stc a { color: inherit; text-decoration: none; display: block; } .stc.none { background: none; border: 0; }
-@media (max-width: 700px) { .jkjob { grid-template-columns: 1fr; } .jkhist { max-height: 180px; overflow-y: auto; } }

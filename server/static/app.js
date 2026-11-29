@@ -65,17 +65,20 @@ function shell(active, inner) {
   document.body.dataset.role = ROLE || '';
   const ic = d => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
   $app.innerHTML = `<div class="shell"><aside class="side"><div class="brand"><img src="favicon.svg" alt=""><span class="bt">Conduit CI</span></div>
-    <select id="wssel" class="wssel" aria-label="Workspace"><option value="">All workspaces</option>${WSLIST.map(w => `<option value="${esc(w.name)}" ${w.name === WS ? 'selected' : ''}>${esc(w.title || w.name)}</option>`).join('')}</select>
+    <div class="wsdd"><button class="wssel" data-act="wsmenu" aria-haspopup="listbox" aria-label="Workspace"><span>${esc(WS ? (WSLIST.find(w => w.name === WS)?.title || WS) : 'All workspaces')}</span><b>▾</b></button>
+    <div class="wsmenu" role="listbox" hidden>${[['', 'All workspaces'], ...WSLIST.map(w => [w.name, w.title || w.name])].map(([n, t]) => `<button role="option" class="${n === WS ? 'on' : ''}" data-act="pickws" data-id="${esc(n)}">${esc(t)}</button>`).join('')}</div></div>
     <nav class="nav">${nav.map(([h, t, d]) => `<a href="${h}" class="${active === h ? 'on' : ''}${h === '#/docs' ? ' nophone' : ''}">${ic(d)}<span class="l">${t}</span><span class="s">${SHORT[h] || t}</span></a>`).join('')}<a href="monitor.html${WS ? '#ws=' + encodeURIComponent(WS) : ''}" target="_blank" rel="noopener">${ic('M3 5h18v12H3zM8 21h8M12 17v4M7 13l3-3 2 2 4-4')}<span class="l">Build-Monitor ↗</span><span class="s">Monitor</span></a></nav>
     <div id="activity" class="actbox">${actHtml()}</div>
     <div class="foot"><span title="Role ${esc(ROLE)}">${esc(me)} <span class="sub">· ${esc(ROLE)}</span></span>${me.startsWith('sso:') ? '' : '<button class="btn sm ghost" data-act="mypw">Password</button>'}<button class="btn sm ghost" data-act="logout">Sign out</button></div></aside>
     <main id="main">${inner}</main></div>`;
-  document.getElementById('wssel').addEventListener('change', e => { WS = e.target.value; localStorage.setItem('conduit.ws', WS); route(); });
 }
+document.addEventListener('click', e => { if (!e.target.closest('.wsdd')) document.querySelectorAll('.wsmenu').forEach(m => m.hidden = true); });
 document.addEventListener('click', async e => {
   const a = e.target.closest('[data-act]'); if (!a) return;
   const act = a.dataset.act, id = a.dataset.id;
   if (act === 'fav') { e.preventDefault(); e.stopPropagation(); }
+  if (act === 'wsmenu') { const m = a.nextElementSibling; m.hidden = !m.hidden; return; }
+  if (act === 'pickws') { WS = id || ''; localStorage.setItem('conduit.ws', WS); route(); return; }
   if (act === 'layout') { LAYOUT = id; localStorage.setItem('conduit.layout', id); location.hash = id === 'jenkins' ? '#/jk' : '#/'; route(); return; }
   try {
     if (act === 'fav') { await api('/favs', { method: 'PUT', body: { kind: a.dataset.kind, key: id, on: a.dataset.on === '1' } }); route(); }
@@ -215,17 +218,15 @@ async function jkJob(j, branch, favs) {
       ${crumbs([...path, [j.name]])}<div class="sub" style="margin:0 0 8px">Branches matching <code>${esc(j.branches)}</code> · ${esc(j.file)}</div>
       ${jkTable(HEAD, Object.keys(by).sort((a, b) => (by[b][0]?.created || 0) - (by[a][0]?.created || 0) || a.localeCompare(b)).map(row))}`);
   } else {   // one branch (or a single-branch job): build history + stage view
-    const builds = mine.slice(0, 12);
+    const builds = mine.slice(0, 20);
     const stages = [];
     for (const r of [...builds].reverse()) for (const s of r.steps || []) if (!stages.includes(s.name)) stages.push(s.name);
     const avg = n => { const d = builds.flatMap(r => (r.steps || []).filter(s => s.name === n && s.status === 'success' && s.duration != null).map(s => s.duration)); return d.length ? dur(d.reduce((a, b) => a + b, 0) / d.length) : '–'; };
     const cell = (r, n) => { const s = (r.steps || []).find(x => x.name === n); if (!s) return '<td class="stc none"></td>'; return `<td class="stc" style="--c:${COL[s.status] || (s.status === 'error' ? 'var(--err)' : 'var(--dim)')}" title="${esc(ST[s.status] || s.status)}"><a href="#/runs/${r.id}">${s.duration != null ? dur(s.duration) : esc(ST[s.status] || s.status)}</a></td>`; };
-    const hist = builds.map(r => `<a class="hist" href="#/runs/${r.id}">${ball(r)}<b>#${r.number}</b><span class="sub">${ago(r.created)}</span></a>`).join('') || '<div class="sub">no builds</div>';
     const title = branch || j.name;
     shell('#/', `<div class="head"><h1>${branch ? '⎇ ' : ''}${esc(title)}</h1><span class="sp"></span><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm pri" data-act="trigger" data-id="${j.id}"${branch ? ` data-ref="${esc(branch)}"` : ''}>▶ Build${branch ? '' : ' now'}</button><button class="btn sm ghost" data-act="editjob" data-id="${j.id}">Configure</button>${layoutSwitch()}</div></div>
       ${crumbs(branch ? [...path, [j.name, `#/jk/j/${j.id}`], [branch]] : [...path, [j.name]])}
-      <div class="jkjob"><div class="card jkhist"><div class="sub" style="margin-bottom:6px">Build history</div>${hist}</div>
-      <div class="card jkstage"><div class="sub" style="margin-bottom:6px">Stage view</div>${stages.length ? `<div class="scroll"><table class="stv"><thead><tr><th></th>${stages.map(n => `<th>${esc(n)}</th>`).join('')}</tr><tr class="avg"><td class="sub">Average stage times</td>${stages.map(n => `<td>${avg(n)}</td>`).join('')}</tr></thead>
+      <div class="jkjob"><div class="card jkstage"><div class="sub" style="margin-bottom:6px">Stage view</div>${stages.length ? `<div class="scroll"><table class="stv"><thead><tr><th></th>${stages.map(n => `<th>${esc(n)}</th>`).join('')}</tr><tr class="avg"><td class="sub">Average stage times</td>${stages.map(n => `<td>${avg(n)}</td>`).join('')}</tr></thead>
         <tbody>${builds.map(r => `<tr><td class="bh"><a href="#/runs/${r.id}">${ball(r)} #${r.number}</a><span class="sub">${new Date(r.created * 1000).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}${r.meta.commit ? ' · ' + esc(String(r.meta.commit).slice(0, 7)) : ''}</span></td>${stages.map(n => cell(r, n)).join('')}</tr>`).join('')}</tbody></table></div>` : '<div class="empty">No stages yet: build once.</div>'}</div></div>`);
   }
   timer = setInterval(() => { if (location.hash.startsWith('#/jk/j/') && !document.hidden && !document.querySelector('.drawer')) viewJenkins(location.hash); }, 15000);
