@@ -200,6 +200,12 @@ and queues a run for each new commit. The run builds `conduit-server:<commit>` o
 daemon with the Nomad client, rolls it out as above and fails unless the public `/api/health` reports the new version.
 It needs the secrets `NOMAD_ADDR` and `NOMAD_TOKEN` (see below); `host` defaults to the server the agent talks to.
 
+With the build parameter `agent_work_dir` (path of the agent's conduit-work host volume; optional `agent_steps_nomad`)
+the last step also updates the permanent agent: it builds `conduit-agent:sdk-<tree hash of sdk/>` and runs
+`deploy/nomad/conduit-agent.nomad.hcl` with `-detach`, because the agent running the step is the one being replaced.
+Commits that don't touch `sdk/` leave the agent alone (the plan shows no change). On Nomad's stop signal an agent
+takes no new runs and exits once its current runs are reported (Nomad kills it after `kill_timeout`, 30 s).
+
 ### Nomad with ACLs
 
 Conduit never needs a management token. Create a policy and a token per purpose
