@@ -7,6 +7,11 @@
 #   * Image conduit-server:<image_tag> on the client (or a registry via image_registry).
 #   * A Traefik with the Nomad provider (exposedByDefault=false) in front, e.g. behind an edge Traefik.
 #
+# Instance settings (retention, OIDC, …) without changing this file: every CONDUIT_* key of the Nomad Variable
+# nomad/jobs/conduit becomes an environment variable of the server, e.g.
+#   nomad var put -force nomad/jobs/conduit CONDUIT_KEEP_RUNS=50 CONDUIT_KEEP_DAYS=90 CONDUIT_ARCHIVE=file:///conduit/archive
+# Changing the variable restarts the server.
+#
 # Self-update: deploy/conduit.pipeline.py builds and rolls out this job from Git.
 # Run:  nomad job run -var host=ci.example.com -var image_tag=… deploy/nomad/conduit-server.nomad.hcl
 
@@ -115,6 +120,18 @@ job "conduit" {
           type   = "tmpfs"
           target = "/tmp"
         }
+      }
+
+      # CONDUIT_* keys of the Nomad Variable nomad/jobs/conduit (optional, see the top of this file)
+      template {
+        destination = "secrets/settings.env"
+        env         = true
+        data        = <<-EOT
+          {{- range nomadVarList "nomad/jobs/conduit" }}{{ if eq .Path "nomad/jobs/conduit" }}
+          {{- range $k, $v := nomadVar .Path }}{{ if regexMatch "^CONDUIT_[A-Z0-9_]+$" $k }}
+          {{ $k }}={{ $v | toJSON }}
+          {{- end }}{{ end }}{{ end }}{{ end }}
+        EOT
       }
 
       env {
