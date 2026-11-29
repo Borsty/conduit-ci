@@ -81,7 +81,6 @@ document.addEventListener('click', async e => {
     if (act === 'deluser' && confirm(`Delete user ${id}? Their sessions end immediately.`)) { await api(`/users/${encodeURIComponent(id)}`, { method: 'DELETE' }); toast('deleted'); route(); }
     if (act === 'logout') { await api('/logout', { method: 'POST' }); me = null; renderLogin(); }
     if (act === 'trigger') { const j = pipeData?.jobs.find(x => x.id === id); if (j ? j.params?.length : (await api(`/jobs/${id}/params`)).params.length) return buildForm(id); const r = await api(`/jobs/${id}/trigger`, { method: 'POST' }); location.hash = `#/runs/${r.id}`; }
-    if (act === 'triggerp') triggerParams(id);
     if (act === 'rerun') { const r = await api(`/runs/${id}/rerun`, { method: 'POST' }); location.hash = `#/runs/${r.id}`; }
     if (act === 'approve' || act === 'reject') { await api(`/runs/${id}/approvals/${encodeURIComponent(a.dataset.step)}`, { method: 'POST', body: { ok: act === 'approve' } }); toast(act === 'approve' ? 'Approved' : 'Rejected'); if (!es) refreshRun(); }
     if (act === 'pickws') { WS = id; localStorage.setItem('conduit.ws', WS); location.hash = '#/'; }
@@ -94,7 +93,7 @@ document.addEventListener('click', async e => {
     if (act === 'tagfilter') { view.tag = view.tag === id ? '' : id; drawPipelines(); }
     if (act === 'hook') { if (a.dataset.on === '1' && !confirm('Rotate the webhook secret? GitHub needs the new one, the old one stops working.')) return; hookShow(id, await api(`/jobs/${id}/hook`, { method: 'POST' })); return; }
     if (act === 'delhook' && confirm('Remove the webhook? Pushes are refused from now on.')) { await api(`/jobs/${id}/hook`, { method: 'DELETE' }); toast('Webhook removed'); route(); }
-    if (act === 'deljob' && confirm('Delete job? Its runs are kept.')) { await api(`/jobs/${id}`, { method: 'DELETE' }); route(); }
+    if (act === 'deljob' && confirm('Delete job? Its runs are kept.')) { await api(`/jobs/${id}`, { method: 'DELETE' }); document.querySelector('.scrim')?.remove(); route(); }
     if (act === 'cancel') { if (!confirm('Abort this run?')) return; await api(`/runs/${id}/cancel`, { method: 'POST' }); route(); }
     if (act === 'newcluster') editCluster();
     if (act === 'editcluster') editCluster(JSON.parse(a.dataset.c));
@@ -142,7 +141,7 @@ function drawPipelines() {
       <div class="spark">${spark || '<span class="sub">no runs yet</span>'}</div>
       ${i.tags.length || (i.folder && view.group !== 'folder') ? `<div class="tags">${i.folder && view.group !== 'folder' ? `<span class="fold">📁 ${esc(i.folder)}</span>` : ''}${i.tags.map(t => tagChip(t, t === view.tag)).join('')}</div>` : ''}
       <div class="meta"><span>${job ? `⎇ ${esc(job.ref)} · ${esc(job.file)}` : 'local runs only'}</span>${last ? `<span>#${last.number} ${ago(last.created)}</span><span>${esc(last.meta.commit || '')}</span>` : ''}</div>
-      ${job ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm pri" data-act="trigger" data-id="${job.id}">▶ Build</button><button class="btn sm ghost" data-act="triggerp" data-id="${job.id}" title="Build with parameters (ctx.params)">▶ …</button><button class="btn sm ghost" data-act="editjob" data-id="${job.id}">Edit</button><button class="btn sm ghost danger" data-act="deljob" data-id="${job.id}">Delete</button></div>` : ''}
+      ${job ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm pri" data-act="trigger" data-id="${job.id}">▶ Build</button><button class="btn sm ghost" data-act="editjob" data-id="${job.id}">Edit</button></div>` : ''}
     </div>`;
   };
   const summary = list => { const c = {}; for (const i of list) { const s = i.rs[0]?.status; if (s) c[s] = (c[s] || 0) + 1; } return Object.entries(c).map(([s, k]) => `<span class="dot" style="--c:${COL[s] || 'var(--dim)'}" title="${esc(ST[s] || s)}">${k}</span>`).join(''); };
@@ -242,7 +241,8 @@ function editJob(id) {
     <label>Pipeline file</label><input name="file" value="${esc(j.file)}">
     ${ROLE === 'admin' ? `<label>GitHub webhook</label><div class="acts" style="justify-content:flex-start">${j.hook ? '<span class="sub">active</span>' : '<span class="sub">off</span>'}
       <button class="btn sm" type="button" data-act="hook" data-id="${id}" data-on="${j.hook ? 1 : 0}">${j.hook ? 'Rotate secret' : 'Create webhook'}</button>
-      ${j.hook ? `<button class="btn sm ghost danger" type="button" data-act="delhook" data-id="${id}">Remove</button>` : ''}</div>` : ''}`, async d => { d.params = paramDefs(d); await api(`/jobs/${id}`, { method: 'PATCH', body: d }); toast('Saved'); route(); });
+      ${j.hook ? `<button class="btn sm ghost danger" type="button" data-act="delhook" data-id="${id}">Remove</button>` : ''}</div>` : ''}
+    <label>Danger zone</label><div class="acts" style="justify-content:flex-start"><button class="btn sm ghost danger" type="button" data-act="deljob" data-id="${id}">Delete job</button></div>`, async d => { d.params = paramDefs(d); await api(`/jobs/${id}`, { method: 'PATCH', body: d }); toast('Saved'); route(); });
 }
 function hookShow(id, r) {
   const url = location.href.split('#')[0].replace(/[^/]*$/, '') + r.url.replace(/^\//, '');
@@ -252,15 +252,6 @@ function hookShow(id, r) {
 }
 
 // ---------- Runs ----------
-function triggerParams(id) {
-  const j = pipeData?.jobs.find(x => x.id === id);
-  drawer(`<h1>Run ${esc(j?.name || 'pipeline')}</h1><p class="sub">One line per parameter <code>name=value</code>, available in the pipeline as <code>ctx.params</code>. For the decision matrix: issue_type, severity, points, warning, gobd, flag, risk, tests, stage.</p>
-    <label>Parameter</label><textarea name="params" rows="7" placeholder="issue_type=bug&#10;severity=cosmetic&#10;points=1"></textarea>`, async d => {
-    const params = Object.fromEntries(d.params.split('\n').map(l => l.trim()).filter(l => l.includes('=')).map(l => [l.slice(0, l.indexOf('=')).trim(), l.slice(l.indexOf('=') + 1).trim()]));
-    const r = await api(`/jobs/${id}/trigger`, { method: 'POST', body: { params } }); location.hash = `#/runs/${r.id}`;
-  });
-}
-
 // ---------- Workspaces ----------
 async function loadWs() { WSLIST = await api('/workspaces'); if (WS && !WSLIST.some(w => w.name === WS)) { WS = ''; localStorage.setItem('conduit.ws', ''); } }
 async function viewWs() {
