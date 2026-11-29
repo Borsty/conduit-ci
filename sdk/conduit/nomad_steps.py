@@ -97,6 +97,13 @@ def start(run, job_id: str, image: str, *, args=None, entrypoint=None, mounts=()
         time.sleep(1)
 
 
+def nomad_env(cid: str) -> list[str]:
+    """Names of the NOMAD_* variables Nomad put into the container (the step must not inherit them)."""
+    out = subprocess.run(["docker", "inspect", "-f", "{{range .Config.Env}}{{println .}}{{end}}", cid],
+                         capture_output=True, text=True).stdout
+    return sorted({line.split("=", 1)[0] for line in out.splitlines() if line.startswith("NOMAD_")})
+
+
 def _why(alloc) -> str:
     events = [e for t in (alloc.get("TaskStates") or {}).values() for e in t.get("Events") or []]
     return "; ".join(e.get("DisplayMessage") or e.get("Type", "") for e in events[-3:]) or alloc["ClientStatus"]

@@ -288,7 +288,10 @@ class Context:
             argv = ["docker", "exec", "-w", "/workspace", "-e", "CONDUIT_WORKSPACE=/workspace"]
             for k in full_env:
                 argv += ["-e", k]   # value via docker's environment, not in argv (ps)
-            argv += [cid, "sh", "-c", cmd]
+            # Nomad puts NOMAD_* (namespace, alloc, ...) into the container env, and docker exec inherits it: a
+            # nomad CLI in the step would then target the step's own namespace. Drop those unless the step sets them.
+            drop = [k for k in self.run.nomad_env.get(cid, ()) if k not in full_env]
+            argv += [cid, "sh", "-c", (f"unset {' '.join(drop)}; " if drop else "") + cmd]
             proc_env, cwd = {**os.environ, **full_env}, None
         rc = self._stream(argv, proc_env, cwd)
         if rc and check:
@@ -379,6 +382,7 @@ class Run:
         self.pipeline, self.workspace = pipeline, os.path.abspath(workspace)
         self.client, self.no_docker, self.only = client, no_docker, only
         self.vars, self.containers, self.services = {}, {}, {}
+        self.nomad_env: dict[str, list[str]] = {}   # container -> NOMAD_* variables Nomad injected
         self.procs: set = set()   # host processes of running steps (own process group, paused with SIGSTOP)
         self.server_run = server_run
         if client and not server_run:
@@ -420,6 +424,7 @@ class Run:
                                                                args=["-c", "sleep infinity"], mounts=mounts)
                 except RuntimeError as e:
                     raise StepFailed(str(e))
+                self.nomad_env[self.containers[image]] = nomad_steps.nomad_env(self.containers[image])
                 return self.containers[image]
             argv = ["docker", "run", "-d", "--rm", "--label", "conduit.run=" + self.tag, "--network", self.network(),
                     "-v", f"{self.workspace}:/workspace"]
