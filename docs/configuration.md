@@ -47,6 +47,8 @@ A fully commented template: [`deploy/conduit.example.yaml`](../deploy/conduit.ex
 | `agent_timeout` | `CONDUIT_AGENT_TIMEOUT` | `120` | Seconds without a sign of life from its agent before a running run is marked failed. |
 | `verify_timeout` | `CONDUIT_VERIFY_TIMEOUT` | `900` | Seconds an agent with `--nomad` has to verify the deploy of a lost run before it counts as unverified. |
 | `trusted_proxies` | `CONDUIT_TRUSTED_PROXIES` | `1` | Reverse proxies in front of the server that append to `X-Forwarded-For` (e.g. `2` for an edge Traefik plus one on the Nomad node). The client IP for the login lockout is the N-th entry from the right. |
+| `trigger_depth` | `CONDUIT_TRIGGER_DEPTH` | `3` | Max. length of a `ctx.trigger` chain (release → service → …). A job that already ran earlier in the same chain is refused, so pipelines cannot trigger each other in a loop. |
+| `requeue_max` | `CONDUIT_REQUEUE_MAX` | `2` | Attempts of a run whose agent was lost. A lost run goes back into the queue only if it has not deployed or asked for an approval yet; otherwise, or after the last attempt, it fails. `1` = never re-queue. |
 | `insecure_cookie` | `CONDUIT_INSECURE_COOKIE` | `false` | `true` drops the `Secure` cookie flag. Only for plain-HTTP development. |
 
 ### `retention` (cleanup of old runs, optional)
@@ -86,12 +88,44 @@ retention:
 Preview and run by hand: `python server.py cleanup --dry-run`, `python server.py cleanup`. SQLite does not shrink
 the file by itself; run `VACUUM` while the server is stopped after a large first cleanup.
 
+### `hooks` (GitHub webhooks and commit status, optional)
+
+A job gets a webhook under *Jobs → edit → Webhook*: the server shows URL and secret **once** (rotate = new secret,
+the old one stops working). In GitHub: *Settings → Webhooks*, payload URL `<public_url><base_path>/hooks/github/<job id>`,
+content type `application/json`, the secret, event *Just the push event*.
+
+A push only starts a run if every gate passes, in this order (the reply says which one refused): the job has a
+webhook; the `X-Hub-Signature-256` HMAC is valid; the delivery ID was not seen before (replays); the event is
+`push`; the repository is the job's; the branch is the job's `ref` (no tags, no deletions); the head commit has no
+`[skip ci]`, `[ci skip]`, `[no ci]`, `[skip conduit]`; the sender is not in `ignore_senders`; that commit was not
+built already (also not by polling); no run of the job is still queued; fewer than `max_runs` webhook runs in the
+last hour. Pushes made by a pipeline itself (version bumps, deploys) should carry `[skip ci]` or come from an
+ignored account.
+
+| Key | Env | Default | Meaning |
+|---|---|---|---|
+| `max_runs` | `CONDUIT_HOOK_MAX_RUNS` | `6` | Webhook runs per job and hour; more pushes get 429. |
+| `ignore_senders` | `CONDUIT_HOOK_IGNORE_SENDERS` | – | Comma-separated GitHub logins whose pushes never start a run (bots). |
+| `status_secret` | `CONDUIT_GITHUB_STATUS_SECRET` | `GITHUB_STATUS_TOKEN` | Name of the **Conduit secret** with a GitHub token (fine-grained: *Commit statuses: write*). If set, every run of a GitHub repository reports `conduit/<pipeline>` as pending/success/failure on its commit, linking to the run (needs `public_url`). |
+
+### `notify` (failure and recovery, optional)
+
+A message goes out when a run fails and when a pipeline is green again after a failure, not for every success.
+The target URL is the Conduit secret named by `secret` (a workspace secret `ws/NOTIFY_URL` wins over the global
+one), so webhook URLs stay encrypted.
+
+| Key | Env | Default | Meaning |
+|---|---|---|---|
+| `secret` | `CONDUIT_NOTIFY_SECRET` | `NOTIFY_URL` | Name of the Conduit secret holding the URL. Not set = no notifications. |
+| `format` | `CONDUIT_NOTIFY_FORMAT` | `json` | `json` (POST `{event, title, text, url, run, pipeline, number, status, commit}`), `slack` (incoming webhook; Mattermost and Rocket.Chat too) or `ntfy` (e.g. `https://ntfy.sh/<topic>`). |
+
 ### `security`
 
 | Key | Env | Default | Meaning |
 |---|---|---|---|
 | `master_key_file` | `CONDUIT_MASTER_KEY_FILE` | `<data_dir>/master.key` (image: `/run/conduit/master.key`) | 64 hex chars (32 bytes) that encrypt all secrets. Keep it **apart** from the database and back it up separately. |
 | `create_master_key` | `CONDUIT_CREATE_KEY` | `false` | `true`: generate the key file on first start if missing. With `false` and an explicit `master_key_file`, a missing key stops the server (no silent plain-text fallback). |
+| `audit_days` | `CONDUIT_AUDIT_DAYS` | `180` | Days the audit log (secret reads by tokens, secret/token/user changes; admin page *Audit*) is kept. No IP addresses are stored. |
 | `agent_token_file` | `CONDUIT_AGENT_TOKEN_FILE` | – | If set and the file does not exist, the server creates an API token named `agent-docker` and writes it there (mode 0600). Used to bootstrap a bundled agent. |
 
 Generate a key yourself: `python3 -c 'import secrets; print(secrets.token_hex(32))' > master.key && chmod 600 master.key`.

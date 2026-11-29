@@ -187,10 +187,24 @@ class _Batch:
 def apply_events(rid: str, events: list[dict]):
     """Stores events and updates run and step status. Every post is also the agent's sign of life."""
     write("UPDATE runs SET seen=? WHERE id=?", (time.time(), rid))
-    batch = _Batch(get_run(rid))
+    run = get_run(rid)
+    batch = _Batch(run)
     for ev in events[:MAX_EVENTS]:
         batch.add(ev)
     batch.save()
+    if batch.status != run["status"]:
+        status_changed(get_run(rid), run["status"])
+
+
+def status_changed(run: dict, old: str):
+    """Commit status on GitHub and notifications; never lets a failure reach the agent's POST."""
+    try:
+        from . import notify, scm
+        j = one("SELECT repo FROM jobs WHERE id=?", (run["job"],))
+        scm.report_status(run, j["repo"] if j else None)
+        notify.run_changed(run, old)
+    except Exception as e:
+        print(f"status hooks of {run['id']}: {e}", file=sys.stderr, flush=True)
 
 
 # ---------- agents: live channel and lost agents ----------

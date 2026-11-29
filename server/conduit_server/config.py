@@ -42,6 +42,14 @@ KEYS = {
     "retention.s3_key_secret": ("CONDUIT_S3_KEY_SECRET", "S3_ACCESS_KEY_ID"),
     "retention.s3_secret_secret": ("CONDUIT_S3_SECRET_SECRET", "S3_SECRET_ACCESS_KEY"),
     "server.trusted_proxies": ("CONDUIT_TRUSTED_PROXIES", "1"),
+    "server.trigger_depth": ("CONDUIT_TRIGGER_DEPTH", "3"),
+    "server.requeue_max": ("CONDUIT_REQUEUE_MAX", "2"),
+    "security.audit_days": ("CONDUIT_AUDIT_DAYS", "180"),
+    "hooks.max_runs": ("CONDUIT_HOOK_MAX_RUNS", "6"),
+    "hooks.ignore_senders": ("CONDUIT_HOOK_IGNORE_SENDERS", ""),
+    "hooks.status_secret": ("CONDUIT_GITHUB_STATUS_SECRET", "GITHUB_STATUS_TOKEN"),
+    "notify.secret": ("CONDUIT_NOTIFY_SECRET", "NOTIFY_URL"),
+    "notify.format": ("CONDUIT_NOTIFY_FORMAT", "json"),
 }
 
 source: dict[str, str] = {}   # env name -> "env" | "file" (for `server.py config`)

@@ -1,5 +1,6 @@
 """Runs: list, report, trigger, events, live stream, approvals, cancel."""
 import json
+import os
 import re
 
 from .. import metrics, runs, views
@@ -7,6 +8,7 @@ from ..inputs import clean_meta, clean_params, clean_steps
 from ..store import get_run, one
 from ..web import Stream, created, route
 
+TRIGGER_DEPTH = int(os.environ.get("CONDUIT_TRIGGER_DEPTH", 3) or 3)
 RUN = "/runs/(?P<rid>[a-f0-9]{12})"
 
 
@@ -26,6 +28,21 @@ def report_run(req):
     return created({"id": rid})
 
 
+def _check_chain(parent: str, job: str):
+    """Gate against trigger loops: at most TRIGGER_DEPTH levels, and no job twice in one chain."""
+    depth, rid = 0, parent
+    while rid:
+        r = one("SELECT job, meta FROM runs WHERE id=?", (rid,))
+        if not r:
+            break
+        depth += 1
+        if r["job"] == job:
+            raise ValueError("trigger loop: this job already ran earlier in the same chain")
+        if depth >= TRIGGER_DEPTH:
+            raise ValueError(f"trigger chain deeper than {TRIGGER_DEPTH} (CONDUIT_TRIGGER_DEPTH)")
+        rid = json.loads(r["meta"] or "{}").get("parent")
+
+
 @route("POST", "/trigger")   # release pipelines: ctx.trigger("service", params=…)
 def trigger(req):
     b = req.body()
@@ -34,6 +51,7 @@ def trigger(req):
         raise KeyError(b.get("job"))
     meta = {"by": req.name, "ref": j["ref"], "params": clean_params(b.get("params"))}
     if re.fullmatch(r"[a-f0-9]{12}", str(b.get("parent", ""))):
+        _check_chain(b["parent"], j["id"])
         meta["parent"] = b["parent"]
     source = "release" if meta.get("parent") else req.kind
     return created({"id": runs.new_run(j["id"], j["name"], source, meta, j["workspace"])})

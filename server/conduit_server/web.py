@@ -74,15 +74,20 @@ class Request:
     def __init__(self, handler: "Handler", method: str, path: str, query: dict):
         self.handler, self.method, self.path, self.q = handler, method, path, query
         self.headers = handler.headers
-        self.kind = self.name = self.role = None   # set after authentication
-        self._body = None
+        self.kind = self.name = self.role = self.scope = None   # set after authentication
+        self._body = self._raw = None
 
-    def body(self) -> dict:
-        if self._body is None:
+    def raw(self) -> bytes:
+        if self._raw is None:
             n = int(self.headers.get("Content-Length") or 0)
             if n > MAX_BODY:
                 raise ValueError("body too large")
-            raw = self.handler.rfile.read(n) if n else b""
+            self._raw = self.handler.rfile.read(n) if n else b""
+        return self._raw
+
+    def body(self) -> dict:
+        if self._body is None:
+            raw = self.raw()
             self._body = json.loads(raw) if raw else {}
         return self._body
 

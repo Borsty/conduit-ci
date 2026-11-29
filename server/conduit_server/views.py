@@ -36,6 +36,8 @@ def jobs(ws: str = "") -> list[dict]:
     out = rows("SELECT * FROM jobs WHERE ?='' OR workspace=? ORDER BY name", (ws, ws))
     for j in out:
         j["folder"], j["tags"] = j.get("folder") or "", json.loads(j.get("tags") or "[]")
+        j["hook"] = bool(j.get("hook"))   # never the stored (encrypted) secret
+        j["labels"] = json.loads(j.get("labels") or "[]")
         last = _last_run(j["id"])
         j["last"] = run_row(last) if last else None
     return out

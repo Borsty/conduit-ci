@@ -30,6 +30,10 @@ CREATE TABLE IF NOT EXISTS clusters (name TEXT PRIMARY KEY, addr_secret TEXT, to
 CREATE TABLE IF NOT EXISTS workspaces (name TEXT PRIMARY KEY, title TEXT, created REAL);
 CREATE TABLE IF NOT EXISTS approvals (run TEXT, step TEXT, status TEXT, message TEXT, asked REAL, decided REAL, by TEXT,
   PRIMARY KEY (run, step));
+CREATE TABLE IF NOT EXISTS hook_deliveries (id TEXT PRIMARY KEY, t REAL);
+CREATE TABLE IF NOT EXISTS audit (seq INTEGER PRIMARY KEY AUTOINCREMENT, t REAL, who TEXT, action TEXT, target TEXT,
+  detail TEXT);
+CREATE INDEX IF NOT EXISTS audit_t ON audit(t);
 """
 
 # Columns added after the first release: (table, column, type). Existing users stay admin (roles since 2026-11-28).
@@ -48,6 +52,10 @@ MIGRATIONS = [
     ("users", "last_login", "REAL"),
     ("jobs", "poll", "INTEGER DEFAULT 0"),
     ("jobs", "polled_sha", "TEXT"),
+    ("jobs", "hook", "TEXT"),                    # encrypted webhook secret, NULL = no webhook
+    ("jobs", "labels", "TEXT DEFAULT '[]'"),     # agent labels a run of this job needs
+    ("tokens", "secrets", "TEXT DEFAULT '*'"),   # secret names the token may read: comma-separated globs
+    ("runs", "attempt", "INTEGER DEFAULT 1"),
 ]
 
 _local = threading.local()

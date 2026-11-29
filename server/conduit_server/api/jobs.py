@@ -3,12 +3,12 @@ import json
 import time
 import uuid
 
-from .. import views
+from .. import scm, views
 from ..inputs import clean_folder, clean_params, clean_tags, clean_ws
 from ..runs import new_run
 from ..settings import NAME_RE
 from ..store import one, write
-from ..web import created, route
+from ..web import Reply, created, route
 
 JOB = "/jobs/(?P<jid>[a-f0-9]{12})"
 
@@ -68,3 +68,28 @@ def update_job(req, jid):
            repo[:500], str(b.get("ref") or j["ref"])[:100], str(b.get("file") or j["file"])[:200], ws,
            _flag(b.get("poll", j["poll"])), jid))
     write("UPDATE runs SET workspace=? WHERE job=?", (ws, jid))
+
+
+# ---------- GitHub webhook (gates: scm.github_push) ----------
+@route("POST", "/hooks/github/(?P<jid>[a-f0-9]{12})", public=True)
+def github_hook(req, jid):
+    j = one("SELECT * FROM jobs WHERE id=?", (jid,))
+    try:
+        meta = scm.github_push(dict(j) if j else None, req.headers, req.raw())
+    except scm.Refused as e:
+        return Reply(e.code, {"result": e.why})
+    rid = new_run(jid, j["name"], "webhook", meta, j["workspace"] or "default")
+    print(f"webhook {j['name']}: {meta['commit']} by {meta['by']}, Run {rid}", flush=True)
+    return created({"result": "queued", "id": rid})
+
+
+@route("POST", JOB + "/hook", role="admin", by="user")   # new or rotated secret, shown once
+def new_hook(req, jid):
+    _job(jid)
+    return created({"url": f"/hooks/github/{jid}", "secret": scm.new_hook_secret(jid)})
+
+
+@route("DELETE", JOB + "/hook", role="admin", by="user")
+def drop_hook(req, jid):
+    _job(jid)
+    scm.drop_hook(jid)

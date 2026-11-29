@@ -630,7 +630,7 @@ def git_meta(workspace) -> dict:
         except FileNotFoundError:  # git not installed
             return None
         return r.stdout.strip() if r.returncode == 0 else None
-    return {k: v for k, v in {"branch": g("rev-parse", "--abbrev-ref", "HEAD"), "commit": g("rev-parse", "--short", "HEAD"),
+    return {k: v for k, v in {"branch": g("rev-parse", "--abbrev-ref", "HEAD"), "commit": g("rev-parse", "--short", "HEAD"), "sha": g("rev-parse", "HEAD"),
                               "message": g("log", "-1", "--format=%s"), "host": os.uname().nodename,
                               "user": os.environ.get("USER")}.items() if v}
 

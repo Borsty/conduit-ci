@@ -91,6 +91,8 @@ document.addEventListener('click', async e => {
     if (act === 'editjob') editJob(id);
     if (act === 'groupby') { view.group = id; localStorage.setItem('conduit.group', id); drawPipelines(); }
     if (act === 'tagfilter') { view.tag = view.tag === id ? '' : id; drawPipelines(); }
+    if (act === 'hook') { if (a.dataset.on === '1' && !confirm('Rotate the webhook secret? GitHub needs the new one, the old one stops working.')) return; hookShow(id, await api(`/jobs/${id}/hook`, { method: 'POST' })); return; }
+    if (act === 'delhook' && confirm('Remove the webhook? Pushes are refused from now on.')) { await api(`/jobs/${id}/hook`, { method: 'DELETE' }); toast('Webhook removed'); route(); }
     if (act === 'deljob' && confirm('Delete job? Its runs are kept.')) { await api(`/jobs/${id}`, { method: 'DELETE' }); route(); }
     if (act === 'cancel') { if (!confirm('Abort this run?')) return; await api(`/runs/${id}/cancel`, { method: 'POST' }); route(); }
     if (act === 'newcluster') editCluster();
@@ -194,7 +196,16 @@ function editJob(id) {
   drawer(`<h1>${esc(j.name)}</h1><p class="sub">The name stays fixed, its runs are attached to it.</p>${jobForm(j)}
     <label>Repository</label><input name="repo" required value="${esc(j.repo)}">
     <label>Branch</label><input name="ref" value="${esc(j.ref)}">
-    <label>Pipeline file</label><input name="file" value="${esc(j.file)}">`, async d => { await api(`/jobs/${id}`, { method: 'PATCH', body: d }); toast('Saved'); route(); });
+    <label>Pipeline file</label><input name="file" value="${esc(j.file)}">
+    ${ROLE === 'admin' ? `<label>GitHub webhook</label><div class="acts" style="justify-content:flex-start">${j.hook ? '<span class="sub">active</span>' : '<span class="sub">off</span>'}
+      <button class="btn sm" type="button" data-act="hook" data-id="${id}" data-on="${j.hook ? 1 : 0}">${j.hook ? 'Rotate secret' : 'Create webhook'}</button>
+      ${j.hook ? `<button class="btn sm ghost danger" type="button" data-act="delhook" data-id="${id}">Remove</button>` : ''}</div>` : ''}`, async d => { await api(`/jobs/${id}`, { method: 'PATCH', body: d }); toast('Saved'); route(); });
+}
+function hookShow(id, r) {
+  const url = location.href.split('#')[0].replace(/[^/]*$/, '') + r.url.replace(/^\//, '');
+  drawer(`<h1>GitHub webhook</h1><p class="sub">Shown only now. In GitHub: Settings → Webhooks → Add webhook, content type <code>application/json</code>, event "Just the push event". Commits with <code>[skip ci]</code> do not run.</p>
+    <label>Payload URL</label><div class="secret">${esc(url)}</div><label>Secret</label><div class="secret">${esc(r.secret)}</div>`, () => { route(); return true; })
+    .querySelector('[type=submit]').textContent = 'Done';
 }
 
 // ---------- Runs ----------

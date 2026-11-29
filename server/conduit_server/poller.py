@@ -45,7 +45,7 @@ def poll_once():
         write("UPDATE jobs SET polled_sha=? WHERE id=?", (sha, j["id"]))
         busy = one("SELECT 1 FROM runs WHERE job=? AND status IN ('queued','starting')", (j["id"],))
         if j["polled_sha"] and not busy:
-            rid = new_run(j["id"], j["name"], "poll", {"by": "poll", "ref": j["ref"], "commit": sha[:12]},
+            rid = new_run(j["id"], j["name"], "poll", {"by": "poll", "ref": j["ref"], "commit": sha[:12], "sha": sha},
                           j["workspace"] or "default")
             print(f"poll {j['name']}: {j['ref']} -> {sha[:12]}, Run {rid}", flush=True)
 
