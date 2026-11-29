@@ -153,6 +153,8 @@ from the secrets named on the cluster. Which Nomad ACL policy the token needs: [
 | `kit.nomad_deploy(...)` | See above |
 | `kit.route`, `kit.gate`, `kit.not_manual` | Release decision matrix |
 
+Own helpers and new kit modules: see [Extending](extending.md).
+
 Snyk, Apidog and the Spring Boot examples have been exercised against fakes and a demo Nomad, not against every real
 service configuration; check the output of your first runs.
 
