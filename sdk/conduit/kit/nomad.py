@@ -34,9 +34,9 @@ def nomad_deploy(ctx, jobfile: str, vars: dict | None = None, addr_secret: str =
     ctx.deployed(job_id or os.path.basename(jobfile).split(".")[0], cluster=cluster, image=(vars or {}).get("image"),
                  namespace=namespace or "default", addr_secret=addr_secret, token_secret=token_secret or "")
     ctx.sh(f"nomad job run {var_args} {job}", env=env, image=image)
-    ctx.ui.badge("Nomad", os.path.basename(jobfile) + " deployt", tone="ok")
+    ctx.ui.badge("Nomad", os.path.basename(jobfile) + " deployed", tone="ok")
     if env["NOMAD_ADDR"].startswith("http"):
-        ctx.ui.link("Nomad-UI", env["NOMAD_ADDR"].rstrip("/") + "/ui/jobs")
+        ctx.ui.link("Nomad UI", env["NOMAD_ADDR"].rstrip("/") + "/ui/jobs")
 
 
 def _nomad_job_id(path: str) -> str | None:

@@ -53,6 +53,9 @@ job "conduit" {
       port "http" { to = 8000 }
     }
 
+    # deregister the service first, then stop the old allocation: Traefik stops routing to it before it goes away
+    shutdown_delay = "5s"
+
     service {
       provider = "nomad"
       name     = "conduit"
