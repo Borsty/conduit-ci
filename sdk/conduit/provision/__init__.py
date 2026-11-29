@@ -14,7 +14,8 @@ import importlib
 import math
 import time
 
-PROVIDERS = {"docker": "conduit.provision.docker:DockerProvider", "ec2": "conduit.provision.ec2:Ec2Provider"}
+PROVIDERS = {"docker": "conduit.provision.docker:DockerProvider", "ec2": "conduit.provision.ec2:Ec2Provider",
+             "nomad": "conduit.provision.nomad:NomadProvider"}
 
 
 class Provider:
@@ -38,7 +39,7 @@ class Provider:
 def load_provider(spec: str, server: str, options: dict) -> Provider:
     module, _, cls = PROVIDERS.get(spec, spec).partition(":")
     if not cls:
-        raise ValueError(f"unknown provider {spec!r} (docker, ec2 or module:Class)")
+        raise ValueError(f"unknown provider {spec!r} (docker, ec2, nomad or module:Class)")
     return getattr(importlib.import_module(module), cls)(server, options)
 
 

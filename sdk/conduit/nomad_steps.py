@@ -23,7 +23,7 @@ NAMESPACE = os.environ.get("CONDUIT_STEPS_NOMAD_NAMESPACE", "default")
 CPU = int(os.environ.get("CONDUIT_STEPS_CPU", 500))          # MHz, what Nomad reserves (not a hard limit)
 MEMORY = int(os.environ.get("CONDUIT_STEPS_MEMORY", 2048))   # MB, hard limit of the container
 START_TIMEOUT = 600                                            # pulling a big image can take a while
-HOST = os.uname().nodename
+HOST = os.environ.get("CONDUIT_AGENT_NAME") or os.uname().nodename   # sweep() only removes this agent's jobs
 
 
 def enabled() -> bool:

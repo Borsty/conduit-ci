@@ -48,7 +48,7 @@ def main(argv=None):
 
     pv = sub.add_parser("provision", help="start agents on demand (Docker, EC2 or a custom provider)")
     pv.add_argument("--server"), pv.add_argument("--token")
-    pv.add_argument("--provider", required=True, help="docker, ec2 or module:Class")
+    pv.add_argument("--provider", required=True, help="docker, ec2, nomad or module:Class")
     pv.add_argument("--max", type=int, default=4, help="at most this many agents (default 4)")
     pv.add_argument("--interval", type=float, default=15, metavar="SEC", help="polling interval (default 15)")
     pv.add_argument("--agent-server", help="server URL as the agents reach it (default: --server)")
@@ -97,7 +97,7 @@ def main(argv=None):
         if not client:
             sys.exit("no server/token (conduit login or CONDUIT_SERVER/CONDUIT_TOKEN)")
         labels = sorted({x.strip().lower() for x in a.labels.split(",") if x.strip()})
-        claim_body = {"host": os.uname().nodename, "labels": labels}
+        claim_body = {"host": AGENT_NAME, "labels": labels}
         print(f"[conduit] agent waiting for jobs from {client.server}" + (f", labels {','.join(labels)}" if labels else ""))
         from . import nomad_steps
         if nomad_steps.enabled():
@@ -123,7 +123,7 @@ def main(argv=None):
             delay = 5
             while True:
                 try:
-                    for ev, data in client.stream("/api/agent/stream?host=" + urllib.parse.quote(os.uname().nodename)):
+                    for ev, data in client.stream("/api/agent/stream?host=" + urllib.parse.quote(AGENT_NAME)):
                         if not live.is_set():
                             print("[conduit] live channel connected", flush=True)
                             live.set()
@@ -173,6 +173,9 @@ def main(argv=None):
                 if a.idle and not state["busy"] and time.monotonic() - state["last"] > a.idle:
                     print(f"[conduit] {a.idle:g} s without a run, agent exits", flush=True)
                     return 0
+
+
+AGENT_NAME = os.environ.get("CONDUIT_AGENT_NAME") or os.uname().nodename   # unique per agent if several share a host
 
 
 def run_job(client, job, no_docker):

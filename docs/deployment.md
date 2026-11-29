@@ -309,6 +309,25 @@ SecureString). The token is never in the user data. The instance powers off when
 `spot` (default `1`, one-time Spot), `subnet`, `security_group`, `key_name`, `instance_profile`, `region`, `tag`
 (default `conduit-agent`; instances are counted by this tag). **Not yet tested against AWS.**
 
+**nomad**: one dispatched instance of the parameterized batch job `deploy/nomad/conduit-agent-ondemand.nomad.hcl`
+per agent. It runs `agent --idle` and ends itself, which completes the batch job, so nothing is stopped from
+outside and no build is killed when the load drops (lowering a service job's `count` would let Nomad pick any
+allocation, busy or not). Booting and running instances count as alive. Options: `addr` (default `$NOMAD_ADDR`),
+`job` (default `conduit-agent-ondemand`), `namespace`, `token_env` (default `NOMAD_TOKEN`; the token needs
+`dispatch-job` and `read-job`). Set `idle` and `parallel` with `-var` on the job file; `--opt parallel=` must match.
+The agent token goes into `nomad/jobs/conduit-agent-ondemand` (dispatched jobs read their parent job's variables).
+Each instance gets its own name (`CONDUIT_AGENT_NAME`, host name plus allocation id), because agents on one host
+would otherwise share a name. **Not yet run against a real cluster.**
+
+```sh
+nomad job run -var image_tag=… -var server=https://ci.example.com -var work_dir=/srv/conduit-work \
+  deploy/nomad/conduit-agent-ondemand.nomad.hcl
+NOMAD_TOKEN=… python -m conduit provision --server https://ci.example.com --provider nomad --max 4 --opt parallel=1
+```
+
+The queue reports `ready`, the queued runs the concurrency limits (`max_runs`, a job's max. parallel runs) would
+hand out now; providers start agents for those only.
+
 Own provider: subclass `conduit.provision.Provider`, implement `alive() -> int` (agents that exist, including booting
 ones) and `launch(count) -> list[str]`, and pass `--provider mypkg.mod:MyProvider`.
 
