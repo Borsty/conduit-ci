@@ -25,7 +25,7 @@ from pathlib import Path
 
 from . import nomad_steps, testreport
 from .client import Client
-from .pipeline import Pipeline, StepFailed
+from .pipeline import Pipeline, StepFailed, StepUnstable
 
 TONES = {"ok", "warn", "err", "info"}
 
@@ -510,7 +510,8 @@ class Secrets:
                 if "HTTP 404" not in str(e):
                     raise
         if v is None:
-            raise StepFailed(f"Secret {name!r} not found (neither CONDUIT_SECRET_{name.upper()} nor the server)")
+            raise StepFailed(f"Secret {name!r} not found: create it in Conduit under Secrets (the job's workspace or "
+                             f"global); a local run takes CONDUIT_SECRET_{name.upper()}")
         self.cache[name] = v
         return v
 
@@ -708,7 +709,7 @@ class Run:
             res = "success"
         except Exception as e:
             ctx.log(f"✗ {type(e).__name__}: {e}" if not isinstance(e, StepFailed) else f"✗ {e}")
-            res = "allowed_failure" if s.allow_failure else "failed"
+            res = "allowed_failure" if s.allow_failure or isinstance(e, StepUnstable) else "failed"
             if self.reporter.cancel.is_set():   # killed by an abort, not a real failure
                 res = "cancelled"
         extra = {"vars": self._vars()} if res == "success" and self.vars else {}

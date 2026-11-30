@@ -113,6 +113,7 @@ tr.click:hover td { background: var(--panel2); }
 .node.success { --c: var(--ok); } .node.failed { --c: var(--err); } .node.running { --c: var(--run); }
 .node.allowed_failure { --c: var(--warn); } .node.skipped { opacity: .55; }
 .split { display: grid; grid-template-columns: 1fr 340px; gap: 16px; align-items: start; }
+@media (min-width: 1800px) { main { max-width: 2400px; } .split { grid-template-columns: 1fr 440px; } }   /* wide screens: use the width */
 .log { background: #0a0c10; border: 1px solid var(--line); border-radius: var(--r); font-family: var(--mono); font-size: 12.5px; line-height: 1.55; max-height: 62vh; overflow: auto; padding: 10px 0; }
 .log .l { display: grid; grid-template-columns: 64px 44px 1fr; padding: 0 14px; white-space: pre-wrap; word-break: break-word; }
 .log .l:hover { background: #12151b; }

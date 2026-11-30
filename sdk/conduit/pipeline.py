@@ -19,6 +19,11 @@ class StepFailed(Exception):
     """A step failed (e.g. exit code != 0 in ``ctx.sh``)."""
 
 
+class StepUnstable(StepFailed):
+    """The step did not do its job, but must not fail the run (Jenkins: UNSTABLE): status ``allowed_failure``
+    (yellow), steps that need it still run. E.g. a report-only scan that could not run."""
+
+
 @dataclass
 class Step:
     name: str

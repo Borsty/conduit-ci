@@ -15,6 +15,6 @@
 
 Run locally: ``python -m conduit run pipeline.py`` (see ``python -m conduit --help``).
 """
-from .pipeline import Pipeline, Step, StepFailed  # noqa: F401
+from .pipeline import Pipeline, Step, StepFailed, StepUnstable  # noqa: F401
 
 __version__ = "0.1.0"

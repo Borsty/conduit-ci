@@ -526,7 +526,7 @@ function drawRun(run) {
   // Lines of the agent/server outside any step (clone failed, pipeline.py did not load, agent lost): otherwise invisible.
   const known = new Set(run.steps.map(s => s.name));
   const other = RUN.events.filter(e => e.kind === 'log' && !known.has(e.step));
-  const otherLog = other.length ? `<div class="sblock ${other.some(e => e.text.startsWith('✗')) ? 'failed' : 'running'} open" id="sb-agent">
+  const otherLog = other.length ? `<div class="sblock ${other.some(e => e.text.startsWith('✗')) ? 'failed' : ''} open" id="sb-agent">
       <div class="shead"><b>Agent</b><span class="sub desc">outside the pipeline's steps</span><span class="sp" style="flex:1"></span><span class="sub">${other.length} lines</span></div>
       <div class="log slog" data-s="agent">${logHtml(other)}</div></div>` : '';
   const widgets = RUN.events.filter(e => e.kind === 'ui' && e.widget.type !== 'theme' && (!RUN.step || e.widget.step === RUN.step)).map(e => widget(e.widget)).join('');
