@@ -88,8 +88,9 @@ document.addEventListener('click', async e => {
     if (act === 'pwuser') editUser(id, true);
     if (act === 'deluser' && confirm(`Delete user ${id}? Their sessions end immediately.`)) { await api(`/users/${encodeURIComponent(id)}`, { method: 'DELETE' }); toast('deleted'); route(); }
     if (act === 'logout') { await api('/logout', { method: 'POST' }); me = null; renderLogin(); }
+    if (act === 'scan') { const r = await api(`/jobs/${id}/scan`, { method: 'POST', body: {} }); a.closest('.scrim')?.remove(); toast('Scan queued: an agent reads the pipeline file'); location.hash = `#/runs/${r.id}`; return; }
     if (act === 'trigger' && a.dataset.ref) return buildForm(id, a.dataset.ref);
-    if (act === 'trigger') { const j = pipeData?.jobs.find(x => x.id === id); if (j ? j.params?.length || j.branches : (await api(`/jobs/${id}/params`)).params.length) return buildForm(id); const r = await api(`/jobs/${id}/trigger`, { method: 'POST' }); location.hash = `#/runs/${r.id}`; }
+    if (act === 'trigger') { const j = pipeData?.jobs.find(x => x.id === id); if (j ? j.params?.length || j.pipe_params?.length || j.branches : (await api(`/jobs/${id}/params`)).params.length) return buildForm(id); const r = await api(`/jobs/${id}/trigger`, { method: 'POST' }); location.hash = `#/runs/${r.id}`; }
     if (act === 'rerun') { const r = await api(`/runs/${id}/rerun`, { method: 'POST' }); location.hash = `#/runs/${r.id}`; }
     if (act === 'approve' || act === 'reject') { await api(`/runs/${id}/approvals/${encodeURIComponent(a.dataset.step)}`, { method: 'POST', body: { ok: act === 'approve' } }); toast(act === 'approve' ? 'Approved' : 'Rejected'); if (!es) refreshRun(); }
     if (act === 'newjob') newJob();
@@ -314,6 +315,7 @@ function jobForm(j = {}) {
     <datalist id="dl-secrets"></datalist><p class="sub">SSH key → use a <code>git@host:owner/repo.git</code> URL; the host key is accepted on first contact. Token → https URL; "watch branch" uses it too (SSH repositories need a webhook instead).</p>
     <input type="hidden" name="poll" value="0"><label class="check"><input type="checkbox" name="poll" value="1"${j.poll ? ' checked' : ''}> Watch branch: run automatically on a new commit (http(s) repositories only)</label>
     <label>Build parameters (<code>ctx.params</code>)</label><p class="sub">Defaults may use placeholders: <code>{next}</code> new build number, <code>{last}</code>, <code>{date}</code>, <code>{datetime}</code>, <code>{ref}</code>, <code>{prev:NAME}</code> last value, <code>{inc:NAME|R-1}</code> last value + 1. Example: <code>R-{next}</code>.</p>
+    ${j.id ? `<p class="sub">From the pipeline file (<code>p.param(...)</code>): ${j.pipe_params?.length ? j.pipe_params.map(p => `<code>${esc(p.name)}</code>`).join(' ') : 'none yet'}. Updated by every run; a parameter below with the same name wins. <button class="btn sm ghost" type="button" data-act="scan" data-id="${j.id}">↻ Scan pipeline file</button></p>` : ''}
     <div id="prows">${(j.params || []).map(paramRow).join('')}</div><button class="btn sm ghost" type="button" data-pact="add">+ Parameter</button>`;
 }
 let PSEQ = 0;
@@ -351,7 +353,7 @@ async function buildForm(id, ref) {
       : `<input name="${n}"${p.type === 'number' ? ` type="number" step="any"${p.min != null ? ` min="${p.min}"` : ''}${p.max != null ? ` max="${p.max}"` : ''}` : ''} value="${v}"${req}>`;
     return `<label>${esc(p.label || p.name)}${p.required ? ' *' : ''} <span class="sub mono">${esc(p.name)}</span></label>${inp}${p.help ? `<p class="sub">${esc(p.help)}</p>` : ''}`;
   };
-  drawer(`<h1>Build ${esc(j?.name || '')} #${next}</h1><p class="sub">Values are available in the pipeline as <code>ctx.params</code>.</p>
+  drawer(`<h1>Build ${esc(j?.name || '')} #${next}</h1><p class="sub">Values are available in the pipeline as <code>ctx.params</code>. Parameters missing? <button class="btn sm ghost" type="button" data-act="scan" data-id="${id}">↻ Scan pipeline file</button></p>
     ${j?.branches ? `<label>Branch <span class="sub">(defaults below follow it)</span></label><input name="ref" id="bref" list="dl-br" value="${esc(ref)}" required><datalist id="dl-br">${(j.known_branches || []).map(b => `<option value="${esc(b)}">`).join('')}</datalist>` : ''}${params.map(field).join('')}`, async d => {
     const body = Object.fromEntries(Object.entries(d).filter(([k]) => k.startsWith('v_')).map(([k, v]) => [k.slice(2), v]));
     const r = await api(`/jobs/${id}/trigger`, { method: 'POST', body: { params: body, ...(d.ref ? { ref: d.ref } : {}) } }); location.hash = `#/runs/${r.id}`;

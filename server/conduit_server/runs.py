@@ -32,8 +32,8 @@ def new_run(job, pipeline, source, meta, ws, steps="[]") -> str:
     rid = uuid.uuid4().hex[:12]
     with transaction() as c:
         number = c.execute("SELECT COALESCE(MAX(number),0)+1 FROM runs WHERE pipeline=?", (pipeline,)).fetchone()[0]
-        row = c.execute("SELECT params FROM jobs WHERE id=?", (job,)).fetchone() if job else None
-        defs = json.loads(row[0] or "[]") if row else []
+        row = c.execute("SELECT params, pipe_params FROM jobs WHERE id=?", (job,)).fetchone() if job else None
+        defs = P.effective(row[0], row[1]) if row and not meta.get("scan") else []
         if defs:   # build parameters: defaults (placeholders) filled here, so every trigger source gets them
             ctx = P.context(c, pipeline, meta.get("ref") or "", number)
             meta = {**meta, "params": P.resolve(defs, meta.get("params") or {}, ctx)}
@@ -105,7 +105,7 @@ def claim_next(agent: str, labels=()) -> dict | None:
         return None
     m = json.loads(r["meta"] or "{}")
     return {"run": r["id"], "repo": r["repo"], "ref": m.get("ref") or r["ref"], "file": r["file"], "workspace": r["workspace"],
-            "params": m.get("params") or {}, "attempt": r["attempt"] or 1,
+            "params": m.get("params") or {}, "attempt": r["attempt"] or 1, **({"scan": True} if m.get("scan") else {}),
             **({"git_secret": r["git_secret"]} if r["git_secret"] else {}),
             **({"skip": m["skip"], "rerun_number": m.get("rerun_number"), "vars": m.get("vars") or {}} if m.get("skip") else {}),
             **({"sha": m["sha"]} if m.get("sha") and m.get("rerun_of") else {})}

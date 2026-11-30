@@ -5,7 +5,8 @@ import re
 
 from .. import artifacts, metrics, runs, views
 from ..inputs import clean_meta, clean_params, clean_steps
-from ..store import get_run, one
+from .. import params as P
+from ..store import get_run, one, write
 from ..web import File, Reply, Stream, created, route
 
 TRIGGER_DEPTH = int(os.environ.get("CONDUIT_TRIGGER_DEPTH", 3) or 3)
@@ -87,6 +88,10 @@ def post_events(req, rid):
         return {"cancel": True}
     if b.get("steps"):   # the agent reports the steps after cloning
         runs.set_steps(rid, clean_steps(b["steps"]), clean_meta(b.get("meta")))
+    if isinstance(b.get("params"), list):   # parameters declared in the pipeline file become the job's Build form
+        job = one("SELECT job FROM runs WHERE id=?", (rid,))["job"]
+        if job:
+            write("UPDATE jobs SET pipe_params=? WHERE id=?", (json.dumps(P.clean_defs(b["params"])), job))
     runs.apply_events(rid, b.get("events", []))
     return {"cancel": runs.cancel_requested(rid)}   # the agent aborts the run when this is true
 

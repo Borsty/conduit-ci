@@ -51,6 +51,7 @@ CREATE INDEX IF NOT EXISTS tests_pipeline ON tests(pipeline, number);
 # Columns added after the first release: (table, column, type). Existing users stay admin (roles since 2026-11-28).
 MIGRATIONS = [
     ("jobs", "params", "TEXT"),   # build parameter definitions (params.py), JSON list
+    ("jobs", "pipe_params", "TEXT"),   # definitions declared in the pipeline file, as the agent last reported them
     ("deployments", "verify", "TEXT"),   # NULL: run finished normally; pending/verified/failed/unverified: agent lost
     ("deployments", "verify_note", "TEXT"),
     ("runs", "seen", "REAL"),   # last sign of life from the agent working on the run

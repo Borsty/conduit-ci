@@ -17,7 +17,8 @@ exits once this run is reported; the new one starts right after. Only runs when 
 set (path of the conduit-work host volume); ``agent_steps_nomad`` (Nomad address for step containers) is optional.
 
 Publish: only when the parameter ``registry`` is set (e.g. ``docker.io/sebastianjandt/conduit-ci``), so start it by
-hand with "Run with parameters"; don't make it a job default, or every push would publish. After verify, it waits
+hand with "Build" (the parameters are declared below with ``p.param`` and show up in the Build form); leave its
+default empty, or every push would publish. After verify, it waits
 for a manual approval (``publish_gate=false`` skips it), then pushes the image (server and agent) as ``<version>`` and ``latest``.
 ``version`` is required. ``registry_secret`` (optional) names a username/password secret for ``docker login``
 (Docker Hub: username + access token); the login lives in a temporary Docker config, not on the agent.
@@ -36,6 +37,10 @@ from conduit.pipeline import param_true
 from conduit.runner import git_meta
 
 p = Pipeline("conduit", image="host")
+p.param("registry", label="Publish to registry (empty: don't publish)", help="e.g. docker.io/<user>/conduit-ci")
+p.param("version", label="Version tag for the registry", help="needed when publishing, e.g. 1.2.0")
+p.param("registry_secret", label="Registry login secret (username/password)", help="Docker Hub: username + access token")
+p.param("publish_gate", type="bool", default=True, label="Ask for approval before publishing")
 
 
 def host(ctx) -> str:

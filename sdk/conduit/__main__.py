@@ -253,8 +253,13 @@ def run_job(client, job, no_docker):
                     subprocess.run(["git", "fetch", "-q", "--depth", "1", "origin", job["sha"]], cwd=tmp, check=True, env=env)
                     subprocess.run(["git", "checkout", "-q", "FETCH_HEAD"], cwd=tmp, check=True)
         pl = load_pipeline(os.path.join(tmp, job["file"]))
-        client.post(ev, {"events": [], "steps": pl.describe(), "meta": git_meta(tmp)})
+        client.post(ev, {"events": [], "steps": pl.describe(), "meta": git_meta(tmp), "params": pl.params})
         beat.set()
+        if job.get("scan"):   # only report steps and parameters
+            client.post(ev, {"events": [
+                {"t": time.time(), "kind": "log", "step": "agent", "text": f"scanned: {len(pl.steps)} steps, {len(pl.params)} parameters"},
+                {"t": time.time(), "kind": "run_end", "status": "success", "duration": 0}]})
+            return
         Run(pl, os.path.dirname(os.path.join(tmp, job["file"])), client, server_run=job["run"], no_docker=no_docker,
             params=job.get("params"), attempt=job.get("attempt"), skip=job.get("skip"),
             rerun_number=job.get("rerun_number"), vars=job.get("vars")).execute()

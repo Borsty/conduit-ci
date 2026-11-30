@@ -39,6 +39,7 @@ def jobs(ws: str = "") -> list[dict]:
         j["hook"] = bool(j.get("hook"))   # never the stored (encrypted) secret
         j["labels"] = json.loads(j.get("labels") or "[]")
         j["params"] = json.loads(j.get("params") or "[]")
+        j["pipe_params"] = json.loads(j.get("pipe_params") or "[]")   # declared in the pipeline file (p.param)
         if j.get("branches"):   # multibranch: newest run per branch
             j["branch_runs"] = [run_row(r) for r in rows(
                 "SELECT * FROM runs WHERE id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY "

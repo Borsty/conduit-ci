@@ -54,6 +54,21 @@ A job can define typed parameters (job drawer → *Build parameters*): text, mul
 (optional min/max), checkbox (`"true"`/`"false"`), each with label, help, *required* and a default. **Build** then opens a form with the
 parameters filled in; without definitions it starts right away. Values arrive as `ctx.params` (strings).
 
+Parameters can also be declared in the pipeline file, next to the code that uses them:
+
+```python
+p = Pipeline("app")
+p.param("version", default="{inc:version|1.0.0}", required=True, help="tag of the release")
+p.param("target", type="choice", choices=["test", "prod"], default="test")
+p.param("publish", type="bool", default=False)
+```
+
+`p.param(name, type="text", default="", label="", help="", choices=None, required=False, min=None, max=None)`
+takes the same fields as the job drawer. The agent reports them every time it loads the file, so the Build form
+follows the pipeline after the next run. To pick up a new parameter without building, use **↻ Scan pipeline
+file** (job drawer or Build form, `POST /api/jobs/<id>/scan`): a run with source `scan` that only loads the file and
+reports its steps and parameters. A parameter defined in the job drawer with the same name wins over the file.
+
 Defaults are small templates, filled by the server when the run is created (UI, API, webhook, poller, MCP alike):
 
 | Placeholder | Value |

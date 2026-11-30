@@ -76,6 +76,21 @@ class Pipeline:
         self.caches = dict(caches or {})
         self.parallel = max(1, int(parallel))
         self.steps: dict[str, Step] = {}
+        self.params: list[dict] = []
+
+    def param(self, name: str, type: str = "text", default="", label: str = "", help: str = "", choices=None,
+              required: bool = False, min=None, max=None):
+        """Declare a build parameter. The server shows it in the job's Build form after the next run (or a scan);
+        type: text, textarea, choice, number or bool; defaults may use placeholders such as ``{inc:version|1.0.0}``.
+        A parameter of the same name in the job editor wins. Returns ``name``."""
+        if any(p["name"] == name for p in self.params):
+            raise ValueError(f"parameter {name!r} declared twice")
+        d = {"name": name, "type": type, "default": str(default).lower() if isinstance(default, bool) else str(default),
+             "label": label, "help": help, "required": required}
+        d |= {"choices": list(choices)} if choices else {}
+        d |= {k: v for k, v in (("min", min), ("max", max)) if v is not None}
+        self.params.append(d)
+        return name
 
     def step(self, name: str | None = None, *, needs=(), after=(), image: str | None = None,
              allow_failure: bool = False, when: Callable | None = None, title: str = "", description: str | None = None):

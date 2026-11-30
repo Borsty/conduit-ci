@@ -29,6 +29,13 @@ PH = re.compile(r"\{\{|\}\}|\{branch~([^{}]*)\}|\{([a-z]+)(?::([A-Za-z_][A-Za-z0
 BOOL = {**dict.fromkeys(("true", "1", "yes", "on"), "true"), **dict.fromkeys(("false", "0", "no", "off", ""), "false")}
 
 
+def effective(job_defs, pipe_defs) -> list[dict]:
+    """Definitions of a job: the ones declared in the pipeline file, then the job's own (same name: the job's wins)."""
+    job = json.loads(job_defs or "[]") if isinstance(job_defs, (str, type(None))) else job_defs
+    pipe = json.loads(pipe_defs or "[]") if isinstance(pipe_defs, (str, type(None))) else pipe_defs
+    own = {d["name"]: d for d in job}
+    return [own.pop(d["name"], d | {"from": "pipeline"}) for d in pipe] + list(own.values())
+
 def clean_defs(v) -> list[dict]:
     if isinstance(v, str):
         v = json.loads(v or "[]")

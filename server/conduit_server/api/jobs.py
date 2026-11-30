@@ -70,6 +70,16 @@ def run_job(req, jid):
     return created({"id": new_run(jid, j["name"], "ui" if req.is_user else "api", meta, j["workspace"] or "default")})
 
 
+@route("POST", JOB + "/scan", by="user")
+def scan_job(req, jid):
+    """A run that only loads the pipeline file and reports its steps and parameters, nothing is executed."""
+    j = _job(jid)
+    ref = str(req.body().get("ref") or j["ref"]).strip()
+    if not branch_ok(j, ref):
+        raise ValueError(f"branch {ref!r} is not built by this job")
+    return created({"id": new_run(jid, j["name"], "scan", {"by": req.name, "ref": ref, "scan": True}, j["workspace"] or "default")})
+
+
 @route("GET", JOB + "/branches")
 def job_branches(req, jid):
     """Branches a multibranch job can build: live from the remote (HTTPS), else the ones the poller remembered."""
@@ -88,7 +98,7 @@ def job_branches(req, jid):
 def job_params(req, jid):
     """Parameter definitions with the values their defaults would get now (for the Build form)."""
     j = _job(jid)
-    defs = json.loads(j["params"] or "[]")
+    defs = P.effective(j["params"], j["pipe_params"])
     c = db()
     number = c.execute("SELECT COALESCE(MAX(number),0)+1 FROM runs WHERE pipeline=?", (j["name"],)).fetchone()[0]
     ref = req.q.get("ref") or j["ref"]
