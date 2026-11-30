@@ -675,65 +675,8 @@ function newToken() {
 
 // ---------- Docs ----------
 function viewDocs() {
-  shell('#/docs', `<div class="head"><h1>Pipeline script</h1><span class="sub">A <code>pipeline.py</code> in the repository, plain Python</span></div>
-  <div class="grid g2"><div class="card"><h2>Example</h2><pre class="code"><span class="sx-k">from</span> conduit <span class="sx-k">import</span> Pipeline
-
-p = Pipeline(<span class="sx-s">"app"</span>, image=<span class="sx-s">"python:3.13-slim"</span>)
-
-<span class="sx-f">@p.step</span>()
-<span class="sx-k">def</span> test(ctx):
-    ctx.sh(<span class="sx-s">"pip install -e . &amp;&amp; pytest -q"</span>)
-    ctx.ui.badge(<span class="sx-s">"Tests"</span>, <span class="sx-s">"green"</span>, tone=<span class="sx-s">"ok"</span>)
-
-<span class="sx-f">@p.step</span>(image=<span class="sx-s">"node:22-alpine"</span>)
-<span class="sx-k">def</span> frontend(ctx):
-    ctx.sh(<span class="sx-s">"npm ci &amp;&amp; npm run build"</span>)
-
-<span class="sx-f">@p.step</span>(needs=[test, frontend],
-         when=<span class="sx-k">lambda</span> ctx: <span class="sx-k">not</span> ctx.local)
-<span class="sx-k">def</span> deploy(ctx):
-    tok = ctx.secret(<span class="sx-s">"DEPLOY_TOKEN"</span>)
-    ctx.sh(<span class="sx-s">"./deploy.sh"</span>, env={<span class="sx-s">"TOKEN"</span>: tok})
-    ctx.ui.link(<span class="sx-s">"Live"</span>, <span class="sx-s">"https://example.org"</span>)</pre></div>
-  <div class="card"><h2>Building blocks</h2><table>
-    <tr><td><code>Pipeline(name, image, env)</code></td><td>Default image for all steps</td></tr>
-    <tr><td><code>@p.step(needs, after, image, when, allow_failure)</code></td><td>Step; <code>needs</code> = dependency (skipped on failure), <code>after</code> = order only (runs anyway). Independent steps run in parallel; steps with the same image share a container, <code>image="host"</code> runs without Docker</td></tr>
-    <tr><td><code>kit.nomad_deploy(ctx, jobfile, cluster="prod")</code></td><td>Plan + run on Nomad; reports the deploy for the <i>Deployments</i> page (job ID from <code>job "…"</code>, image from <code>vars["image"]</code>). <code>ctx.docker_build</code> reports built images itself, otherwise use <code>ctx.artifact(name)</code></td></tr>
-    <tr><td><code>kit.snyk(ctx, mode, threshold)</code></td><td>Snyk scan: <code>test</code> (dependencies, image <code>kit.SNYK_MAVEN_IMAGE</code> or similar), <code>code</code>, <code>container</code>, <code>iac</code>; Secret <code>SNYK_TOKEN</code>, findings as widgets, fails from <code>threshold</code> up</td></tr>
-    <tr><td><code>Pipeline(…, parallel=4)</code></td><td>Maximum number of concurrent steps, <code>1</code> = one after another</td></tr>
-    <tr><td><code>ctx.sh(cmd, env, check)</code></td><td>Command in the container, workspace at <code>/workspace</code></td></tr>
-    <tr><td><code>ctx.secret(name)</code></td><td><code>CONDUIT_SECRET_NAME</code> or from the server; masked in the log</td></tr>
-    <tr><td><code>ctx.vars</code></td><td>Pass values between steps</td></tr>
-    <tr><td><code>ctx.local</code></td><td>True for local runs without a server</td></tr>
-    <tr><td><code>ctx.ui.badge / metric / progress</code></td><td>Metrics in the run view (<code>tone</code>: ok, warn, err, info)</td></tr>
-    <tr><td><code>ctx.ui.link / table / markdown</code></td><td>Links, tables, text</td></tr>
-    <tr><td><code>ctx.ui.theme(accent, title)</code></td><td>Accent colour and title of the run page</td></tr>
-    <tr><td><code>Pipeline(…, caches={"m2": "/root/.m2"})</code></td><td>Docker volume, kept between runs (Maven, Gradle, npm)</td></tr>
-    <tr><td><code>ctx.docker_build(tag, context, dockerfile)</code></td><td>Build an image from the workspace</td></tr>
-    <tr><td><code>ctx.service(name, image, env, port, wait_http, wait_log)</code></td><td>Helper container (app under test, database) in the run's network, reachable as <code>http://name:port</code>; removed at the end, its logs go into the run</td></tr>
-  </table></div>
-  <div class="card" style="grid-column:1/-1"><h2>Java / Spring Boot / Nomad / Apidog</h2><pre class="code"><span class="sx-k">from</span> conduit <span class="sx-k">import</span> Pipeline, kit
-
-p = Pipeline(<span class="sx-s">"customer-api"</span>, image=kit.MAVEN_IMAGE, caches={<span class="sx-s">"m2"</span>: <span class="sx-s">"/root/.m2"</span>})
-
-<span class="sx-f">@p.step</span>()
-<span class="sx-k">def</span> build(ctx):
-    kit.maven(ctx, <span class="sx-s">"verify"</span>)                       <span class="sx-c"># Surefire reports → test widgets</span>
-    ctx.vars[<span class="sx-s">"img"</span>] = ctx.docker_build(<span class="sx-s">"customer-api:ci"</span>)
-
-<span class="sx-f">@p.step</span>(needs=[build], image=<span class="sx-s">"host"</span>)
-<span class="sx-k">def</span> services(ctx):                                  <span class="sx-c"># like "docker run" before Apidog in Jenkins</span>
-    ctx.service(<span class="sx-s">"db"</span>, <span class="sx-s">"postgres:17-alpine"</span>, env={<span class="sx-s">"POSTGRES_PASSWORD"</span>: <span class="sx-s">"test"</span>}, wait_log=<span class="sx-s">"ready to accept"</span>)
-    ctx.service(<span class="sx-s">"app"</span>, ctx.vars[<span class="sx-s">"img"</span>], port=8080, wait_http=<span class="sx-s">"/actuator/health"</span>)
-
-<span class="sx-f">@p.step</span>(needs=[services], image=kit.NODE_IMAGE)
-<span class="sx-k">def</span> apidog(ctx):                                    <span class="sx-c"># Secret APIDOG_ACCESS_TOKEN</span>
-    kit.apidog(ctx, scenario=<span class="sx-s">"123456"</span>, environment=<span class="sx-s">"7890"</span>, env_vars={<span class="sx-s">"baseUrl"</span>: <span class="sx-s">"http://app:8080"</span>})
-
-<span class="sx-f">@p.step</span>(needs=[apidog], image=kit.NOMAD_IMAGE, when=<span class="sx-k">lambda</span> ctx: <span class="sx-k">not</span> ctx.local)
-<span class="sx-k">def</span> deploy(ctx):                                    <span class="sx-c"># Secrets NOMAD_ADDR, NOMAD_TOKEN</span>
-    kit.nomad_deploy(ctx, <span class="sx-s">"deploy/customer-api.nomad.hcl"</span>, vars={<span class="sx-s">"image"</span>: ctx.vars[<span class="sx-s">"img"</span>]})</pre>
-  <p class="sub">Also <code>kit.gradle(ctx, "build")</code> and <code>kit.junit(ctx, "**/TEST-*.xml")</code>. Complete example with a Nomad job: <code>examples/springboot/</code>.</p></div></div>`);
+  shell('#/docs', `<div class="head"><h1>Pipeline script</h1><span class="sub">A <code>pipeline.py</code> in the repository, plain Python. Build one below or look up a helper.</span></div><div id="pdoc"></div>`);
+  pipeDocs(document.getElementById('pdoc'));
 }
 
 // ---------- Deployments (built images, live Nomad clusters) ----------

@@ -343,3 +343,20 @@ td.nw { white-space: nowrap; }
 .sblock.open .shead { border-bottom: 1px solid var(--line); }
 .sblock > :not(.shead):not(.log) { margin: 10px 14px; }
 .sblock .log { border: 0; border-radius: 0; max-height: 50vh; }
+/* pipeline script page */
+.ref { padding: 8px 0; border-top: 1px solid var(--line); }
+.ref .sig { display: inline-block; font-size: 12.5px; white-space: pre-wrap; word-break: break-word; margin-right: 6px; }
+.ref .pt { margin-top: 4px; font-size: 12.5px; } .ref .pt td { padding: 2px 8px 2px 0; vertical-align: top; }
+.bld .frow { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 6px; }
+.bld .frow label { display: flex; flex-direction: column; font-size: 12px; color: var(--mute); gap: 2px; }
+.bstep { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 8px; }
+.bstep.on { border-color: var(--acc); }
+.bstep textarea { width: 100%; font-family: ui-monospace, monospace; font-size: 12.5px; box-sizing: border-box; }
+#refl { max-height: 75vh; overflow: auto; }
+.btn.ghost.sm { font-size: 12px; padding: 2px 8px; }
+.bld { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+.bld .frow > input, .bld .frow > select, .bld .frow label { flex: 1 1 110px; width: auto; min-width: 0; }
+.bld .frow label input { width: 100%; }
+.bld .frow > button { flex: none; }
+.ref .pt td:first-child { width: 1%; white-space: nowrap; }
+@media (max-width: 1100px) { .bld { grid-template-columns: 1fr; } }
