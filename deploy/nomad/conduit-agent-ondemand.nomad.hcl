@@ -4,7 +4,9 @@
 # is ever stopped from outside, so no build is killed when there is less to do. Run it next to (or instead of) the
 # permanent conduit-agent job; keep --nomad (Deployments page) on the permanent one only.
 #
-# Prerequisites: as conduit-agent.nomad.hcl (host volumes docker-sock and conduit-work, the agent image). The agent
+# Prerequisites: as conduit-agent.nomad.hcl (host volumes docker-sock and conduit-work, the agent image), or, on
+# clients without those host volumes but with docker.volumes.enabled, -var mounts=bind (Docker bind mounts of
+# /var/run/docker.sock and work_dir, the latter created by Docker on first use). The agent
 # token goes into this job's own variable (dispatched jobs read the variables of their parent job):
 #   nomad var put nomad/jobs/conduit-agent-ondemand token=<token> [steps_token=<token>]
 # The provisioner's Nomad token: acl/conduit-provision.policy.hcl (list-jobs, read-job, dispatch-job).
@@ -40,6 +42,16 @@ variable "idle" {
   default = 300   # seconds without work before the agent ends
 }
 
+variable "mounts" {
+  type        = string
+  default     = "host_volume"   # "bind": Docker bind mounts instead (client needs docker.volumes.enabled)
+  description = "How the Docker socket and work_dir get into the agent: host_volume or bind"
+  validation {
+    condition     = contains(["host_volume", "bind"], var.mounts)
+    error_message = "mounts must be host_volume or bind."
+  }
+}
+
 variable "steps_nomad" {
   type    = string
   default = ""
@@ -59,16 +71,14 @@ job "conduit-agent-ondemand" {
   group "agent" {
     count = 1
 
-    volume "docker-sock" {
-      type      = "host"
-      source    = "docker-sock"
-      read_only = false
-    }
-
-    volume "work" {
-      type      = "host"
-      source    = "conduit-work"
-      read_only = false
+    dynamic "volume" {
+      for_each = var.mounts == "host_volume" ? { docker-sock = "docker-sock", work = "conduit-work" } : {}
+      labels   = [volume.key]
+      content {
+        type      = "host"
+        source    = volume.value
+        read_only = false
+      }
     }
 
     network {
@@ -89,19 +99,18 @@ job "conduit-agent-ondemand" {
       driver       = "docker"
       kill_timeout = "30s"
 
-      volume_mount {
-        volume      = "docker-sock"
-        destination = "/var/run/docker.sock"
-      }
-
-      volume_mount {
-        volume      = "work"
-        destination = var.work_dir
+      dynamic "volume_mount" {
+        for_each = var.mounts == "host_volume" ? { docker-sock = "/var/run/docker.sock", work = var.work_dir } : {}
+        content {
+          volume      = volume_mount.key
+          destination = volume_mount.value
+        }
       }
 
       config {
         image        = "${var.image_registry}conduit-ci:${var.image_tag}"
         network_mode = "host"
+        volumes      = var.mounts == "bind" ? ["/var/run/docker.sock:/var/run/docker.sock", "${var.work_dir}:${var.work_dir}"] : []
         args         = ["agent", "--server", var.server, "--parallel", "${var.parallel}", "--idle", "${var.idle}"]
       }
 

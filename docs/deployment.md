@@ -339,13 +339,17 @@ allocation, busy or not). Booting and running instances count as alive. Options:
 `list-jobs`, `read-job` and `dispatch-job`: `deploy/nomad/acl/conduit-provision.policy.hcl`). Set `idle` and `parallel` with `-var` on the job file; `--opt parallel=` must match.
 The agent token goes into `nomad/jobs/conduit-agent-ondemand` (dispatched jobs read their parent job's variables).
 Each instance gets its own name (`CONDUIT_AGENT_NAME`, host name plus allocation id), because agents on one host
-would otherwise share a name. **Not yet run against a real cluster.**
+would otherwise share a name. Clients without the `docker-sock`/`conduit-work` host volumes but with
+`docker.volumes.enabled`: `-var mounts=bind` uses Docker bind mounts instead. **Not yet run against a real cluster.**
 
 ```sh
 nomad job run -var image_tag=… -var server=https://ci.example.com -var work_dir=/srv/conduit-work \
   deploy/nomad/conduit-agent-ondemand.nomad.hcl
 NOMAD_TOKEN=… python -m conduit provision --server https://ci.example.com --provider nomad --max 4 --opt parallel=1
 ```
+
+To run the provisioner itself on Nomad: [`deploy/nomad/conduit-provisioner.nomad.hcl`](../deploy/nomad/conduit-provisioner.nomad.hcl)
+(no mounts; Conduit and Nomad tokens from the Variable `nomad/jobs/conduit-provisioner`, setup in the file header).
 
 The queue reports `ready`, the queued runs the concurrency limits (`max_runs`, a job's max. parallel runs) would
 hand out now; providers start agents for those only.
