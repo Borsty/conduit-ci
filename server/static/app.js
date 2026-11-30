@@ -495,7 +495,7 @@ async function refreshRun(force = false) {
   drawRun(run);
   if (done) clearInterval(timer);
 }
-function levels(steps) {
+function levels(steps) {   // steps per dependency level (needs/after), for the run's ETA
   const lv = {}, by = Object.fromEntries(steps.map(s => [s.name, s]));
   const L = n => lv[n] ??= Math.max(-1, ...[...(by[n]?.needs || []), ...(by[n]?.after || [])].filter(d => by[d]).map(L)) + 1;
   steps.forEach(s => L(s.name));
@@ -527,8 +527,6 @@ function drawRun(run) {
     return dur(el) + (med ? (el > med * 1.2 ? ` <span class="eta" title="usually ${dur(med)}">⚠ usually ${dur(med)}</span>` : ` <span class="eta">/ ~${dur(med)}</span>`) : '');
   };
   const nodeBar = s => { const [el, med] = stepEta(s, now); return el != null && med ? ` style="width:${Math.min(97, 100 * el / med).toFixed(1)}%"` : ''; };
-  const graph = levels(run.steps).map(col => `<div class="col">${col.map(s => `<div class="node ${esc(s.status)} ${RUN.step === s.name ? 'sel' : ''}" data-step="${esc(s.name)}">
-      <div class="n"><span title="${esc(s.name)}">${esc(s.title || s.name)}</span>${st(s.status || 'pending')}</div>${s.description ? `<div class="desc" title="${esc(s.description)}">${esc(s.description)}</div>` : ''}${s.when ? `<div class="cond" title="runs only ${esc(s.when)}">⎇ ${esc(s.when)}</div>` : ''}<div class="img" title="${esc(s.image)}${s.after?.length ? ' · after: ' + esc(s.after.join(', ')) : ''}">${esc(s.image || '')} · ${nodeTime(s)}</div><div class="bar"${nodeBar(s)}></div></div>`).join('')}</div>`).join('');
   const byStep = {};
   for (const e of RUN.events) if (e.kind === 'log' || e.kind === 'step_end') (byStep[e.step] ??= []).push(e);
   const t0 = run.started || run.created;
@@ -544,7 +542,7 @@ function drawRun(run) {
     const L = byStep[x.name] || [], n = L.filter(e => e.kind === 'log').length, open = isOpen(x);
     const panels = RUN.act.filter(([n]) => n === x.name).map(([, a]) => actPanel('', a, x.status === 'running')).join('');
     return `<div class="sblock ${esc(x.status || 'pending')}${open ? ' open' : ''}" id="sb-${esc(x.name)}">
-      <div class="shead">${st(x.status || 'pending')}<b title="${esc(x.name)}">${esc(x.title || x.name)}</b>${x.title ? `<span class="sub mono">${esc(x.name)}</span>` : ''}${x.description ? `<span class="sub desc">${esc(x.description)}</span>` : ''}<span class="sp" style="flex:1"></span><span class="sub">${n ? n + ' lines · ' : ''}${nodeTime(x)}</span>${n ? `<button type="button" class="logbtn" data-act="scopy" data-s="${esc(x.name)}" title="Copy the log (${n} lines)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button>` : ''}<button type="button" class="logbtn${open ? ' on' : ''}" data-act="stoggle" data-s="${esc(x.name)}" title="${open ? 'Hide' : 'Show'} log"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6zM9 9h6M9 13h6M9 17h4"/></svg></button></div>
+      <div class="shead">${st(x.status || 'pending')}<b title="${esc(x.name)}">${esc(x.title || x.name)}</b>${x.title ? `<span class="sub mono">${esc(x.name)}</span>` : ''}${x.description ? `<span class="sub desc">${esc(x.description)}</span>` : ''}${x.when ? `<span class="sub cond" title="runs only ${esc(x.when)}">⎇ ${esc(x.when)}</span>` : ''}<span class="sp" style="flex:1"></span>${x.image ? `<span class="sub mono img" title="${esc(x.image)}${x.after?.length ? ' · after: ' + esc(x.after.join(', ')) : ''}">${esc(x.image)}</span>` : ''}<span class="sub">${n ? n + ' lines · ' : ''}${nodeTime(x)}</span>${n ? `<button type="button" class="logbtn" data-act="scopy" data-s="${esc(x.name)}" title="Copy the log (${n} lines)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button>` : ''}<button type="button" class="logbtn${open ? ' on' : ''}" data-act="stoggle" data-s="${esc(x.name)}" title="${open ? 'Hide' : 'Show'} log"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6zM9 9h6M9 13h6M9 17h4"/></svg></button>${x.status === 'running' && nodeBar(x) ? `<div class="bar"${nodeBar(x)}></div>` : ''}</div>
       ${panels}
       ${open ? `<div class="log slog" data-s="${esc(x.name)}">${logHtml(L) || '<div class="l"><span></span><span></span><span class="ev">no output yet</span></div>'}</div>` : ''}</div>`;
   }).join('');
@@ -565,15 +563,10 @@ function drawRun(run) {
     ${(RUN.appr || []).filter(a => a.status === 'approved' && String(a.by || '').startsWith('auto:')).map(a => `<div class="sub" style="margin:6px 0">✓ ${esc(a.step)} auto-approved (${esc(a.by.slice(5).trim())})</div>`).join('')}
     ${(RUN.appr || []).filter(a => a.status === 'pending').map(a => `<div class="card approval"><b>⏸ ${esc(a.step)}</b> awaits approval: ${esc(a.message)}${a.approvers?.length ? ` <span class="sub">(approvers: ${esc(a.approvers.join(', '))})</span>` : ''} <span class="sp" style="flex:1"></span><button class="btn sm pri" data-act="approve" data-id="${run.id}" data-step="${esc(a.step)}">✓ Approve</button> <button class="btn sm danger" data-act="reject" data-id="${run.id}" data-step="${esc(a.step)}">Reject</button></div>`).join('')}
     ${RUN.kids?.length ? `<div class="card" style="margin-bottom:16px"><h2>Triggered pipelines</h2><table class="runs"><tbody>${RUN.kids.map(k => `<tr class="click" data-go="#/runs/${k.id}"><td>${st(rst(k))}</td><td><b>${esc(k.pipeline)}</b> #${k.number}</td><td class="mono">${esc(Object.entries(k.meta.params || {}).map(([a, b]) => a + '=' + b).join(' '))}</td><td>${k.finished && k.started ? dur(k.finished - k.started) : '–'}</td></tr>`).join('')}</tbody></table></div>` : ''}
-    <div class="card" style="margin-bottom:16px"><h2>Flow</h2><div class="graph">${graph || `<span class="sub">${['failed', 'cancelled'].includes(run.status) ? 'No steps: the run ended before the pipeline was loaded (see Agent below).' : 'Steps appear once an agent picks up the run …'}</span>`}</div></div>
-    <div class="split"><div class="steplist">${otherLog}${stepList || (otherLog ? '' : '<div class="sub">Steps appear once an agent picks up the run …</div>')}</div>
+    <div class="split"><div class="steplist">${otherLog}${stepList || (otherLog ? '' : `<div class="sub">${['failed', 'cancelled'].includes(run.status) ? 'No steps: the run ended before the pipeline was loaded.' : 'Steps appear once an agent picks up the run …'}</div>`)}</div>
       <div class="widgets${widgets || artCard(run) ? '' : ' none'}"><h2>Results</h2>${widgets || '<div class="sub">The pipeline can show badges, metrics, links, tables and text here with <code>ctx.ui.*</code>.</div>'}${artCard(run)}</div></div>`;
   for (const el of document.querySelectorAll('.slog[data-s]')) { const v = scroll[el.dataset.s]; el.scrollTop = v == null ? el.scrollHeight : v; }
 }
-document.addEventListener('click', e => {   // a node in the flow graph opens its step block and scrolls to it
-  const s = e.target.closest('.node[data-step]'); if (!s || !RUN.run || !location.hash.startsWith('#/runs/')) return;
-  RUN.open[s.dataset.step] = true; getSelection().removeAllRanges(); drawRun(RUN.run); document.getElementById('sb-' + s.dataset.step)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-});
 async function copyText(text) {   // the Clipboard API needs HTTPS or localhost; otherwise the old execCommand way
   if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
   const ta = Object.assign(document.createElement('textarea'), { value: text, readOnly: true });

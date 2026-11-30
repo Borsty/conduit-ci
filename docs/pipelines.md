@@ -108,7 +108,7 @@ the filter is refused with 400. The pipeline card shows the latest run per branc
 | `image` | Container image for this step; default is the pipeline's `image`. `"host"` runs on the agent itself. |
 | `allow_failure` | A failure is shown as such but does not fail the run. |
 | `memory` | MB, hard limit of the step's container (e.g. `memory=8192` for a Snyk scan of a large Maven project). Default with Nomad step containers: the image's size from the agent's `CONDUIT_STEPS_SIZES` (AWS CLI and Nomad 512, `kit.NODE_IMAGE` 2048), else `CONDUIT_STEPS_MEMORY` (4096); unlimited with plain Docker. With Nomad it is also the reservation: the container is placed on any node with that much free, so `memory=2048` asks for less than the default. Steps with the same image share a container only if their `memory` matches too. |
-| `title` | Shown instead of the name in the flow graph (the name stays the id for `needs`, tabs and logs). |
+| `title` | Shown instead of the name in the run view (the name stays the id for `needs`, tabs and logs). |
 | `description` | One line under the title; default: the first line of the docstring. |
 | `when` | Condition; skips the step when not met (steps that `need` it are skipped too). `callable(ctx) -> bool`, or on build parameters: `"publish"` (true: anything but empty/false/0/no/off), `"!publish"` (the opposite), or `{"env": "prod", "region": ["eu", "us"], "tag": re.compile(r"v\d+")}` (all must match: equal, one of a list, whole-value regex). Parameter conditions are shown on the step in the run graph. |
 
@@ -327,8 +327,8 @@ requests and assertions passed/failed, current folder and request, failed checks
 summary table at the end; keep the default `cli` reporter) and each `terraform plan`/`apply`/`destroy` (resources
 to create/update/destroy/replace, the plan counts, then per resource running/done with its time, `Apply complete!`
 and the first error; `kit.terraform` runs with `-no-color`). Nothing to configure: `ctx.sh`, `docker_build`,
-`kit.maven` and `kit.nomad_deploy` all produce output it recognises. Each step is a block in the run view: click it to show its progress panels and
-its own log below it (running and failed steps open by themselves; a node in the flow graph opens its block).
+`kit.maven` and `kit.nomad_deploy` all produce output it recognises. Each step is a block in the run view; its header shows the `when` condition, the image and the time, and the log
+button opens its own log below the progress panels (failed and waiting steps open by themselves).
 
 Running steps show their elapsed time against the median of the pipeline's last 10 successful runs
 (`GET /api/pipelines/<name>/steptimes?limit=10`), with a warning once a step takes 20 % longer than usual; the run
