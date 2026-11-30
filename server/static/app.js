@@ -37,6 +37,15 @@ function drawer(html, onSubmit) {
   return s;
 }
 
+// read-only side panel (drawer without a form): details behind a widget
+function panel(html) {
+  const s = document.createElement('div'); s.className = 'scrim';
+  s.innerHTML = `<div class="drawer wide">${html}<div class="acts"><button class="btn ghost" type="button" data-close>Close</button></div></div>`;
+  s.addEventListener('click', e => { if (e.target === s || e.target.closest('[data-close]')) s.remove(); });
+  document.body.append(s);
+  return s;
+}
+
 // ---------- Login ----------
 const SSO_ERR = { state: 'Sign-in expired, please try again', denied: 'SSO: access denied', error: 'SSO error (see server log)' };
 async function renderLogin() {
@@ -93,6 +102,7 @@ document.addEventListener('click', async e => {
     if (act === 'scan') { const r = await api(`/jobs/${id}/scan`, { method: 'POST', body: {} }); a.closest('.scrim')?.remove(); toast('Scan queued: an agent reads the pipeline file'); location.hash = `#/runs/${r.id}`; return; }
     if (act === 'trigger' && a.dataset.ref) return buildForm(id, a.dataset.ref);
     if (act === 'trigger') { const j = pipeData?.jobs.find(x => x.id === id); if (j ? j.params?.length || j.pipe_params?.length || j.branches : (await api(`/jobs/${id}/params`)).params.length) return buildForm(id); const r = await api(`/jobs/${id}/trigger`, { method: 'POST' }); location.hash = `#/runs/${r.id}`; }
+    if (act === 'findings') return findingsPanel(id, a.dataset.step);
     if (act === 'promote') { RUN.promoOpen = !RUN.promoOpen; drawRun(RUN.run); }
     if (act === 'promote-go') { const f = a.closest('.promo'), art = f.querySelector('[name=artifact]').value; const r = await api(`/runs/${id}/promote`, { method: 'POST', body: { job: f.querySelector('[name=job]').value, artifact: art === '' ? null : +art } }); RUN.promoOpen = false; toast('Promoted'); location.hash = `#/runs/${r.id}`; }
     if (act === 'promote-x') { RUN.promoOpen = false; drawRun(RUN.run); }
@@ -635,6 +645,20 @@ function widget(w) {
   if (isTests) return widgetBody(w).replace('<div class="w ', `<div title="show the test cases" data-act="tests" class="w click `);
   return widgetBody(w);
 }
+const SEV_SHORT = { critical: 'C', high: 'H', medium: 'M', low: 'L' };
+function sevChips(counts) {   // C 12 | H 28 | M 39 | L 3, coloured; zero counts dimmed
+  return `<div class="sevs">${Object.entries(counts || {}).map(([k, n]) => `<span class="sev ${esc(k)}${n ? '' : ' zero'}" title="${esc(k)}">${esc(SEV_SHORT[k] || k)} ${n}</span>`).join('')}</div>`;
+}
+function findingsPanel(label, step) {
+  const w = RUN.events.filter(e => e.kind === 'ui' && e.widget.type === 'findings' && e.widget.label === label && e.widget.step === step).pop()?.widget;
+  if (!w) return;
+  const rows = w.rows || [], cols = [...new Set(rows.flatMap(r => Object.keys(r)))];
+  const total = Object.values(w.counts || {}).reduce((a, n) => a + n, 0);
+  const cell = (c, v) => c === 'Severity' ? `<span class="sev ${esc(v)}">${esc(v)}</span>` : esc(v);
+  panel(`<h1>${esc(w.label)}</h1><div class="row" style="gap:10px;align-items:center"><span class="sub">step ${esc(w.step)}</span>${sevChips(w.counts)}</div>
+    ${rows.length < total ? `<p class="sub">${rows.length} of ${total} findings shown, see the report artifact for all</p>` : ''}
+    <table class="findings"><thead><tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${cols.map(c => `<td>${cell(c, r[c])}</td>`).join('')}</tr>`).join('')}</tbody></table>`);
+}
 function widgetBody(w) {
   const tone = esc(w.tone || 'info'), lb = `<div class="lb"><span>${esc(w.label)}</span><span>${esc(w.step)}</span></div>`;
   switch (w.type) {
@@ -643,6 +667,10 @@ function widgetBody(w) {
     case 'progress': return `<div class="w ${tone}">${lb}<div class="val">${Math.round(w.value * 100)} <small>%</small></div><div class="pb"><i style="width:${w.value * 100}%"></i></div></div>`;
     case 'link': return /^https?:\/\//.test(w.value) ? `<div class="w">${lb}<a href="${esc(w.value)}" target="_blank" rel="noopener noreferrer">${esc(w.value)} ↗</a></div>` : '';
     case 'markdown': return `<div class="w">${lb}<div class="md">${md(w.text)}</div></div>`;
+    case 'findings': {
+      const total = Object.values(w.counts || {}).reduce((a, n) => a + n, 0);
+      return `<div class="w ${tone}${total ? ' click' : ''}"${total ? ` data-act="findings" data-id="${esc(w.label)}" data-step="${esc(w.step)}" title="show the findings"` : ''}>${lb}<div class="val">${total} <small>findings</small></div>${sevChips(w.counts)}</div>`;
+    }
     case 'table': { const cols = [...new Set((w.rows || []).flatMap(r => Object.keys(r)))]; return `<div class="w">${lb}<table><tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr>${(w.rows || []).map(r => `<tr>${cols.map(c => `<td>${esc(r[c])}</td>`).join('')}</tr>`).join('')}</table></div>`; }
     default: return '';
   }

@@ -176,6 +176,7 @@ ctx.ui.metric("Coverage", 87.5, unit="%", tone="ok")
 ctx.ui.progress("Rollout", 0.6)
 ctx.ui.link("Report", "https://…")
 ctx.ui.table("Slowest tests", [{"test": "x", "ms": 812}])
+ctx.ui.findings("Scan", {"critical": 1, "high": 4, "medium": 0, "low": 2}, rows)   # C/H/M/L badges; click opens rows
 ctx.ui.markdown("**Changelog** …")
 ctx.ui.theme(accent="#c9854a", title="Shop API")
 ```

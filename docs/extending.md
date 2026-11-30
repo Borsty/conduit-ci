@@ -87,9 +87,9 @@ def trivy(ctx, target=".", threshold="HIGH", image=TRIVY_IMAGE) -> dict:
         vulns = [v for r in json.load(f).get("Results", []) for v in r.get("Vulnerabilities") or []]
     counts = {s: sum(v["Severity"] == s for v in vulns) for s in ORDER}
     bad = sum(counts[s] for s in ORDER[ORDER.index(threshold):])
-    ctx.ui.badge("Trivy", f"{bad} ≥ {threshold}", tone="err" if bad else "ok")
-    ctx.ui.table("Trivy: findings", [{"ID": v["VulnerabilityID"], "Package": v["PkgName"],
-                                      "Severity": v["Severity"]} for v in vulns][:25])
+    ctx.ui.findings("Trivy", {s.lower(): counts[s] for s in reversed(ORDER)},   # C/H/M/L badges, click: the rows
+                    [{"Severity": v["Severity"].lower(), "ID": v["VulnerabilityID"], "Package": v["PkgName"]}
+                     for v in vulns], tone="err" if bad else "ok")
     if bad:
         raise StepFailed(f"trivy: {bad} findings at or above {threshold}")
     return counts

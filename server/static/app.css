@@ -143,6 +143,13 @@ tr.click:hover td { background: var(--panel2); }
 .w .pb i { display: block; height: 100%; background: var(--c); border-radius: 9px; }
 .w table td, .w table th { padding: 5px 4px; font-size: 12.5px; }
 .w .md p { margin: 4px 0; }
+.sevs { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.sev { --c: var(--dim); display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 12px; font-weight: 700; color: var(--c); background: color-mix(in srgb, var(--c) 16%, transparent); border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); white-space: nowrap; }
+.sev.critical { --c: #ff4d6d; } .sev.high { --c: #ff8a4c; } .sev.medium { --c: var(--warn); } .sev.low { --c: var(--mute); }
+.sev.zero { opacity: .35; }
+.drawer.wide { width: min(1100px, 100%); }
+table.findings td, table.findings th { padding: 6px 8px; font-size: 12.5px; vertical-align: top; }
+table.findings td { word-break: break-word; }
 
 /* Login */
 .login { min-height: 100vh; display: grid; place-items: center; background: radial-gradient(800px 400px at 30% 20%, #1d2240, transparent), radial-gradient(600px 400px at 80% 90%, #0f2a22, transparent), var(--bg); }

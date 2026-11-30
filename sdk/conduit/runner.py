@@ -110,7 +110,9 @@ class Reporter:
             print(self._c(tone, f"■ {ev['step']}: {ev['status']} ({ev.get('duration', 0):.1f}s)"), flush=True)
         elif k == "ui" and ev["widget"].get("type") != "theme":
             w = ev["widget"]
-            print(self._c("warn", f"  ◆ {w.get('type')}: {w.get('label', '')} {w.get('value', w.get('text', ''))}"), flush=True)
+            val = (" · ".join(f"{k} {n}" for k, n in w["counts"].items()) if w.get("type") == "findings"
+                   else w.get("value", w.get("text", "")))
+            print(self._c("warn", f"  ◆ {w.get('type')}: {w.get('label', '')} {val}"), flush=True)
         elif k == "run_end":
             print(self._c("ok" if ev["status"] == "success" else "err", f"\nRun {ev['status']} in {ev['duration']:.1f}s"), flush=True)
 
@@ -197,6 +199,13 @@ class UI:
 
     def table(self, label, rows: list[dict]):
         self._w(type="table", label=str(label), rows=rows[:200], tone="info")
+
+    def findings(self, label, counts: dict, rows: list[dict], tone="info"):
+        """Scanner result as one card: total plus a coloured badge per severity (``counts``, e.g.
+        ``{"critical": 2, "high": 5, "medium": 0, "low": 1}``); a click opens ``rows`` (a ``Severity`` column gets
+        coloured) in a side panel."""
+        self._w(type="findings", label=str(label), counts={str(k): int(v) for k, v in counts.items()},
+                rows=rows[:200], tone=tone)
 
     def progress(self, label, value: float, tone="info"):
         self._w(type="progress", label=str(label), value=max(0.0, min(1.0, float(value))), tone=tone)

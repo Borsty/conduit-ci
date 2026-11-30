@@ -84,11 +84,8 @@ def _snyk_eval(ctx, mode, report, sarif, threshold, check, suffix="") -> dict:
     counts = {k: sum(1 for i in issues if i["Severity"] == k) for k in _SEV}
     bad = sum(counts[k] for k in _SEV[:_SEV.index(threshold) + 1])
     label = f"Snyk {mode}{suffix}"
-    ctx.ui.metric(label, sum(counts.values()), "findings", tone="err" if bad else ("warn" if issues else "ok"))
-    ctx.ui.badge(f"{label}: severity", " · ".join(f"{k} {v}" for k, v in counts.items()), tone="err" if bad else "info")
-    if issues:
-        issues.sort(key=lambda i: _SEV.index(i["Severity"]) if i["Severity"] in _SEV else 9)
-        ctx.ui.table(f"{label}: findings", issues[:25])
+    issues.sort(key=lambda i: _SEV.index(i["Severity"]) if i["Severity"] in _SEV else 9)
+    ctx.ui.findings(label, counts, issues, tone="err" if bad else ("warn" if issues else "ok"))
     if bad and check:
         raise StepFailed(f"Snyk {mode}: {bad} findings of severity {threshold} or higher")
     return counts
