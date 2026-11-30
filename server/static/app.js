@@ -104,6 +104,7 @@ document.addEventListener('click', async e => {
     if (act === 'trigger' && a.dataset.ref) return buildForm(id, a.dataset.ref);
     if (act === 'trigger') { const j = pipeData?.jobs.find(x => x.id === id); if (j ? j.params?.length || j.pipe_params?.length || j.branches : (await api(`/jobs/${id}/params`)).params.length) return buildForm(id); const r = await api(`/jobs/${id}/trigger`, { method: 'POST' }); location.hash = `#/runs/${r.id}`; }
     if (act === 'findings') return findingsPanel(id, a.dataset.step);
+    if (act === 'tests') return testsPanel(id, a.dataset.step);
     if (act === 'rerun') { const r = await api(`/runs/${id}/rerun`, { method: 'POST' }); location.hash = `#/runs/${r.id}`; }
     if (act === 'approve' || act === 'reject') { await api(`/runs/${id}/approvals/${encodeURIComponent(a.dataset.step)}`, { method: 'POST', body: { ok: act === 'approve' } }); toast(act === 'approve' ? 'Approved' : 'Rejected'); if (!es) refreshRun(); }
     if (act === 'newjob') newJob();
@@ -585,10 +586,6 @@ document.addEventListener('click', async e => {   // copy a step's whole log (al
   try { await copyText(lines.join('\n') + '\n'); toast(`Log of ${b.dataset.s} copied (${lines.length} lines)`); }
   catch (err) { toast(`Copy failed: ${err.message || err}`); }
 }, true);
-document.addEventListener('click', e => {   // a test widget opens the Tests card's case list
-  if (!e.target.closest('[data-act="tests"]') || !RUN.run) return;
-  RUN.allOpen = true; getSelection().removeAllRanges(); drawRun(RUN.run); document.getElementById('testcard')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-});
 document.addEventListener('toggle', e => { if (e.target.id === 'allcases') RUN.allOpen = e.target.open; }, true);   // survives redraws
 document.addEventListener('click', e => {
   const h = e.target.closest('[data-act="stoggle"]'); if (!h || !RUN.run) return; e.stopPropagation();
@@ -607,23 +604,41 @@ async function loadTrend(run) {   // once per run view, and again when the run's
 function testCard() {
   const T = (RUN.tests || []).filter(t => !RUN.step || t.step === RUN.step);
   if (!T.length) return '';
-  const sum = k => T.reduce((a, t) => a + t[k], 0), bad = sum('failed') + sum('errors');
+  const sum = k => T.reduce((a, t) => a + t[k], 0);
   const pill = (n, label, c) => n ? `<span class="st" style="--c:${c}">${n} ${label}</span>` : '';
   const tr = RUN.trend || [], max = Math.max(1, ...tr.map(x => x.total));
   const trend = tr.length > 1 ? `<div class="trend" title="last ${tr.length} runs">${tr.map(x => `<a href="#/runs/${x.run}" title="#${x.number}: ${x.passed} passed, ${x.failed + x.errors} failed, ${x.skipped} skipped" class="${x.run === RUN.id ? 'cur' : ''}" style="height:${Math.max(8, 100 * x.total / max)}%"><i style="flex:${x.failed + x.errors};background:var(--err)"></i><i style="flex:${x.skipped};background:var(--dim)"></i><i style="flex:${x.passed};background:var(--ok)"></i></a>`).join('')}</div>` : '';
+  const FL = RUN.flaky || [];
+  const flakyBox = FL.length ? `<details class="cases"><summary><span class="st" style="--c:var(--warn, #d9a400)">${FL.length} flaky</span> <span class="sub">passed and failed within the last ${(RUN.trend || []).length || 30} runs</span></summary><table class="runs"><tbody>${FL.map(f => `<tr class="click" data-go="#/runs/${f.last_failed_run}"><td><b>${esc(f.name)}</b> <span class="sub mono">${esc(f.classname)}</span></td><td>${f.fails}/${f.runs} failed</td><td>${f.flips} changes${f.same_commit ? ' · <b>same commit</b>' : ''}</td><td class="sub">${esc(f.message)}</td></tr>`).join('')}</tbody></table></details>` : '';
+  return `<div class="card" id="testcard" style="margin-bottom:16px"><h2>Tests</h2><div class="row" style="gap:8px;flex-wrap:wrap">
+    <b>${sum('passed')}/${sum('total')} passed</b>${pill(sum('failed'), 'failed', 'var(--err)')}${pill(sum('errors'), 'errors', 'var(--err)')}${pill(sum('skipped'), 'skipped', 'var(--dim)')}<span class="sub">${dur(sum('time'))} · ${T.map(t => esc(t.label || t.step)).join(', ')}</span><span style="flex:1"></span>${trend}</div>
+    ${testCases(T, RUN.allOpen, 'allcases')}${flakyBox}</div>`;
+}
+// failed/error/skipped cases (with their output), then all cases by class; the Tests card and the test widget's panel
+function testCases(T, open, boxId) {
+  const sum = k => T.reduce((a, t) => a + t[k], 0), bad = sum('failed') + sum('errors');
   const all = T.flatMap(t => t.cases.map(c => ({ ...c, step: t.step, label: t.label || t.step })));
   const cases = all.filter(c => c.status !== 'passed');   // failed/error/skipped, as before (older runs store only these)
   const byClass = {};
   for (const c of all) (byClass[(T.length > 1 ? c.label + ' · ' : '') + (c.classname || '–')] ??= []).push(c);
   const stored = all.length < sum('total') ? ` <span class="sub">(${all.length} of ${sum('total')} stored)</span>` : '';
-  const allBox = all.some(c => c.status === 'passed') ? `<details class="cases" id="allcases"${RUN.allOpen ? ' open' : ''}><summary><b>All ${all.length} cases</b>${stored}</summary>
+  const allBox = all.some(c => c.status === 'passed') ? `<details class="cases"${boxId ? ` id="${boxId}"` : ''}${open ? ' open' : ''}><summary><b>All ${all.length} cases</b>${stored}</summary>
     <table class="runs tcases"><tbody>${Object.keys(byClass).sort().map(k => `<tr class="grp"><td colspan="3"><b class="mono">${esc(k)}</b> <span class="sub">${byClass[k].length} · ${dur(byClass[k].reduce((a, c) => a + (c.time || 0), 0))}</span></td></tr>`
       + byClass[k].sort((x, y) => x.name.localeCompare(y.name)).map(c => `<tr><td><span class="st ${c.status === 'passed' ? 'success' : c.status === 'skipped' ? 'skipped' : 'failed'}">${esc(c.status)}</span></td><td>${esc(c.name)}${c.message ? ` <span class="sub">${esc(c.message)}</span>` : ''}</td><td class="sub mono">${(c.time || 0).toFixed(2)} s</td></tr>`).join('')).join('')}</tbody></table></details>` : '';
   const FL = RUN.flaky || [], isFlaky = c => FL.find(f => f.name === c.name && f.classname === c.classname && f.label === (c.label || ''));
-  const flakyBox = FL.length ? `<details class="cases"><summary><span class="st" style="--c:var(--warn, #d9a400)">${FL.length} flaky</span> <span class="sub">passed and failed within the last ${(RUN.trend || []).length || 30} runs</span></summary><table class="runs"><tbody>${FL.map(f => `<tr class="click" data-go="#/runs/${f.last_failed_run}"><td><b>${esc(f.name)}</b> <span class="sub mono">${esc(f.classname)}</span></td><td>${f.fails}/${f.runs} failed</td><td>${f.flips} changes${f.same_commit ? ' · <b>same commit</b>' : ''}</td><td class="sub">${esc(f.message)}</td></tr>`).join('')}</tbody></table></details>` : '';
-  return `<div class="card" id="testcard" style="margin-bottom:16px"><h2>Tests</h2><div class="row" style="gap:8px;flex-wrap:wrap">
-    <b>${sum('passed')}/${sum('total')} passed</b>${pill(sum('failed'), 'failed', 'var(--err)')}${pill(sum('errors'), 'errors', 'var(--err)')}${pill(sum('skipped'), 'skipped', 'var(--dim)')}<span class="sub">${dur(sum('time'))} · ${T.map(t => esc(t.label || t.step)).join(', ')}</span><span style="flex:1"></span>${trend}</div>
-    ${cases.length ? `<div class="cases">${cases.map(c => `<details${bad && c.status !== 'skipped' && cases.length < 6 ? ' open' : ''}><summary><span class="st ${c.status === 'skipped' ? 'skipped' : 'failed'}">${esc(c.status)}</span> <b>${esc(c.name)}</b>${isFlaky(c) ? ' <span class="st" style="--c:var(--warn, #d9a400)" title="passed and failed in recent runs">flaky</span>' : ''} <span class="sub mono">${esc(c.classname)}</span> <span class="sub">${esc(c.message)}</span></summary>${c.output ? `<pre class="mono">${esc(c.output)}</pre>` : ''}</details>`).join('')}</div>` : ''}${allBox}${flakyBox}</div>`;
+  return `${cases.length ? `<div class="cases">${cases.map(c => `<details${bad && c.status !== 'skipped' && cases.length < 6 ? ' open' : ''}><summary><span class="st ${c.status === 'skipped' ? 'skipped' : 'failed'}">${esc(c.status)}</span> <b>${esc(c.name)}</b>${isFlaky(c) ? ' <span class="st" style="--c:var(--warn, #d9a400)" title="passed and failed in recent runs">flaky</span>' : ''} <span class="sub mono">${esc(c.classname)}</span> <span class="sub">${esc(c.message)}</span></summary>${c.output ? `<pre class="mono">${esc(c.output)}</pre>` : ''}</details>`).join('')}</div>` : ''}${allBox}`;
+}
+function testReports(label, step) {   // the reports behind a test widget (label "Unit-Tests", "Unit-Tests: 12/12", …)
+  return (RUN.tests || []).filter(t => t.step === step && label.startsWith(t.label || t.step));
+}
+function testsPanel(label, step) {
+  const T = testReports(label, step);
+  if (!T.length) return;
+  const sum = k => T.reduce((a, t) => a + t[k], 0);
+  const pill = (n, l, c) => n ? `<span class="st" style="--c:${c}">${n} ${l}</span>` : '';
+  panel(`<h1>${esc(T.map(t => t.label || t.step).join(', '))}</h1><div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><span class="sub">step ${esc(step)}</span>
+    <b>${sum('passed')}/${sum('total')} passed</b>${pill(sum('failed'), 'failed', 'var(--err)')}${pill(sum('errors'), 'errors', 'var(--err)')}${pill(sum('skipped'), 'skipped', 'var(--dim)')}<span class="sub">${dur(sum('time'))}</span></div>
+    ${testCases(T, true, '')}`);
 }
 function fsize(n) { return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB'; }
 function artCard(run) {
@@ -635,8 +650,8 @@ function md(t) { // deliberately small: escape, then **bold**, `code`, lines
   return esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>').split(/\n{2,}/).map(p => `<p>${p.replace(/\n/g, '<br>')}</p>`).join('');
 }
 function widget(w) {
-  const isTests = ['metric', 'progress'].includes(w.type) && (RUN.tests || []).some(t => t.step === w.step && w.label.startsWith(t.label || t.step));
-  if (isTests) return widgetBody(w).replace('<div class="w ', `<div title="show the test cases" data-act="tests" class="w click `);
+  const isTests = ['metric', 'progress'].includes(w.type) && testReports(w.label, w.step).length;
+  if (isTests) return widgetBody(w).replace('<div class="w ', `<div title="show the test cases" data-act="tests" data-id="${esc(w.label)}" data-step="${esc(w.step)}" class="w click `);
   return widgetBody(w);
 }
 const SEV_SHORT = { critical: 'C', high: 'H', medium: 'M', low: 'L' };
