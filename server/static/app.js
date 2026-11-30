@@ -3,6 +3,7 @@
 const $app = document.getElementById('app');
 const API = 'api';
 let me = null, ROLE = null, timer = null;
+let VER = '';
 let WS = localStorage.getItem('conduit.ws') || '', WSLIST = [];   // '' = all workspaces
 const wsq = (pre = '?') => WS ? `${pre}ws=${encodeURIComponent(WS)}` : '';
 const wsTitle = n => { const w = WSLIST.find(x => x.name === n); return w ? w.title || w.name : n; };
@@ -69,7 +70,7 @@ function shell(active, inner) {
     <div class="wsmenu" role="listbox" hidden>${[['', 'All workspaces'], ...WSLIST.map(w => [w.name, w.title || w.name])].map(([n, t]) => `<button role="option" class="${n === WS ? 'on' : ''}" data-act="pickws" data-id="${esc(n)}">${esc(t)}</button>`).join('')}</div></div>
     <nav class="nav">${nav.map(([h, t, d]) => `<a href="${h}" class="${active === h ? 'on' : ''}${h === '#/docs' ? ' nophone' : ''}">${ic(d)}<span class="l">${t}</span><span class="s">${SHORT[h] || t}</span></a>`).join('')}<a href="monitor.html${WS ? '#ws=' + encodeURIComponent(WS) : ''}" target="_blank" rel="noopener">${ic('M3 5h18v12H3zM8 21h8M12 17v4M7 13l3-3 2 2 4-4')}<span class="l">Build-Monitor ↗</span><span class="s">Monitor</span></a></nav>
     <div id="activity" class="actbox">${actHtml()}</div>
-    <div class="foot"><span title="Role ${esc(ROLE)}">${esc(me)} <span class="sub">· ${esc(ROLE)}</span></span>${me.startsWith('sso:') ? '' : '<button class="btn sm ghost" data-act="mypw">Password</button>'}<button class="btn sm ghost" data-act="logout">Sign out</button></div></aside>
+    <div class="ver" title="Conduit version">Conduit ${esc(VER)}</div><div class="foot"><span title="Role ${esc(ROLE)}">${esc(me)} <span class="sub">· ${esc(ROLE)}</span></span>${me.startsWith('sso:') ? '' : '<button class="btn sm ghost" data-act="mypw">Password</button>'}<button class="btn sm ghost" data-act="logout">Sign out</button></div></aside>
     <main id="main">${inner}</main></div>`;
 }
 document.addEventListener('click', e => { if (!e.target.closest('.wsdd')) document.querySelectorAll('.wsmenu').forEach(m => m.hidden = true); });
@@ -849,7 +850,7 @@ async function route() {
   } catch (e) { if (me) toast(e.message); }
 }
 async function boot() {
-  try { const w = await api('/whoami'); me = w.name; ROLE = w.role; } catch { return; }
+  try { const w = await api('/whoami'); me = w.name; ROLE = w.role; VER = w.version || ''; } catch { return; }
   await loadWs();
   route(); activity();
 }

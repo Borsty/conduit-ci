@@ -106,7 +106,7 @@ if oidc.ENABLED:   # otherwise these paths fall through to 401 like any unknown 
 
 @route("GET", "/whoami")
 def whoami(req):
-    return {"kind": req.kind, "name": req.name, "role": req.role}
+    return {"kind": req.kind, "name": req.name, "role": req.role, "version": VERSION}
 
 
 @route("POST", "/me/password", role="viewer", by="user")   # every role may change its own password
