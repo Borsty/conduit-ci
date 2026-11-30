@@ -226,7 +226,7 @@ The agent and CLI are configured by flags and environment, not by the YAML file:
 | Nomad status reporting | `--nomad [SECONDS]` |
 | Labels | `--labels a,b` or `CONDUIT_AGENT_LABELS`; the agent only takes jobs whose labels it all has |
 | Agent name | `CONDUIT_AGENT_NAME` (default: host name). Must differ between agents on one host |
-| Step containers as Nomad jobs | `CONDUIT_STEPS_NOMAD`, `CONDUIT_STEPS_NOMAD_NAMESPACE`, `CONDUIT_STEPS_NOMAD_NODE`, `CONDUIT_STEPS_NOMAD_TOKEN[_FILE]`, `CONDUIT_STEPS_CPU`, `CONDUIT_STEPS_MEMORY` |
+| Step containers as Nomad jobs | `CONDUIT_STEPS_NOMAD`, `CONDUIT_STEPS_NOMAD_NAMESPACE`, `CONDUIT_STEPS_NOMAD_NODE`, `CONDUIT_STEPS_NOMAD_TOKEN[_FILE]`, `CONDUIT_STEPS_CPU`, `CONDUIT_STEPS_MEMORY`, `CONDUIT_STEPS_SIZES` |
 | Local secrets | `CONDUIT_SECRET_<NAME>` overrides `ctx.secret("NAME")` |
 | Local approvals | `CONDUIT_APPROVE=1` auto-approves `ctx.approve()` in runs without a server |
 
