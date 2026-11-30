@@ -37,7 +37,8 @@ def master_key():
         path = Path(KEY_FILE) if KEY_FILE else DATA / "master.key"
         if not path.exists():
             if KEY_FILE and not CREATE_KEY:
-                sys.exit(f"master key missing: {path} (create: python3 -c 'import secrets;print(secrets.token_hex(32))')")
+                sys.exit(f"master key missing: {path} (set CONDUIT_CREATE_KEY=1 to generate it on "
+                     "first start, or create it: python3 -c 'import secrets;print(secrets.token_hex(32))')")
             write_private(path, secrets.token_hex(32) + "\n")
             print(f"WARNING: new master key {path}, back it up (without it the secrets are lost)", file=sys.stderr)
         _aes = _aesgcm(load_key(path))
