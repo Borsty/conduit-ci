@@ -1,7 +1,7 @@
 """Optional OIDC login (e.g. Keycloak): authorization code flow with PKCE, stdlib only.
 
 Active when CONDUIT_OIDC_ISSUER and CONDUIT_OIDC_CLIENT_ID are set:
-  CONDUIT_OIDC_ISSUER          z. B. https://sso.example.de/realms/home
+  CONDUIT_OIDC_ISSUER          e.g. https://sso.example.de/realms/home
   CONDUIT_OIDC_CLIENT_ID       client in Keycloak (confidential or public)
   CONDUIT_OIDC_CLIENT_SECRET_FILE / CONDUIT_OIDC_CLIENT_SECRET   client secret (file preferred; omit for public)
   CONDUIT_OIDC_ALLOWED         optional: comma-separated groups/roles, the user must have one of them

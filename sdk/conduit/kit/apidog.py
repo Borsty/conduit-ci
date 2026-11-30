@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import shutil
 
 from ..pipeline import StepFailed
 from .build import junit
@@ -119,8 +120,7 @@ def _fake_apidog(ctx, cases, base_url, out, check) -> dict:
     ctx.ui.badge("Apidog", "FAKE: own HTTP checks instead of the Apidog CLI", tone="warn")
     dst = os.path.join(ctx.workspace, ".conduit", "fake_apidog.py")
     os.makedirs(os.path.dirname(dst), exist_ok=True)
-    with open(os.path.join(os.path.dirname(__file__), "fake_apidog.py"), encoding="utf-8") as src, open(dst, "w") as f:
-        f.write(src.read())
+    shutil.copyfile(os.path.join(os.path.dirname(__file__), "fake_apidog.py"), dst)
     rc = ctx.sh(f"python .conduit/fake_apidog.py {shlex.quote(cases)} {shlex.quote(base_url)} {shlex.quote(out)}",
                 check=False, image=PYTHON_IMAGE)
     res = junit(ctx, f"{out}/**/*.xml", "Apidog (FAKE)")

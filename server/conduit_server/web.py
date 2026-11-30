@@ -216,7 +216,7 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "conduit"
     sys_version = ""
     stream_slots = threading.BoundedSemaphore(MAX_STREAMS)
-    mcp = None   # set by conduit.api (avoids an import cycle)
+    mcp = None   # set by conduit_server.api (avoids an import cycle)
 
     def log_message(self, fmt, *args):  # no access log (privacy, like sjandt-web)
         pass

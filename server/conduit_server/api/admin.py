@@ -1,4 +1,4 @@
-"""Admins only: users, roles and the read-only configuration view."""
+"""Admins only: users, roles, audit log, the read-only configuration view and connection capacity."""
 import time
 
 from .. import accounts, audit, config, metrics

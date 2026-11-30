@@ -29,7 +29,7 @@ def route(ctx, stage: int | None = None, change: dict | None = None) -> str:
     small = c.get("severity") in ("cosmetic", "minor") or points <= 3
     warning, gobd, flag = _truthy(c.get("warning")), _truthy(c.get("gobd")), _truthy(c.get("flag"))
     green = c.get("tests", "green") in ("green", "ok", "success")
-    high = c.get("risk") in ("high",)
+    high = c.get("risk") == "high"
     if not known:
         path, why = "manual", ["change not captured (no ticket fields)"]
     elif stage <= 1:

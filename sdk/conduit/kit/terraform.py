@@ -95,7 +95,7 @@ def _summary(ctx, tf, dir, env, image) -> dict:
     plan = _json(ctx, f"{tf} show -json tfplan", dir, "plan.json", env, image)
     counts, rows = {"create": 0, "update": 0, "replace": 0, "destroy": 0}, []
     for rc in plan.get("resource_changes") or []:
-        act = ACTIONS.get(tuple(rc.get("change", {}).get("actions") or ()), None)
+        act = ACTIONS.get(tuple(rc.get("change", {}).get("actions") or ()))
         if not act or act == "read":
             continue
         counts[act] += 1

@@ -17,12 +17,12 @@ def snyk(ctx, mode: str = "test", target: str = "", threshold: str = "high", ima
          token_secret: str = "SNYK_TOKEN", org: str | None = None, args: str = "", out: str = "reports/snyk",
          monitor: bool = False, check: bool = True, fake: bool | str = False, report_only: bool = False,
          debug: bool = False) -> dict:
-    """Snyk scan with the results shown as widgets. Token from the secret ``SNYK_TOKEN`` (Snyk → Account → Auth Token or a service account).
+    """Snyk scan with the results shown as widgets. Token from the secret ``token_secret`` (default ``SNYK_TOKEN``; Snyk → Account → Auth Token or a service account).
 
     ``mode``: ``test`` (dependencies, image matching the build: SNYK_MAVEN_IMAGE/…), ``code`` (SAST),
+    ``container`` (``target`` = image, e.g. from ``ctx.docker_build``), ``iac`` (Terraform, Kubernetes, CloudFormation; Nomad HCL is not supported).
     ``image``: default the step's image if it is a Snyk image (``snyk/snyk:maven-…`` etc.), else ``snyk/snyk:alpine``,
     which has no build tool: ``snyk test`` on a Maven project there fails with ``spawn mvn ENOENT`` / exit code -2.
-    ``container`` (``target`` = image, e.g. from ``ctx.docker_build``), ``iac`` (Terraform, Kubernetes, CloudFormation; Nomad HCL is not supported).
     ``threshold``: the step fails from this severity up (critical/high/medium/low), ``check=False`` only reports.
     ``monitor=True``: also runs ``snyk monitor`` (snapshot in the Snyk UI, test/container only).
     ``report_only=True``: the step never fails because of Snyk, neither findings nor a CLI error (missing token, no

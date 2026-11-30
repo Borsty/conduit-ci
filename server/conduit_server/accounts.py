@@ -9,7 +9,7 @@ import secrets
 import time
 
 from .settings import AGENT_TOKEN_FILE, BASE, MIN_PASSWORD, NAME_RE, ROLES, SECURE_COOKIE, SESSION_TTL, SSO_DEFAULT_ROLE
-from .store import db, one, transaction, write
+from .store import one, transaction, write
 from .vault import write_private
 
 SESSION_COOKIE = "conduit_session"
@@ -173,11 +173,6 @@ def token_info(raw: str) -> tuple[str, str, str] | None:
         return None
     write("UPDATE tokens SET last_used=? WHERE hash=?", (time.time(), h))
     return r["name"], r["secrets"] or "*", r["trigger"] or "-"
-
-
-def token_name(raw: str) -> str | None:
-    info = token_info(raw)
-    return info[0] if info else None
 
 
 def scope_allows(scope: str, secret: str) -> bool:

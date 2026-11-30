@@ -133,7 +133,7 @@ def subject(ws: str, pipeline: str, ref: str, env: str | None) -> str:
 
 
 def issue(rid: str, token_name: str, step: str, audience: str, environment: str | None = None, ttl=None) -> dict:
-    """Checks who asks (see module doc) and returns {"token", "sub", "exp"}. Raises Denied with the reason."""
+    """Checks who asks (see module doc) and returns {"token", "sub", "exp", "issuer"}. Raises Denied with the reason."""
     if not ISSUER:
         raise Denied("OIDC issuer disabled: set CONDUIT_PUBLIC_URL (the cloud must reach <url>/api/idp)")
     if not isinstance(audience, str) or not 0 < len(audience) <= 200:

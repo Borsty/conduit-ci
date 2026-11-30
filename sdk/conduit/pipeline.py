@@ -99,7 +99,7 @@ class Pipeline:
         return name
 
     def step(self, name: str | None = None, *, needs=(), after=(), image: str | None = None,
-             allow_failure: bool = False, when: Callable | None = None, title: str = "", description: str | None = None,
+             allow_failure: bool = False, when: Callable | str | dict | None = None, title: str = "", description: str | None = None,
              memory: int | None = None):
         if memory is not None and (not isinstance(memory, int) or isinstance(memory, bool) or memory < 64):
             raise ValueError(f"memory={memory!r}: megabytes as an int, at least 64")

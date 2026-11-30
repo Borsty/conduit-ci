@@ -11,7 +11,7 @@ submodule can read its settings at import time. Layout:
     retention  cleanup policy for old runs, archive to a directory or S3
     views      read models for the monitor, deployments and workspaces pages
     web        HTTP handler and router
-    api/*      routes, one module per area (auth, admin, workspaces, runs, jobs, agents, monitor, nomad, secrets)
+    api/*      routes, one module per area (auth, admin, workspaces, runs, jobs, agents, monitor, nomad, secrets, home, idp, prometheus)
     oidc, mcp  single sign-on and the MCP endpoint
 """
 from . import config

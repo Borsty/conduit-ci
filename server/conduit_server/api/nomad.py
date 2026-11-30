@@ -11,6 +11,7 @@ from ..web import route
 
 CLUSTER = "/clusters/(?P<name>[A-Za-z0-9_.-]{1,64})"
 PROP_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,63}$")
+MAX_STATUS = 500_000
 
 
 def clean_props(v) -> str:
@@ -35,7 +36,6 @@ def clean_props(v) -> str:
         if len(str(val)) > 2000:
             raise ValueError(f"property {k}: value longer than 2000 characters")
     return json.dumps({str(k): str(val) for k, val in v.items()}, ensure_ascii=False)
-MAX_STATUS = 500_000
 
 
 @route("GET", "/deployments")

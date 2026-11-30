@@ -87,7 +87,8 @@ def archive(r: dict, target: str | None = None):
     if u.scheme == "file":
         _put_file(u.path, key, export(r["id"]))
     elif u.scheme == "s3":
-        _put_s3(u.netloc, (u.path.strip("/") + "/" + key).lstrip("/"), export(r["id"]))
+        bucket, prefix = s3.split(target)
+        _put_s3(bucket, f"{prefix}/{key}".lstrip("/"), export(r["id"]))
     else:
         raise ValueError(f"archive target must be file:///dir or s3://bucket/prefix, not {target!r}")
 

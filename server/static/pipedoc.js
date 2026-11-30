@@ -174,7 +174,6 @@ function pipeDocs(root) {
     else if (a === 'adds') { B.steps.push({ name: `step${B.steps.length + 1}`, image: '', needs: B.steps.length ? ident(B.steps[B.steps.length - 1].name) : '', when: '', body: '' }); B.sel = B.steps.length - 1; }
     else if (a === 'dels') { B.steps.splice(i, 1); B.sel = Math.min(B.sel, B.steps.length - 1); }
     else if (a === 'copy') { navigator.clipboard?.writeText(gen()).then(() => { t.textContent = 'Copied'; setTimeout(() => t.textContent = 'Copy', 1200); }); return; }
-    else if (t.dataset.bsel) return;
     else return;
     draw();
   });

@@ -18,6 +18,10 @@ def target(ctx):
     return ctx.params.get("target", "")
 
 
+def gated(ctx):
+    return ctx.params.get("gated") == "1"
+
+
 def make(svc: str, test_port: int) -> Pipeline:
     p = Pipeline(f"shop-{svc}", image=kit.PYTHON_IMAGE)
 
@@ -40,14 +44,14 @@ def make(svc: str, test_port: int) -> Pipeline:
         kit.apidog(ctx, base_url=url, fake=True)
         ctx.vars["tested"] = True
 
-    @p.step(after=[apidog], image="host", when=lambda ctx: target(ctx) == "" and ctx.params.get("gated") != "1")
+    @p.step(after=[apidog], image="host", when=lambda ctx: target(ctx) == "" and not gated(ctx))
     def matrix(ctx):
         kit.route(ctx)
 
     def to_prod(ctx):
         if target(ctx) == "test":
             return False
-        if target(ctx) == "prod" or ctx.params.get("gated") == "1":
+        if target(ctx) == "prod" or gated(ctx):
             return True
         return kit.not_manual(ctx)
 
@@ -55,7 +59,7 @@ def make(svc: str, test_port: int) -> Pipeline:
     def deploy_prod(ctx):
         if target(ctx) == "" and not ctx.vars.get("tested"):
             raise StepFailed("test environment not green")
-        if target(ctx) == "" and ctx.params.get("gated") != "1":
+        if target(ctx) == "" and not gated(ctx):
             kit.gate(ctx, f"shop-{svc} to prod")
         image = ctx.vars.get("image") or f"shop-{svc}:{version(ctx)}"   # build once: the same image as in test
         kit.nomad_deploy(ctx, "deploy/prod.nomad.hcl", vars={"image": image}, job=f"shop-{svc}", **NOMAD)

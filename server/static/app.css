@@ -113,16 +113,10 @@ a.kv:hover { border-color: var(--acc); }
 .log .l { display: grid; grid-template-columns: 64px 44px 1fr; padding: 0 14px; white-space: pre-wrap; word-break: break-word; }
 .log .l:hover { background: #12151b; }
 .log .ln { color: var(--dim); user-select: none; text-align: right; padding-right: 12px; }
-.log .sn { color: var(--dim); overflow: hidden; text-overflow: ellipsis; padding-right: 10px; }
 .log .cmd { color: var(--info); }
 .log .bad { color: var(--err); }
 .log .ev { color: var(--mute); font-style: italic; }
 .log .ts { color: var(--dim); user-select: none; font-size: 11px; padding-top: 1px; }
-.log .lsec { position: sticky; top: -10px; z-index: 1; margin: 10px 0 4px; padding: 5px 14px; background: #141821; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-family: system-ui, -apple-system, "Segoe UI", Inter, Roboto, sans-serif; font-size: 12.5px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.log .lsec:first-child { margin-top: 0; }
-.actsec { margin: 14px 2px 6px; font-size: 13px; cursor: pointer; }
-.actsec:first-child { margin-top: 0; }
-.stephead { margin: 0 0 10px; padding: 8px 12px; border-left: 3px solid var(--acc); background: var(--panel); border-radius: 6px; }
 .tabs { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
 .tabs button { background: none; border: 1px solid var(--line); border-radius: 99px; padding: 3px 12px; cursor: pointer; color: var(--mute); font-size: 12.5px; }
 .tabs button.on { color: var(--ink); border-color: var(--acc); }
@@ -159,7 +153,7 @@ table.findings td { word-break: break-word; }
 .toast { position: fixed; bottom: 20px; right: 20px; background: var(--panel2); border: 1px solid var(--line); padding: 10px 16px; border-radius: 10px; z-index: 20; }
 pre.code { background: #0a0c10; border: 1px solid var(--line); border-radius: 10px; padding: 14px; overflow: auto; font-family: var(--mono); font-size: 12.5px; margin: 0; }
 .secret { background: #0a0c10; border: 1px dashed var(--warn); padding: 10px; border-radius: 8px; word-break: break-all; font-family: var(--mono); }
-.sx-k { color: #c792ea; } .sx-s { color: #c3e88d; } .sx-c { color: var(--dim); } .sx-f { color: #82aaff; }
+.sx-c { color: var(--dim); }
 
 .grid.two { grid-template-columns: 1fr 1fr; }
 .grid > *, .split > *, main { min-width: 0; }   /* wide children (log, code) scroll themselves instead of the page */
@@ -352,7 +346,6 @@ td.nw { white-space: nowrap; }
 .shead .cond { color: var(--acc); font-size: 11px; white-space: nowrap; }
 .shead .bar { position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: var(--run); opacity: .7; }   /* running: elapsed / usual duration */
 
-.shead .car { color: var(--dim); width: 10px; }
 .shead .desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 
 .sblock > :not(.shead):not(.log) { margin: 10px 14px; }
@@ -374,8 +367,6 @@ td.nw { white-space: nowrap; }
 .bld .frow > button { flex: none; }
 .ref .pt td:first-child { width: 1%; white-space: nowrap; }
 @media (max-width: 1100px) { .bld { grid-template-columns: 1fr; } }
-.sfoot { padding: 0 10px 6px; }
-.sblock > .sfoot { margin: 0; }
 .logbtn { display: inline-flex; align-items: center; gap: 5px; background: none; border: 0; color: var(--dim); cursor: pointer; font-size: 12px; padding: 3px 4px; border-radius: 6px; }
 .logbtn:hover, .logbtn.on { color: var(--ink); background: #151922; }
 .sblock .shead .logbtn { margin: -3px -6px -3px 0; padding: 4px 6px; }

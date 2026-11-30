@@ -39,10 +39,12 @@ class Client:
             token = Path(os.environ["CONDUIT_TOKEN_FILE"]).read_text().strip()   # Docker Compose: created by the server
         return cls(server, token) if server and token else None
 
+    def _headers(self, **extra):
+        return {"Authorization": "Bearer " + self.token, "User-Agent": "conduit-runner/0.1", **extra}
+
     def _req(self, method, path, body=None, timeout=30):
         data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(self.server + path, data=data, method=method, headers={
-            "Authorization": "Bearer " + self.token, "Content-Type": "application/json", "User-Agent": "conduit-runner/0.1"})
+        req = urllib.request.Request(self.server + path, data=data, method=method, headers=self._headers(**{"Content-Type": "application/json"}))
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 raw = r.read()
@@ -54,8 +56,7 @@ class Client:
     def stream(self, path, timeout=60):
         """Server-Sent Events: yields (event, data). The server sends a keepalive every 15 s, so a read timeout
         means the connection is dead (raises)."""
-        req = urllib.request.Request(self.server + path, headers={
-            "Authorization": "Bearer " + self.token, "Accept": "text/event-stream", "User-Agent": "conduit-runner/0.1"})
+        req = urllib.request.Request(self.server + path, headers=self._headers(Accept="text/event-stream"))
         try:
             r = urllib.request.urlopen(req, timeout=timeout)
         except urllib.error.HTTPError as e:
@@ -77,9 +78,8 @@ class Client:
         """PUT a file as the raw body (artifacts); streamed, not read into memory."""
         size = os.path.getsize(file)
         with open(file, "rb") as f:
-            req = urllib.request.Request(self.server + path, data=f, method="PUT", headers={
-                "Authorization": "Bearer " + self.token, "Content-Type": "application/octet-stream",
-                "Content-Length": str(size), "User-Agent": "conduit-runner/0.1"})
+            req = urllib.request.Request(self.server + path, data=f, method="PUT", headers=self._headers(
+                **{"Content-Type": "application/octet-stream", "Content-Length": str(size)}))
             try:
                 with urllib.request.urlopen(req, timeout=timeout) as r:
                     return json.loads(r.read() or b"null")
@@ -87,8 +87,7 @@ class Client:
                 raise RuntimeError(f"PUT {path}: HTTP {e.code} {e.read().decode(errors='replace')[:300]}") from None
 
     def get_file(self, path, dest, timeout=600):
-        req = urllib.request.Request(self.server + path, headers={
-            "Authorization": "Bearer " + self.token, "User-Agent": "conduit-runner/0.1"})
+        req = urllib.request.Request(self.server + path, headers=self._headers())
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r, open(dest, "wb") as f:
                 while chunk := r.read(1 << 20):

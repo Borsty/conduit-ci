@@ -15,8 +15,9 @@ import urllib.request
 
 from .inputs import branch_ok
 from .runs import new_run
+from .scm import remember_sha
 from .store import one, rows, write
-from .vault import secret, secret_value
+from .vault import secret
 
 INTERVAL = max(30, int(os.environ.get("CONDUIT_POLL_INTERVAL", 120)))
 
@@ -39,11 +40,6 @@ def remote_heads(repo: str, timeout: float = 15, token: str = "") -> dict[str, s
         if len(parts) == 2 and parts[1].startswith(b"refs/heads/"):
             out[parts[1][len(b"refs/heads/"):].decode(errors="replace")] = parts[0][-40:].decode()
     return out
-
-
-def remote_head(repo: str, ref: str, timeout: float = 15, token: str = "") -> str | None:
-    """Commit the branch ``ref`` points to, or None (unknown branch, non-HTTP repo)."""
-    return (remote_heads(repo, timeout, token) or {}).get(ref)
 
 
 def git_token(j) -> str:
@@ -80,7 +76,7 @@ def poll_once():
             sha = heads.get(j["ref"])
             if not sha or sha == j["polled_sha"]:
                 continue
-            write("UPDATE jobs SET polled_sha=? WHERE id=?", (sha, j["id"]))
+            remember_sha(j, j["ref"], sha)
             if j["polled_sha"]:
                 _queue(j, j["ref"], sha, "->")
             continue
@@ -91,8 +87,7 @@ def poll_once():
         for b, sha in want.items():
             if known.get(b) == sha:
                 continue
-            write("INSERT INTO job_branches VALUES (?,?,?) ON CONFLICT(job, branch) DO UPDATE SET sha=excluded.sha",
-                  (j["id"], b, sha))
+            remember_sha(j, b, sha)
             if not first:
                 _queue(j, b, sha, "->" if b in known else "new at")
         for b in set(known) - set(want):   # deleted on the remote (or no longer matching)

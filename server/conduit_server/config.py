@@ -109,7 +109,7 @@ def load(path: str | None = None) -> str | None:
 
 
 def entries() -> list[dict]:
-    """Same as describe(), structured for the admin page (read-only)."""
+    """Effective configuration, structured for the admin page (read-only)."""
     out = []
     for key, (env, default) in KEYS.items():
         val = os.environ.get(env)
@@ -120,9 +120,4 @@ def entries() -> list[dict]:
 
 def describe() -> str:
     """Effective configuration (values of *_file keys are paths, never secrets)."""
-    lines = []
-    for key, (env, default) in KEYS.items():
-        val = os.environ.get(env)
-        lines.append(f"{key:28} {env:30} {val if val is not None else default!s:40} "
-                     f"[{source.get(env, 'default')}]")
-    return "\n".join(lines)
+    return "\n".join(f"{e['key']:28} {e['env']:30} {e['value']!s:40} [{e['source']}]" for e in entries())

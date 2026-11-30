@@ -25,10 +25,10 @@ def event_of(run: dict, old: str) -> str | None:
     """'failed', 'recovered' or None. Compares with the pipeline's previous finished run."""
     if run["status"] not in ("failed", "success") or old in ("failed", "success", "cancelled"):
         return None
-    prev = one("SELECT status FROM runs WHERE pipeline=? AND number<? AND status IN ('success','failed') "
-               "ORDER BY number DESC LIMIT 1", (run["pipeline"], run["number"]))
     if run["status"] == "failed":
         return "failed"
+    prev = one("SELECT status FROM runs WHERE pipeline=? AND number<? AND status IN ('success','failed') "
+               "ORDER BY number DESC LIMIT 1", (run["pipeline"], run["number"]))
     return "recovered" if prev and prev["status"] == "failed" else None
 
 

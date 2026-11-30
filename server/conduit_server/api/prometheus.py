@@ -11,8 +11,6 @@ from .. import metrics
 from ..store import rows
 from ..web import Reply, route
 
-STATUSES = ("queued", "running", "success", "failed", "cancelled")
-
 
 def _esc(v) -> str:
     return str(v).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")

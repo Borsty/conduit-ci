@@ -486,11 +486,10 @@ class Context:
         c = self.run.client
         if not c:
             raise StepFailed(f"cluster {name!r}: clusters are configured on the server (run with a server)")
-        q = f"?run={self.run.server_run}" if self.run.server_run else ""
-        if not q:
+        if not self.run.server_run:
             raise StepFailed(f"cluster {name!r}: only runs started by the server can deploy to a configured cluster")
         try:
-            return c.get(f"/api/clusters/{name}/config{q}")
+            return c.get(f"/api/clusters/{name}/config?run={self.run.server_run}")
         except Exception as e:   # noqa: BLE001 - the server's message says what is missing
             raise StepFailed(str(e)) from None
 
@@ -569,6 +568,9 @@ class Run:
         self.params = dict(params or {})
         self.tag = "conduit-" + uuid.uuid4().hex[:8]
         self.lock = threading.RLock()
+        self._net = None   # Docker network, created on first use
+        self.nomad_jobs: list[str] = []   # Nomad jobs of this run, stopped at cleanup
+        self._nomad_n = 0
 
     def network(self):
         """One Docker network per run: step containers and services find each other in it by name."""
@@ -576,7 +578,7 @@ class Run:
             return self._network()
 
     def _network(self):
-        if not getattr(self, "_net", None):
+        if not self._net:
             out = subprocess.run(["docker", "network", "create", "--label", "conduit.run=" + self.tag, self.tag],
                                  capture_output=True, text=True)
             if out.returncode:
@@ -666,8 +668,7 @@ class Run:
 
     def _nomad_id(self) -> str:
         with self.lock:
-            self._nomad_n = getattr(self, "_nomad_n", 0) + 1
-            self.nomad_jobs = getattr(self, "nomad_jobs", [])
+            self._nomad_n += 1
             self.nomad_jobs.append(f"ci-{self.tag[8:]}-{self._nomad_n}")
             return self.nomad_jobs[-1]
 
@@ -741,16 +742,16 @@ class Run:
     def cleanup(self):
         shutil.rmtree(os.path.join(self.workspace, SECRET_DIR), ignore_errors=True)
         self._signal_procs(signal.SIGKILL)   # host commands of aborted steps (stopped ones die too)
-        for name, cid in self.services.items():   # service logs at the end, helps with red tests
+        for name in self.services:   # service logs at the end, helps with red tests
             logs = self.service_logs(name, 60).strip()
             if logs:
                 for line in logs.splitlines():
                     self.reporter.emit("log", step=f"svc:{name}", text=line)
-        for job_id in getattr(self, "nomad_jobs", []):
+        for job_id in self.nomad_jobs:
             nomad_steps.stop(job_id)
         for cid in [*self.services.values(), *self.containers.values()]:
             subprocess.run(["docker", "rm", "-f", cid], capture_output=True)
-        if getattr(self, "_net", None):
+        if self._net:
             subprocess.run(["docker", "network", "rm", self._net], capture_output=True)
 
     def _skip_reason(self, s, state, ctx):

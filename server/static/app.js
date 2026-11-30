@@ -149,12 +149,12 @@ async function viewHome() {
   const days = Array.from({ length: 14 }, (_, d) => m.per_day.find(x => x.d === 13 - d) || { n: 0, ok: 0, bad: 0 });
   const peak = Math.max(1, ...days.map(d => d.n));
   const bars = days.map((d, i) => `<i title="${13 - i ? `${13 - i} d ago` : 'last 24 h'}: ${d.n} runs, ${d.ok || 0} ok, ${d.bad || 0} failed" style="height:${4 + 96 * d.n / peak}%;--ok-p:${d.n ? 100 * (d.ok || 0) / d.n : 0}%;--fl:${d.n ? 100 * (d.bad || 0) / d.n : 0}%"></i>`).join('');
-  const row = n => { const r = last[n]; return `<a class="fav" href="${r ? `#/runs/${r.id}` : '#/'}">${r ? st(rst(r)) : '<span class="st pending">never</span>'}<span class="name">${esc(n)}</span><span class="sub">${r ? `#${r.number} ${ago(r.created)}` : ''}</span></a>`; };
+  const row = (n, r = last[n]) => { return `<a class="fav" href="${r ? `#/runs/${r.id}` : '#/'}">${r ? st(rst(r)) : '<span class="st pending">never</span>'}<span class="name">${esc(n)}</span><span class="sub">${r ? `#${r.number} ${ago(r.created)}` : ''}</span></a>`; };
   const favHtml = favs.map(f => {
     if (f.kind === 'pipeline') return `<div class="favrow">${row(f.key)}${star(favs, 'pipeline', f.key)}</div>`;
     const inside = pipes.filter(n => { const d = folderOf(n); return d === f.key || d.startsWith(f.key + '/'); });
     const c = {}; for (const n of inside) { const s = last[n]?.status; if (s) c[s] = (c[s] || 0) + 1; }
-    return `<details class="favrow fold" open><summary><span class="name">📁 ${esc(f.key)}</span><span class="sub">${inside.length}</span>${Object.entries(c).map(([s, k]) => `<span class="dot" style="--c:${COL[s] || 'var(--dim)'}" title="${esc(ST[s] || s)}">${k}</span>`).join('')}${star(favs, 'folder', f.key)}</summary>${inside.map(row).join('') || '<div class="sub">empty</div>'}</details>`;
+    return `<details class="favrow fold" open><summary><span class="name">📁 ${esc(f.key)}</span><span class="sub">${inside.length}</span>${Object.entries(c).map(([s, k]) => `<span class="dot" style="--c:${COL[s] || 'var(--dim)'}" title="${esc(ST[s] || s)}">${k}</span>`).join('')}${star(favs, 'folder', f.key)}</summary>${inside.map(n => row(n)).join('') || '<div class="sub">empty</div>'}</details>`;
   }).join('');
   const failing = pipes.filter(n => ['failed', 'error'].includes(last[n]?.status));
   const rate = m.success_rate_7d;
@@ -163,7 +163,7 @@ async function viewHome() {
     <div class="card"><div class="sub" style="margin-bottom:6px">Runs per day, 14 days (green ok, red failed)</div><div class="days">${bars}</div></div>
     <h2>Favourites</h2>${favHtml || '<div class="empty">No favourites yet. Star pipelines or folders (☆) on the <a href="#/">Pipelines</a> page.</div>'}
     <h2>Failing now</h2>${failing.length ? failing.map(n => `<div class="favrow">${row(n)}</div>`).join('') : '<div class="empty">Nothing failing. 🎉</div>'}
-    <h2>Recent runs</h2>${runs.slice(0, 8).map(r => `<div class="favrow">${row(r.pipeline).replace(/href="[^"]*"/, `href="#/runs/${r.id}"`).replace(/#\d+ [^<]*/, `#${r.number} ${ago(r.created)}`).replace(/<span class="st[^]*?<\/span>/, st(rst(r)))}</div>`).join('') || '<div class="empty">no runs yet</div>'}`;
+    <h2>Recent runs</h2>${runs.slice(0, 8).map(r => `<div class="favrow">${row(r.pipeline, r)}</div>`).join('') || '<div class="empty">no runs yet</div>'}`;
   timer = setInterval(() => { if (location.hash === '#/home' && !document.hidden) viewHomeQuiet(); }, 15000);
 }
 async function viewHomeQuiet() { const y = scrollY; clearInterval(timer); await viewHome(); scrollTo(0, y); }
@@ -405,7 +405,6 @@ function hookShow(id, r) {
     .querySelector('[type=submit]').textContent = 'Done';
 }
 
-// ---------- Runs ----------
 // ---------- Workspaces ----------
 async function loadWs() { WSLIST = await api('/workspaces'); if (!WSLIST.some(w => w.name === WS)) { WS = WSLIST.some(w => w.name === 'default') ? 'default' : (WSLIST[0]?.name || ''); localStorage.setItem('conduit.ws', WS); } }
 // ---------- Runs ----------
@@ -448,7 +447,7 @@ async function activity() {
     const sig = JSON.stringify(runs.map(r => [r.id, r.status, r.finished]));
     ACT.runs = runs;
     const box = document.getElementById('activity'); if (box) box.innerHTML = actHtml();
-    if (location.hash === '#/runs') { if (sig !== ACT.sig) drawRunList(runs); else if (runs.some(r => ACTIVE.includes(r.status))) drawRunList(runs); }
+    if (location.hash === '#/runs' && (sig !== ACT.sig || runs.some(r => ACTIVE.includes(r.status)))) drawRunList(runs);
     ACT.sig = sig;
   } catch { /* offline or logged out: next tick */ } finally { ACT.busy = false; }
 }
@@ -465,12 +464,12 @@ async function searchLogs() {
   box.innerHTML = `<div class="card" style="padding:4px 8px;margin-bottom:16px"><h2 style="padding:10px 8px 0">${hits.length}${hits.length === 100 ? '+' : ''} log line${hits.length === 1 ? '' : 's'} with “${esc(LOGQ)}”</h2>${hits.length ? `<table class="runs"><tbody>${hits.map(h => `<tr class="click" data-go="#/runs/${h.run}"><td>${st(rst(h))}</td><td><b>${esc(h.pipeline)}</b> #${h.number}</td><td class="sub">${esc(h.step || '')}</td><td class="mono" style="white-space:pre-wrap;word-break:break-all">${mark(h.text)}</td><td class="sub">${ago(h.t)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nothing found.</div>'}</div>`;
 }
 
-const RUN = { id: null, after: 0, events: [], step: null, run: null, open: {} };
+const RUN = { id: null, after: 0, events: [], run: null, open: {} };
 let es = null, drawQ = false;   // live stream of the run view (SSE); polling only as a fallback
 function stopStream() { if (es) { es.close(); es = null; } }
 function redraw() { if (drawQ) return; drawQ = true; requestAnimationFrame(() => { drawQ = false; if (RUN.run && location.hash === '#/runs/' + RUN.id) drawRun(RUN.run); }); }
 async function viewRun(id) {
-  if (RUN.id !== id) Object.assign(RUN, { id, after: 0, events: [], step: null, run: null, tests: [], trend: null, flaky: [], trendKey: '', times: null, timesFor: '', act: [], actKey: '', open: {} });
+  if (RUN.id !== id) Object.assign(RUN, { id, after: 0, events: [], run: null, tests: [], trend: null, flaky: [], trendKey: '', times: null, timesFor: '', act: [], actKey: '', open: {} });
   shell('#/runs', '<div class="empty">loading …</div>');
   stopStream();
   if (!window.EventSource) return pollRun();
@@ -484,14 +483,14 @@ async function viewRun(id) {
   };
 }
 async function pollRun() { await refreshRun(); clearInterval(timer); timer = setInterval(refreshRun, 1500); }
-async function refreshRun(force = false) {
+async function refreshRun() {
   const id = RUN.id;
   const [run, evs, appr, kids, arts, tests] = await Promise.all([api(`/runs/${id}`), api(`/runs/${id}/events?after=${RUN.after}`), api(`/runs/${id}/approvals`), api(`/runs?parent=${id}`), api(`/runs/${id}/artifacts`), api(`/runs/${id}/tests`)]);
   if (RUN.id !== id) return;
   RUN.appr = appr; RUN.kids = kids; RUN.run = run; RUN.arts = arts; RUN.tests = tests; loadTrend(run); loadTimes(run);
   RUN.events.push(...evs); if (evs.length) RUN.after = evs.at(-1).seq;
   const done = ['success', 'failed', 'cancelled'].includes(run.status) && !kids.some(k => !['success', 'failed', 'cancelled'].includes(k.status));
-  if (done && !evs.length && !force && document.getElementById('log')) { clearInterval(timer); return; }
+  if (done && !evs.length && document.getElementById('log')) { clearInterval(timer); return; }
   drawRun(run);
   if (done) clearInterval(timer);
 }
@@ -555,7 +554,7 @@ function drawRun(run) {
   const otherLog = other.length ? `<div class="sblock ${other.some(e => e.text.startsWith('✗')) ? 'failed' : ''} open" id="sb-agent">
       <div class="shead"><b>Agent</b><span class="sub desc">outside the pipeline's steps</span><span class="sp" style="flex:1"></span><span class="sub">${other.length} lines</span></div>
       <div class="log slog" data-s="agent">${logHtml(other)}</div></div>` : '';
-  const widgets = testWidget() + RUN.events.filter(e => e.kind === 'ui' && e.widget.type !== 'theme' && (!RUN.step || e.widget.step === RUN.step)).map(e => widget(e.widget)).join('');
+  const widgets = testWidget() + RUN.events.filter(e => e.kind === 'ui' && e.widget.type !== 'theme').map(e => widget(e.widget)).join('');
   const m = run.meta;
   main.innerHTML = `<div class="runhead"><div class="row"><a href="${esc(BACK[0])}" class="sub">← ${BACK[1]}</a></div>
     <div class="row" style="margin-top:8px"><h1>${esc(theme.title || run.pipeline)} <span class="sub">#${run.number}</span></h1>${st(rst(run))}<span class="sp" style="flex:1"></span>
@@ -630,7 +629,7 @@ function flakyBox(open) {
 // Tests summary at the top of Results (all reports of the run, or of the selected step): counts, trend, flaky;
 // a click on the counts opens every case in the side panel. Per-report widgets (kit.maven) open their own.
 function testWidget() {
-  const T = (RUN.tests || []).filter(t => !RUN.step || t.step === RUN.step);
+  const T = testReports('*');
   if (!T.length) return '';
   const bad = testSum(T, 'failed') + testSum(T, 'errors'), FL = (RUN.flaky || []).length;
   return `<div class="w tests ${bad ? 'err' : 'ok'}"><div class="lb"><span>Tests</span><span>${esc(T.map(t => t.label || t.step).join(', '))}</span></div>
@@ -639,12 +638,12 @@ function testWidget() {
 }
 // failed/error/skipped cases (with their output), then all cases by class: the test panels
 function testCases(T) {
-  const sum = k => T.reduce((a, t) => a + t[k], 0), bad = sum('failed') + sum('errors');
+  const bad = testSum(T, 'failed') + testSum(T, 'errors');
   const all = T.flatMap(t => t.cases.map(c => ({ ...c, step: t.step, label: t.label || t.step })));
   const cases = all.filter(c => c.status !== 'passed');   // failed/error/skipped, as before (older runs store only these)
   const byClass = {};
   for (const c of all) (byClass[(T.length > 1 ? c.label + ' · ' : '') + (c.classname || '–')] ??= []).push(c);
-  const stored = all.length < sum('total') ? ` <span class="sub">(${all.length} of ${sum('total')} stored)</span>` : '';
+  const stored = all.length < testSum(T, 'total') ? ` <span class="sub">(${all.length} of ${testSum(T, 'total')} stored)</span>` : '';
   const allBox = all.some(c => c.status === 'passed') ? `<details class="cases" open><summary><b>All ${all.length} cases</b>${stored}</summary>
     <table class="runs tcases"><tbody>${Object.keys(byClass).sort().map(k => `<tr class="grp"><td colspan="3"><b class="mono">${esc(k)}</b> <span class="sub">${byClass[k].length} · ${dur(byClass[k].reduce((a, c) => a + (c.time || 0), 0))}</span></td></tr>`
       + byClass[k].sort((x, y) => x.name.localeCompare(y.name)).map(c => `<tr><td><span class="st ${c.status === 'passed' ? 'success' : c.status === 'skipped' ? 'skipped' : 'failed'}">${esc(c.status)}</span></td><td>${esc(c.name)}${c.message ? ` <span class="sub">${esc(c.message)}</span>` : ''}</td><td class="sub mono">${(c.time || 0).toFixed(2)} s</td></tr>`).join('')).join('')}</tbody></table></details>` : '';
@@ -652,7 +651,7 @@ function testCases(T) {
   return `${cases.length ? `<div class="cases">${cases.map(c => `<details${bad && c.status !== 'skipped' && cases.length < 6 ? ' open' : ''}><summary><span class="st ${c.status === 'skipped' ? 'skipped' : 'failed'}">${esc(c.status)}</span> <b>${esc(c.name)}</b>${isFlaky(c) ? ' <span class="st" style="--c:var(--warn, #d9a400)" title="passed and failed in recent runs">flaky</span>' : ''} <span class="sub mono">${esc(c.classname)}</span> <span class="sub">${esc(c.message)}</span></summary>${c.output ? `<pre class="mono">${esc(c.output)}</pre>` : ''}</details>`).join('')}</div>` : ''}${allBox}`;
 }
 function testReports(label, step) {   // the reports behind a test widget (label "Unit-Tests", "Unit-Tests: 12/12", …); "*": all
-  if (label === '*') return (RUN.tests || []).filter(t => !RUN.step || t.step === RUN.step);
+  if (label === '*') return RUN.tests || [];
   return (RUN.tests || []).filter(t => t.step === step && label.startsWith(t.label || t.step));
 }
 function testsPanel(label, step) {
@@ -664,7 +663,7 @@ function testsPanel(label, step) {
 }
 function fsize(n) { return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB'; }
 function artCard(run) {
-  const a = (RUN.arts || []).filter(x => !RUN.step || x.step === RUN.step);
+  const a = RUN.arts || [];
   if (!a.length) return '';
   return `<h2 style="margin-top:16px">Artifacts</h2><table class="arts"><tbody>${a.map(x => `<tr><td class="mono">${/\.html?$/i.test(x.name) ? `<a href="api/runs/${run.id}/artifacts/${x.id}?view=1" target="_blank" rel="noopener" title="open in a new tab">${esc(x.name)} ↗</a> <a class="sub" href="api/runs/${run.id}/artifacts/${x.id}" download title="download">⤓</a>` : `<a href="api/runs/${run.id}/artifacts/${x.id}" download>${esc(x.name)}</a>`}${x.copied ? ` <span class="sub" title="taken over from run ${esc(x.copied)}">↺</span>` : ''}</td><td class="sub">${esc(x.step)}</td><td class="sub mono">${fsize(x.size || 0)}</td></tr>`).join('')}</tbody></table>`;
 }
@@ -1070,7 +1069,6 @@ function parseActivity(lines) {   // lines: [{text, cmd}] of one step
       else if ((m = /^(?:✓|!|✗)?\s*Deployment ".+" (successful|failed|cancelled)/i.exec(t))) { nm.status = m[1].toLowerCase(); nm.phase = 'done'; }
       else if ((m = /^Status\s+=\s+(\S+)/.exec(t))) nm.status = nm.phase === 'done' ? nm.status : m[1];
       else if (/^Job registration successful/.test(t) && !nm.status) nm.submitted = true;   // -detach: no deployment to follow
-      else if ((m = /^Evaluation status changed: "(\w+)" -> "(\w+)"/.exec(t))) nm.eval = m[2];
       else if (nm.mode === 'plan' && !nm.planEnd && (m = /^([+\-~]\/?[+\-]?)\s*(Job|Task Group|Task): "([^"]+)"(.*)$/.exec(t))) {
         nm.changes.push({ op: m[1], what: m[2], name: m[3], rest: m[4].trim().replace(/^\((.*)\)$/, '$1') });
         nm.ctx = m[2] === 'Job' ? [] : [m[3]]; nm.blocks = [];   // a task's fields are shown under the task's name

@@ -266,7 +266,6 @@ def run_job(client, job, no_docker):
 
 
 def trigger(a) -> int:
-    import time
     client = Client.from_env(a.server, a.token)
     if not client:
         sys.exit("no server/token (conduit login or CONDUIT_SERVER/CONDUIT_TOKEN)")
