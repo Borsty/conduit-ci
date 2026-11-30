@@ -99,6 +99,11 @@ tr.click:hover td { background: var(--panel2); }
 .spark { display: flex; gap: 3px; height: 26px; align-items: flex-end; }
 .spark i { flex: 1; max-width: 14px; border-radius: 3px; background: var(--c); opacity: .85; }
 .meta { display: flex; gap: 14px; color: var(--mute); font-size: 12.5px; flex-wrap: wrap; }
+.meta .commit { max-width: 480px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kvs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.kv { display: inline-flex; align-items: baseline; gap: 6px; max-width: 320px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel2); font-size: 12px; font-family: var(--mono); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kv i { font-style: normal; color: var(--mute); }
+a.kv:hover { border-color: var(--acc); }
 
 /* Run view */
 .runhead { border-radius: var(--r); padding: 20px 22px; margin-bottom: 18px; background: linear-gradient(120deg, color-mix(in srgb, var(--acc) 22%, var(--panel)), var(--panel) 60%); border: 1px solid var(--line); }
@@ -302,6 +307,8 @@ label.check input { width: auto; margin: 0; }
 .cases summary { cursor: pointer; }
 .tcases tr.grp td { padding-top: 10px; text-align: left !important; width: auto !important; } .tcases td:first-child { width: 1%; white-space: nowrap; } .tcases td:last-child { width: 1%; white-space: nowrap; text-align: right; }
 .w.click { cursor: pointer; } .w.click:hover { border-color: var(--acc); }
+.w.tests .click { cursor: pointer; } .w.tests:has(.click:hover) { border-color: var(--acc); }
+.w.tests .trend { margin-top: 8px; height: 26px; }
 .cases pre { white-space: pre-wrap; max-height: 320px; overflow: auto; margin: 6px 0 8px; padding: 8px; font-size: 12px; background: rgba(127,127,127,.08); border-radius: 6px; }
 .pbar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin: 6px 0; }
 .pbar i { display: block; height: 100%; background: var(--c); transition: width .4s; }
@@ -360,7 +367,7 @@ td.nw { white-space: nowrap; }
 .shead .desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 
 .sblock > :not(.shead):not(.log) { margin: 10px 14px; }
-.sblock .log { border: 0; border-radius: 0; max-height: 50vh; }
+.sblock .log { border: 0; border-radius: 0; max-height: calc(20 * 1.55em + 20px); }   /* 20 lines, then scroll (follows the end) */
 /* pipeline script page */
 .ref { padding: 8px 0; border-top: 1px solid var(--line); }
 .ref .sig { display: inline-block; font-size: 12.5px; white-space: pre-wrap; word-break: break-word; margin-right: 6px; }

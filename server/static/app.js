@@ -470,7 +470,7 @@ let es = null, drawQ = false;   // live stream of the run view (SSE); polling on
 function stopStream() { if (es) { es.close(); es = null; } }
 function redraw() { if (drawQ) return; drawQ = true; requestAnimationFrame(() => { drawQ = false; if (RUN.run && location.hash === '#/runs/' + RUN.id) drawRun(RUN.run); }); }
 async function viewRun(id) {
-  if (RUN.id !== id) Object.assign(RUN, { id, after: 0, events: [], step: null, run: null, tests: [], trend: null, flaky: [], trendKey: '', times: null, timesFor: '', act: [], actKey: '', open: {}, allOpen: false });
+  if (RUN.id !== id) Object.assign(RUN, { id, after: 0, events: [], step: null, run: null, tests: [], trend: null, flaky: [], trendKey: '', times: null, timesFor: '', act: [], actKey: '', open: {} });
   shell('#/runs', '<div class="empty">loading …</div>');
   stopStream();
   if (!window.EventSource) return pollRun();
@@ -539,7 +539,7 @@ function drawRun(run) {
     return `<div class="l">${ts(e)}<span class="ln">${++ln}</span><span class="${cls}">${esc(e.text)}</span></div>`;
   }).join(''); };
   actFor(run);
-  const isOpen = x => RUN.open[x.name] ?? (['running', 'failed', 'waiting'].includes(x.status) || run.steps.length === 1);
+  const isOpen = x => RUN.open[x.name] ?? ['failed', 'waiting'].includes(x.status);   // running logs stay closed until opened
   const stepList = run.steps.map(x => {
     const L = byStep[x.name] || [], n = L.filter(e => e.kind === 'log').length, open = isOpen(x);
     const panels = RUN.act.filter(([n]) => n === x.name).map(([, a]) => actPanel('', a, x.status === 'running')).join('');
@@ -554,18 +554,17 @@ function drawRun(run) {
   const otherLog = other.length ? `<div class="sblock ${other.some(e => e.text.startsWith('✗')) ? 'failed' : ''} open" id="sb-agent">
       <div class="shead"><b>Agent</b><span class="sub desc">outside the pipeline's steps</span><span class="sp" style="flex:1"></span><span class="sub">${other.length} lines</span></div>
       <div class="log slog" data-s="agent">${logHtml(other)}</div></div>` : '';
-  const widgets = RUN.events.filter(e => e.kind === 'ui' && e.widget.type !== 'theme' && (!RUN.step || e.widget.step === RUN.step)).map(e => widget(e.widget)).join('');
+  const widgets = testWidget() + RUN.events.filter(e => e.kind === 'ui' && e.widget.type !== 'theme' && (!RUN.step || e.widget.step === RUN.step)).map(e => widget(e.widget)).join('');
   const m = run.meta;
   main.innerHTML = `<div class="runhead"><div class="row"><a href="${esc(BACK[0])}" class="sub">← ${BACK[1]}</a></div>
     <div class="row" style="margin-top:8px"><h1>${esc(theme.title || run.pipeline)} <span class="sub">#${run.number}</span></h1>${st(rst(run))}<span class="sp" style="flex:1"></span>
     ${run.status === 'queued' ? `<button class="btn sm danger" data-act="cancel" data-id="${run.id}">Cancel</button>` : ['starting', 'running'].includes(run.status) ? (run.cancel_req ? '<span class="sub">aborting…</span>' : `<button class="btn sm danger" data-act="cancel" data-id="${run.id}">■ Abort</button>`) : ''}
     ${run.job && ['failed', 'cancelled'].includes(run.status) && (run.steps || []).some(s => s.status === 'success') ? `<button class="btn sm" data-act="rerun" data-id="${run.id}" title="New run of the same commit that skips the steps that passed">↻ From failed step</button>` : ''}
     ${run.job ? `<button class="btn sm pri" data-act="trigger" data-id="${run.job}" data-from="${run.id}"${Object.keys(m.params || {}).length ? ' title="Build again with the parameters of this run"' : ''}>▶ Build</button>` : ''}</div>
-    <div class="meta" style="margin-top:8px"><span>⏱ ${runtime}${eta != null ? ` · ETA ~${dur(eta)}` : ''}</span>${RUN.times?.total && !['running', 'starting'].includes(run.status) ? `<span class="sub" title="median of the last ${RUN.times.runs} successful runs">usually ${dur(RUN.times.total)}</span>` : ''}<span>${esc(run.source)}${run.agent ? ' · ' + esc(run.agent) : ''}</span>${m.host ? `<span>🖥 ${esc(m.host)}</span>` : ''}${m.branch ? `<span>⎇ ${esc(m.branch)}</span>` : ''}${m.commit ? `<span class="mono">${esc(m.commit)} ${esc(m.message || '')}</span>` : ''}<span>by ${esc(m.by || '?')}</span><span>${ago(run.created)}</span>${m.route ? `<span>Route: <b>${esc(ROUTE[m.route] || m.route)}</b></span>` : ''}${m.parent ? `<span>↖ <a href="#/runs/${esc(m.parent)}">Release-Run</a></span>` : ''}${m.rerun_of ? `<span>↻ <a href="#/runs/${esc(m.rerun_of)}">re-run of #${esc(m.rerun_number)}</a></span>` : ''}${m.params && Object.keys(m.params).length ? `<span class="mono">${esc(Object.entries(m.params).map(([k, v]) => k + '=' + v).join(' '))}</span>` : ''}</div></div>
+    ${runMeta(run, runtime, eta)}</div>
     ${(RUN.appr || []).filter(a => a.status === 'approved' && String(a.by || '').startsWith('auto:')).map(a => `<div class="sub" style="margin:6px 0">✓ ${esc(a.step)} auto-approved (${esc(a.by.slice(5).trim())})</div>`).join('')}
     ${(RUN.appr || []).filter(a => a.status === 'pending').map(a => `<div class="card approval"><b>⏸ ${esc(a.step)}</b> awaits approval: ${esc(a.message)}${a.approvers?.length ? ` <span class="sub">(approvers: ${esc(a.approvers.join(', '))})</span>` : ''} <span class="sp" style="flex:1"></span><button class="btn sm pri" data-act="approve" data-id="${run.id}" data-step="${esc(a.step)}">✓ Approve</button> <button class="btn sm danger" data-act="reject" data-id="${run.id}" data-step="${esc(a.step)}">Reject</button></div>`).join('')}
     ${RUN.kids?.length ? `<div class="card" style="margin-bottom:16px"><h2>Triggered pipelines</h2><table class="runs"><tbody>${RUN.kids.map(k => `<tr class="click" data-go="#/runs/${k.id}"><td>${st(rst(k))}</td><td><b>${esc(k.pipeline)}</b> #${k.number}</td><td class="mono">${esc(Object.entries(k.meta.params || {}).map(([a, b]) => a + '=' + b).join(' '))}</td><td>${k.finished && k.started ? dur(k.finished - k.started) : '–'}</td></tr>`).join('')}</tbody></table></div>` : ''}
-    ${testCard()}
     <div class="card" style="margin-bottom:16px"><h2>Flow</h2><div class="graph">${graph || `<span class="sub">${['failed', 'cancelled'].includes(run.status) ? 'No steps: the run ended before the pipeline was loaded (see Agent below).' : 'Steps appear once an agent picks up the run …'}</span>`}</div></div>
     <div class="split"><div class="steplist">${otherLog}${stepList || (otherLog ? '' : '<div class="sub">Steps appear once an agent picks up the run …</div>')}</div>
       <div class="widgets${widgets || artCard(run) ? '' : ' none'}"><h2>Results</h2>${widgets || '<div class="sub">The pipeline can show badges, metrics, links, tables and text here with <code>ctx.ui.*</code>.</div>'}${artCard(run)}</div></div>`;
@@ -587,7 +586,6 @@ document.addEventListener('click', async e => {   // copy a step's whole log (al
   try { await copyText(lines.join('\n') + '\n'); toast(`Log of ${b.dataset.s} copied (${lines.length} lines)`); }
   catch (err) { toast(`Copy failed: ${err.message || err}`); }
 }, true);
-document.addEventListener('toggle', e => { if (e.target.id === 'allcases') RUN.allOpen = e.target.open; }, true);   // survives redraws
 document.addEventListener('click', e => {
   const h = e.target.closest('[data-act="stoggle"]'); if (!h || !RUN.run) return; e.stopPropagation();
   const x = RUN.run.steps.find(y => y.name === h.dataset.s); if (!x) return;
@@ -602,44 +600,71 @@ async function loadTrend(run) {   // once per run view, and again when the run's
   const [t, fl] = await Promise.all([api(`/pipelines/${p}/tests?limit=30`).catch(() => null), api(`/pipelines/${p}/flaky?limit=30`).catch(() => [])]);
   if (RUN.id === id) { RUN.trend = t; RUN.flaky = fl; redraw(); }
 }
-function testCard() {
+// Run facts under the title: what ran (time, branch, commit, who, where), then parameters and links as chips.
+function runMeta(run, runtime, eta) {
+  const m = run.meta, usual = RUN.times?.total && !['running', 'starting'].includes(run.status);
+  const facts = [
+    `<span title="${usual ? `median of the last ${RUN.times.runs} successful runs: ${dur(RUN.times.total)}` : ''}">⏱ ${runtime}${eta != null ? ` · ETA ~${dur(eta)}` : usual ? ` <span class="sub">(usually ${dur(RUN.times.total)})</span>` : ''}</span>`,
+    m.branch ? `<span>⎇ ${esc(m.branch)}</span>` : '',
+    m.commit ? `<span class="commit" title="${esc(m.message || '')}"><span class="mono">${esc(String(m.commit).slice(0, 10))}</span> ${esc((m.message || '').split('\n')[0])}</span>` : '',
+    `<span>${esc(m.by || '?')} · ${ago(run.created)}</span>`,
+    `<span class="sub">${esc(run.source)}${run.agent ? ' on ' + esc(run.agent) : ''}${m.host ? ' · 🖥 ' + esc(m.host) : ''}</span>`,
+  ];
+  const links = [
+    m.route ? `<span class="kv"><i>route</i>${esc(ROUTE[m.route] || m.route)}</span>` : '',
+    m.parent ? `<a class="kv" href="#/runs/${esc(m.parent)}"><i>↖</i>release run</a>` : '',
+    m.rerun_of ? `<a class="kv" href="#/runs/${esc(m.rerun_of)}"><i>↻</i>re-run of #${esc(m.rerun_number)}</a>` : '',
+    ...Object.entries(m.params || {}).map(([k, v]) => `<span class="kv" title="${esc(k)}=${esc(v)}"><i>${esc(k)}</i>${esc(v) || '<span class="sub">empty</span>'}</span>`),
+  ].filter(Boolean);
+  return `<div class="meta" style="margin-top:8px">${facts.join('')}</div>${links.length ? `<div class="kvs">${links.join('')}</div>` : ''}`;
+}
+const testSum = (T, k) => T.reduce((a, t) => a + t[k], 0);
+function testPills(T) {
+  const pill = (n, label, c) => n ? `<span class="st" style="--c:${c}">${n} ${label}</span>` : '';
+  return `<b>${testSum(T, 'passed')}/${testSum(T, 'total')} passed</b>${pill(testSum(T, 'failed'), 'failed', 'var(--err)')}${pill(testSum(T, 'errors'), 'errors', 'var(--err)')}${pill(testSum(T, 'skipped'), 'skipped', 'var(--dim)')}`;
+}
+function testTrend() {   // pass/fail bars of the pipeline's last runs, each a link to its run
+  const tr = RUN.trend || [], max = Math.max(1, ...tr.map(x => x.total));
+  return tr.length > 1 ? `<div class="trend" title="last ${tr.length} runs">${tr.map(x => `<a href="#/runs/${x.run}" title="#${x.number}: ${x.passed} passed, ${x.failed + x.errors} failed, ${x.skipped} skipped" class="${x.run === RUN.id ? 'cur' : ''}" style="height:${Math.max(8, 100 * x.total / max)}%"><i style="flex:${x.failed + x.errors};background:var(--err)"></i><i style="flex:${x.skipped};background:var(--dim)"></i><i style="flex:${x.passed};background:var(--ok)"></i></a>`).join('')}</div>` : '';
+}
+function flakyBox(open) {
+  const FL = RUN.flaky || [];
+  return FL.length ? `<details class="cases"${open ? ' open' : ''}><summary><span class="st" style="--c:var(--warn)">${FL.length} flaky</span> <span class="sub">passed and failed within the last ${(RUN.trend || []).length || 30} runs</span></summary><table class="runs"><tbody>${FL.map(f => `<tr class="click" data-go="#/runs/${f.last_failed_run}"><td><b>${esc(f.name)}</b> <span class="sub mono">${esc(f.classname)}</span></td><td>${f.fails}/${f.runs} failed</td><td>${f.flips} changes${f.same_commit ? ' · <b>same commit</b>' : ''}</td><td class="sub">${esc(f.message)}</td></tr>`).join('')}</tbody></table></details>` : '';
+}
+// Tests summary at the top of Results (all reports of the run, or of the selected step): counts, trend, flaky;
+// a click on the counts opens every case in the side panel. Per-report widgets (kit.maven) open their own.
+function testWidget() {
   const T = (RUN.tests || []).filter(t => !RUN.step || t.step === RUN.step);
   if (!T.length) return '';
-  const sum = k => T.reduce((a, t) => a + t[k], 0);
-  const pill = (n, label, c) => n ? `<span class="st" style="--c:${c}">${n} ${label}</span>` : '';
-  const tr = RUN.trend || [], max = Math.max(1, ...tr.map(x => x.total));
-  const trend = tr.length > 1 ? `<div class="trend" title="last ${tr.length} runs">${tr.map(x => `<a href="#/runs/${x.run}" title="#${x.number}: ${x.passed} passed, ${x.failed + x.errors} failed, ${x.skipped} skipped" class="${x.run === RUN.id ? 'cur' : ''}" style="height:${Math.max(8, 100 * x.total / max)}%"><i style="flex:${x.failed + x.errors};background:var(--err)"></i><i style="flex:${x.skipped};background:var(--dim)"></i><i style="flex:${x.passed};background:var(--ok)"></i></a>`).join('')}</div>` : '';
-  const FL = RUN.flaky || [];
-  const flakyBox = FL.length ? `<details class="cases"><summary><span class="st" style="--c:var(--warn, #d9a400)">${FL.length} flaky</span> <span class="sub">passed and failed within the last ${(RUN.trend || []).length || 30} runs</span></summary><table class="runs"><tbody>${FL.map(f => `<tr class="click" data-go="#/runs/${f.last_failed_run}"><td><b>${esc(f.name)}</b> <span class="sub mono">${esc(f.classname)}</span></td><td>${f.fails}/${f.runs} failed</td><td>${f.flips} changes${f.same_commit ? ' · <b>same commit</b>' : ''}</td><td class="sub">${esc(f.message)}</td></tr>`).join('')}</tbody></table></details>` : '';
-  return `<div class="card" id="testcard" style="margin-bottom:16px"><h2>Tests</h2><div class="row" style="gap:8px;flex-wrap:wrap">
-    <b>${sum('passed')}/${sum('total')} passed</b>${pill(sum('failed'), 'failed', 'var(--err)')}${pill(sum('errors'), 'errors', 'var(--err)')}${pill(sum('skipped'), 'skipped', 'var(--dim)')}<span class="sub">${dur(sum('time'))} · ${T.map(t => esc(t.label || t.step)).join(', ')}</span><span style="flex:1"></span>${trend}</div>
-    ${testCases(T, RUN.allOpen, 'allcases')}${flakyBox}</div>`;
+  const bad = testSum(T, 'failed') + testSum(T, 'errors'), FL = (RUN.flaky || []).length;
+  return `<div class="w tests ${bad ? 'err' : 'ok'}"><div class="lb"><span>Tests</span><span>${esc(T.map(t => t.label || t.step).join(', '))}</span></div>
+    <div class="click" data-act="tests" data-id="*" title="show the test cases"><div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">${testPills(T)}</div>
+    <div class="sub">${dur(testSum(T, 'time'))}${FL ? ` · <span style="color:var(--warn)">${FL} flaky</span>` : ''}</div></div>${testTrend()}</div>`;
 }
-// failed/error/skipped cases (with their output), then all cases by class; the Tests card and the test widget's panel
-function testCases(T, open, boxId) {
+// failed/error/skipped cases (with their output), then all cases by class: the test panels
+function testCases(T) {
   const sum = k => T.reduce((a, t) => a + t[k], 0), bad = sum('failed') + sum('errors');
   const all = T.flatMap(t => t.cases.map(c => ({ ...c, step: t.step, label: t.label || t.step })));
   const cases = all.filter(c => c.status !== 'passed');   // failed/error/skipped, as before (older runs store only these)
   const byClass = {};
   for (const c of all) (byClass[(T.length > 1 ? c.label + ' · ' : '') + (c.classname || '–')] ??= []).push(c);
   const stored = all.length < sum('total') ? ` <span class="sub">(${all.length} of ${sum('total')} stored)</span>` : '';
-  const allBox = all.some(c => c.status === 'passed') ? `<details class="cases"${boxId ? ` id="${boxId}"` : ''}${open ? ' open' : ''}><summary><b>All ${all.length} cases</b>${stored}</summary>
+  const allBox = all.some(c => c.status === 'passed') ? `<details class="cases" open><summary><b>All ${all.length} cases</b>${stored}</summary>
     <table class="runs tcases"><tbody>${Object.keys(byClass).sort().map(k => `<tr class="grp"><td colspan="3"><b class="mono">${esc(k)}</b> <span class="sub">${byClass[k].length} · ${dur(byClass[k].reduce((a, c) => a + (c.time || 0), 0))}</span></td></tr>`
       + byClass[k].sort((x, y) => x.name.localeCompare(y.name)).map(c => `<tr><td><span class="st ${c.status === 'passed' ? 'success' : c.status === 'skipped' ? 'skipped' : 'failed'}">${esc(c.status)}</span></td><td>${esc(c.name)}${c.message ? ` <span class="sub">${esc(c.message)}</span>` : ''}</td><td class="sub mono">${(c.time || 0).toFixed(2)} s</td></tr>`).join('')).join('')}</tbody></table></details>` : '';
   const FL = RUN.flaky || [], isFlaky = c => FL.find(f => f.name === c.name && f.classname === c.classname && f.label === (c.label || ''));
   return `${cases.length ? `<div class="cases">${cases.map(c => `<details${bad && c.status !== 'skipped' && cases.length < 6 ? ' open' : ''}><summary><span class="st ${c.status === 'skipped' ? 'skipped' : 'failed'}">${esc(c.status)}</span> <b>${esc(c.name)}</b>${isFlaky(c) ? ' <span class="st" style="--c:var(--warn, #d9a400)" title="passed and failed in recent runs">flaky</span>' : ''} <span class="sub mono">${esc(c.classname)}</span> <span class="sub">${esc(c.message)}</span></summary>${c.output ? `<pre class="mono">${esc(c.output)}</pre>` : ''}</details>`).join('')}</div>` : ''}${allBox}`;
 }
-function testReports(label, step) {   // the reports behind a test widget (label "Unit-Tests", "Unit-Tests: 12/12", …)
+function testReports(label, step) {   // the reports behind a test widget (label "Unit-Tests", "Unit-Tests: 12/12", …); "*": all
+  if (label === '*') return (RUN.tests || []).filter(t => !RUN.step || t.step === RUN.step);
   return (RUN.tests || []).filter(t => t.step === step && label.startsWith(t.label || t.step));
 }
 function testsPanel(label, step) {
-  const T = testReports(label, step);
+  const T = testReports(label, step), all = label === '*';
   if (!T.length) return;
-  const sum = k => T.reduce((a, t) => a + t[k], 0);
-  const pill = (n, l, c) => n ? `<span class="st" style="--c:${c}">${n} ${l}</span>` : '';
-  panel(`<h1>${esc(T.map(t => t.label || t.step).join(', '))}</h1><div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><span class="sub">step ${esc(step)}</span>
-    <b>${sum('passed')}/${sum('total')} passed</b>${pill(sum('failed'), 'failed', 'var(--err)')}${pill(sum('errors'), 'errors', 'var(--err)')}${pill(sum('skipped'), 'skipped', 'var(--dim)')}<span class="sub">${dur(sum('time'))}</span></div>
-    ${testCases(T, true, '')}`);
+  panel(`<h1>${all ? 'Tests' : esc(T.map(t => t.label || t.step).join(', '))}</h1><div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><span class="sub">${all ? esc(T.map(t => t.label || t.step).join(', ')) : 'step ' + esc(step)}</span>
+    ${testPills(T)}<span class="sub">${dur(testSum(T, 'time'))}</span>${all ? `<span style="flex:1"></span>${testTrend()}` : ''}</div>
+    ${testCases(T)}${all ? flakyBox(false) : ''}`);
 }
 function fsize(n) { return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB'; }
 function artCard(run) {
