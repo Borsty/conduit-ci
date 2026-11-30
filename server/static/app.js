@@ -489,7 +489,18 @@ function levels(steps) {
   steps.forEach(s => (cols[lv[s.name]] ??= []).push(s));
   return cols;
 }
+// Redrawing replaces the page's nodes: a selection (or a drag that is making one) would lose its anchor and the
+// browser stretches it over the new content. So while the reader selects text in the page, the redraw waits.
+let SEL_DRAG = false;
+const selecting = () => { const s = getSelection(), m = document.getElementById('main');
+  return SEL_DRAG || !!(s && !s.isCollapsed && m && (m.contains(s.anchorNode) || m.contains(s.focusNode))); };
+document.addEventListener('mousedown', e => { if (e.button === 0 && e.target.closest?.('#main')) SEL_DRAG = true; });
+document.addEventListener('mouseup', () => { SEL_DRAG = false; setTimeout(flushRun, 0); });
+document.addEventListener('selectionchange', () => flushRun());
+function flushRun() { if (RUN.deferred && !selecting() && RUN.run && location.hash.startsWith('#/runs/')) drawRun(RUN.run); }
 function drawRun(run) {
+  if (selecting()) { RUN.deferred = true; return; }
+  RUN.deferred = false;
   const theme = RUN.events.filter(e => e.kind === 'ui' && e.widget.type === 'theme').map(e => e.widget).reduce((a, w) => ({ ...a, ...Object.fromEntries(Object.entries(w).filter(([, v]) => v)) }), {});
   const main = document.getElementById('main');
   if (theme.accent && CSS.supports('color', theme.accent)) main.style.setProperty('--acc', theme.accent); else main.style.removeProperty('--acc');
@@ -519,7 +530,7 @@ function drawRun(run) {
     const L = byStep[x.name] || [], n = L.filter(e => e.kind === 'log').length, open = isOpen(x);
     const panels = RUN.act.filter(([n]) => n === x.name).map(([, a]) => actPanel('', a, x.status === 'running')).join('');
     return `<div class="sblock ${esc(x.status || 'pending')}${open ? ' open' : ''}" id="sb-${esc(x.name)}">
-      <div class="shead">${st(x.status || 'pending')}<b title="${esc(x.name)}">${esc(x.title || x.name)}</b>${x.title ? `<span class="sub mono">${esc(x.name)}</span>` : ''}${x.description ? `<span class="sub desc">${esc(x.description)}</span>` : ''}<span class="sp" style="flex:1"></span><span class="sub">${n ? n + ' lines · ' : ''}${nodeTime(x)}</span><button type="button" class="logbtn${open ? ' on' : ''}" data-act="stoggle" data-s="${esc(x.name)}" title="${open ? 'Hide' : 'Show'} log"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6zM9 9h6M9 13h6M9 17h4"/></svg></button></div>
+      <div class="shead">${st(x.status || 'pending')}<b title="${esc(x.name)}">${esc(x.title || x.name)}</b>${x.title ? `<span class="sub mono">${esc(x.name)}</span>` : ''}${x.description ? `<span class="sub desc">${esc(x.description)}</span>` : ''}<span class="sp" style="flex:1"></span><span class="sub">${n ? n + ' lines · ' : ''}${nodeTime(x)}</span>${n ? `<button type="button" class="logbtn" data-act="scopy" data-s="${esc(x.name)}" title="Copy the log (${n} lines)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button>` : ''}<button type="button" class="logbtn${open ? ' on' : ''}" data-act="stoggle" data-s="${esc(x.name)}" title="${open ? 'Hide' : 'Show'} log"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6zM9 9h6M9 13h6M9 17h4"/></svg></button></div>
       ${panels}
       ${open ? `<div class="log slog" data-s="${esc(x.name)}">${logHtml(L) || '<div class="l"><span></span><span></span><span class="ev">no output yet</span></div>'}</div>` : ''}</div>`;
   }).join('');
@@ -547,17 +558,29 @@ function drawRun(run) {
 }
 document.addEventListener('click', e => {   // a node in the flow graph opens its step block and scrolls to it
   const s = e.target.closest('.node[data-step]'); if (!s || !RUN.run || !location.hash.startsWith('#/runs/')) return;
-  RUN.open[s.dataset.step] = true; drawRun(RUN.run); document.getElementById('sb-' + s.dataset.step)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  RUN.open[s.dataset.step] = true; getSelection().removeAllRanges(); drawRun(RUN.run); document.getElementById('sb-' + s.dataset.step)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
+async function copyText(text) {   // the Clipboard API needs HTTPS or localhost; otherwise the old execCommand way
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+  const ta = Object.assign(document.createElement('textarea'), { value: text, readOnly: true });
+  ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0'; document.body.append(ta); ta.select();
+  try { if (!document.execCommand('copy')) throw new Error('copy refused'); } finally { ta.remove(); }
+}
+document.addEventListener('click', async e => {   // copy a step's whole log (also the lines not drawn), as plain text
+  const b = e.target.closest('[data-act="scopy"]'); if (!b || !RUN.run) return; e.stopPropagation();
+  const lines = RUN.events.filter(x => x.kind === 'log' && x.step === b.dataset.s).map(x => x.text);
+  try { await copyText(lines.join('\n') + '\n'); toast(`Log of ${b.dataset.s} copied (${lines.length} lines)`); }
+  catch (err) { toast(`Copy failed: ${err.message || err}`); }
+}, true);
 document.addEventListener('click', e => {   // a test widget opens the Tests card's case list
   if (!e.target.closest('[data-act="tests"]') || !RUN.run) return;
-  RUN.allOpen = true; drawRun(RUN.run); document.getElementById('testcard')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  RUN.allOpen = true; getSelection().removeAllRanges(); drawRun(RUN.run); document.getElementById('testcard')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
 document.addEventListener('toggle', e => { if (e.target.id === 'allcases') RUN.allOpen = e.target.open; }, true);   // survives redraws
 document.addEventListener('click', e => {
   const h = e.target.closest('[data-act="stoggle"]'); if (!h || !RUN.run) return; e.stopPropagation();
   const x = RUN.run.steps.find(y => y.name === h.dataset.s); if (!x) return;
-  const was = h.closest('.sblock').classList.contains('open'); RUN.open[x.name] = !was; drawRun(RUN.run);
+  const was = h.closest('.sblock').classList.contains('open'); RUN.open[x.name] = !was; getSelection().removeAllRanges(); drawRun(RUN.run);
 }, true);
 
 async function loadTrend(run) {   // once per run view, and again when the run's test count changes
