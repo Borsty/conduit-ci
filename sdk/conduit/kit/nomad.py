@@ -8,7 +8,7 @@ from ..pipeline import StepFailed
 from .images import NOMAD_IMAGE
 
 
-def nomad_deploy(ctx, jobfile: str, vars: dict | None = None, cluster: str = "default", image: str = NOMAD_IMAGE,
+def nomad_deploy(ctx, jobfile: str, vars: dict | None = None, cluster: str = "default", image: str | None = None,
                  plan_only: bool = False, job: str | None = None, namespace: str | None = None,
                  image_ref: str | None = None, fill: str | None = None, fill_secret: str | None = None):
     """``nomad job plan`` + ``nomad job run`` with ``-var`` on a configured cluster.
@@ -20,7 +20,9 @@ def nomad_deploy(ctx, jobfile: str, vars: dict | None = None, cluster: str = "de
     ``kit.fill_placeholders``. Off by default: Nomad's own ``template`` blocks use ``{{ }}`` too.
     ``job``: Nomad job ID, default: from ``job "…"`` in the file. The deployed image (Deployments page) is
     ``image_ref``, else ``vars["image"]``: use ``image_ref`` when the job file has no ``image`` variable
-    (``image`` is the image of the nomad CLI)."""
+    (``image`` is the image of the nomad CLI).
+    ``image``: image of the nomad CLI; default: ``hashicorp/nomad:<version>`` of the cluster's Nomad (read from
+    ``/v1/agent/self``, the token needs ``agent { policy = "read" }``), else ``NOMAD_IMAGE``."""
     c = ctx.cluster(cluster)
     if fill:
         from .placeholders import fill_placeholders
@@ -32,6 +34,7 @@ def nomad_deploy(ctx, jobfile: str, vars: dict | None = None, cluster: str = "de
         env["NOMAD_NAMESPACE"] = namespace
     if env["NOMAD_ADDR"].startswith("https") and (ca := _ca_bundle(ctx)):
         env["SSL_CERT_FILE"] = ca   # hashicorp/nomad has no CA certificates: even a public (e.g. ACM) cert fails
+    image = image or _matching_image(ctx, env)
     var_args = " ".join(f"-var {shlex.quote(f'{k}={v}')}" for k, v in (vars or {}).items())
     job_id = job or _nomad_job_id(os.path.join(ctx.workspace, jobfile))
     job = shlex.quote(jobfile)
@@ -49,6 +52,28 @@ def nomad_deploy(ctx, jobfile: str, vars: dict | None = None, cluster: str = "de
     ctx.ui.badge("Nomad", os.path.basename(jobfile) + " deployed", tone="ok")
     if env["NOMAD_ADDR"].startswith("http"):
         ctx.ui.link("Nomad UI", env["NOMAD_ADDR"].rstrip("/") + "/ui/jobs")
+
+
+def _matching_image(ctx, env: dict) -> str:
+    """``hashicorp/nomad:<version>`` of the Nomad agent at NOMAD_ADDR (runs on the agent host, not in a container)."""
+    import json
+    import re
+    import urllib.request
+    req = urllib.request.Request(env["NOMAD_ADDR"].rstrip("/") + "/v1/agent/self",
+                                 headers={"X-Nomad-Token": env["NOMAD_TOKEN"]} if "NOMAD_TOKEN" in env else {})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            v = json.load(r)["config"]["Version"]["Version"]
+    except Exception as e:   # 403 (token without agent:read), unreachable, unexpected answer
+        ctx.log(f"Nomad version not detected ({e}); using {NOMAD_IMAGE}. "
+                'Grant agent { policy = "read" } to the deploy token, or pass image=.\n')
+        return NOMAD_IMAGE
+    m = re.match(r"\d+\.\d+\.\d+", str(v))   # "1.9.7+ent" → 1.9.7 (the public image has no +ent tags)
+    if not m:
+        ctx.log(f"Nomad version {v!r} not understood; using {NOMAD_IMAGE}\n")
+        return NOMAD_IMAGE
+    ctx.log(f"Nomad {v} on the cluster: using hashicorp/nomad:{m.group(0)}\n")
+    return f"hashicorp/nomad:{m.group(0)}"
 
 
 def _ca_bundle(ctx) -> str | None:

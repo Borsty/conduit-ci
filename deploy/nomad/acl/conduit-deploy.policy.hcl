@@ -8,3 +8,8 @@ namespace "*" {
 host_volume "*" {
   policy = "write"
 }
+
+# lets kit.nomad_deploy read the Nomad version (/v1/agent/self) to pick the matching hashicorp/nomad image
+agent {
+  policy = "read"
+}

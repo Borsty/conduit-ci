@@ -263,7 +263,13 @@ kit.nomad_deploy(ctx, "deploy/app.nomad.hcl", cluster="prod", fill=kit.placehold
 
 `fill` is off by default because Nomad's own `template` blocks use `{{ }}` too. `PLAIN` only fills a bare `{{name}}`
 (`{{ env "X" }}` or `{{ .Name }}` stay), but a bare `{{name}}` in a template without such a property fails the step;
-then use `JENKINS` or your own regex. Every placeholder needs a value. The filled file goes to `.conduit-secrets/`. The **Deployments** page shows
+then use `JENKINS` or your own regex. Every placeholder needs a value. The filled file goes to `.conduit-secrets/`.
+
+The nomad CLI runs in `hashicorp/nomad:<version>` matching the cluster: the step asks the cluster's Nomad for its
+version (`/v1/agent/self`, from the agent host). That needs `agent { policy = "read" }` in the token's policy; without
+it (or if Nomad is unreachable) the step logs why and uses `kit.NOMAD_IMAGE`. `image=` overrides both.
+
+The **Deployments** page shows
 built images, deployments, and per cluster the live job status, rollout and allocations. The live data comes from an
 agent started with `--nomad` (the server itself does not talk to Nomad); the cluster's address and token are read
 from the secrets named on the cluster. Which Nomad ACL policy the token needs: [Deployment](deployment.md#nomad-with-acls).
