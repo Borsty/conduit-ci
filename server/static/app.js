@@ -460,7 +460,7 @@ let es = null, drawQ = false;   // live stream of the run view (SSE); polling on
 function stopStream() { if (es) { es.close(); es = null; } }
 function redraw() { if (drawQ) return; drawQ = true; requestAnimationFrame(() => { drawQ = false; if (RUN.run && location.hash === '#/runs/' + RUN.id) drawRun(RUN.run); }); }
 async function viewRun(id) {
-  if (RUN.id !== id) Object.assign(RUN, { id, after: 0, events: [], step: null, run: null, tests: [], trend: null, flaky: [], trendKey: '', times: null, timesFor: '', act: [], actKey: '', open: {}, promo: null, promoted: [] });
+  if (RUN.id !== id) Object.assign(RUN, { id, after: 0, events: [], step: null, run: null, tests: [], trend: null, flaky: [], trendKey: '', times: null, timesFor: '', act: [], actKey: '', open: {}, allOpen: false, promo: null, promoted: [] });
   shell('#/runs', '<div class="empty">loading …</div>');
   stopStream();
   if (!window.EventSource) return pollRun();
@@ -493,7 +493,18 @@ function levels(steps) {
   steps.forEach(s => (cols[lv[s.name]] ??= []).push(s));
   return cols;
 }
+// Redrawing replaces the page's nodes: a selection (or a drag that is making one) would lose its anchor and the
+// browser stretches it over the new content. So while the reader selects text in the page, the redraw waits.
+let SEL_DRAG = false;
+const selecting = () => { const s = getSelection(), m = document.getElementById('main');
+  return SEL_DRAG || !!(s && !s.isCollapsed && m && (m.contains(s.anchorNode) || m.contains(s.focusNode))); };
+document.addEventListener('mousedown', e => { if (e.button === 0 && e.target.closest?.('#main')) SEL_DRAG = true; });
+document.addEventListener('mouseup', () => { SEL_DRAG = false; setTimeout(flushRun, 0); });
+document.addEventListener('selectionchange', () => flushRun());
+function flushRun() { if (RUN.deferred && !selecting() && RUN.run && location.hash.startsWith('#/runs/')) drawRun(RUN.run); }
 function drawRun(run) {
+  if (selecting()) { RUN.deferred = true; return; }
+  RUN.deferred = false;
   const theme = RUN.events.filter(e => e.kind === 'ui' && e.widget.type === 'theme').map(e => e.widget).reduce((a, w) => ({ ...a, ...Object.fromEntries(Object.entries(w).filter(([, v]) => v)) }), {});
   const main = document.getElementById('main');
   if (theme.accent && CSS.supports('color', theme.accent)) main.style.setProperty('--acc', theme.accent); else main.style.removeProperty('--acc');
@@ -523,10 +534,16 @@ function drawRun(run) {
     const L = byStep[x.name] || [], n = L.filter(e => e.kind === 'log').length, open = isOpen(x);
     const panels = RUN.act.filter(([n]) => n === x.name).map(([, a]) => actPanel('', a, x.status === 'running')).join('');
     return `<div class="sblock ${esc(x.status || 'pending')}${open ? ' open' : ''}" id="sb-${esc(x.name)}">
-      <div class="shead">${st(x.status || 'pending')}<b title="${esc(x.name)}">${esc(x.title || x.name)}</b>${x.title ? `<span class="sub mono">${esc(x.name)}</span>` : ''}${x.description ? `<span class="sub desc">${esc(x.description)}</span>` : ''}<span class="sp" style="flex:1"></span><span class="sub">${n ? n + ' lines · ' : ''}${nodeTime(x)}</span><button type="button" class="logbtn${open ? ' on' : ''}" data-act="stoggle" data-s="${esc(x.name)}" title="${open ? 'Hide' : 'Show'} log"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6zM9 9h6M9 13h6M9 17h4"/></svg></button></div>
+      <div class="shead">${st(x.status || 'pending')}<b title="${esc(x.name)}">${esc(x.title || x.name)}</b>${x.title ? `<span class="sub mono">${esc(x.name)}</span>` : ''}${x.description ? `<span class="sub desc">${esc(x.description)}</span>` : ''}<span class="sp" style="flex:1"></span><span class="sub">${n ? n + ' lines · ' : ''}${nodeTime(x)}</span>${n ? `<button type="button" class="logbtn" data-act="scopy" data-s="${esc(x.name)}" title="Copy the log (${n} lines)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button>` : ''}<button type="button" class="logbtn${open ? ' on' : ''}" data-act="stoggle" data-s="${esc(x.name)}" title="${open ? 'Hide' : 'Show'} log"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6zM9 9h6M9 13h6M9 17h4"/></svg></button></div>
       ${panels}
       ${open ? `<div class="log slog" data-s="${esc(x.name)}">${logHtml(L) || '<div class="l"><span></span><span></span><span class="ev">no output yet</span></div>'}</div>` : ''}</div>`;
   }).join('');
+  // Lines of the agent/server outside any step (clone failed, pipeline.py did not load, agent lost): otherwise invisible.
+  const known = new Set(run.steps.map(s => s.name));
+  const other = RUN.events.filter(e => e.kind === 'log' && !known.has(e.step));
+  const otherLog = other.length ? `<div class="sblock ${other.some(e => e.text.startsWith('✗')) ? 'failed' : ''} open" id="sb-agent">
+      <div class="shead"><b>Agent</b><span class="sub desc">outside the pipeline's steps</span><span class="sp" style="flex:1"></span><span class="sub">${other.length} lines</span></div>
+      <div class="log slog" data-s="agent">${logHtml(other)}</div></div>` : '';
   const widgets = RUN.events.filter(e => e.kind === 'ui' && e.widget.type !== 'theme' && (!RUN.step || e.widget.step === RUN.step)).map(e => widget(e.widget)).join('');
   const m = run.meta;
   main.innerHTML = `<div class="runhead"><div class="row"><a href="${esc(BACK[0])}" class="sub">← ${BACK[1]}</a></div>
@@ -543,19 +560,36 @@ function drawRun(run) {
     ${(RUN.appr || []).filter(a => a.status === 'pending').map(a => `<div class="card approval"><b>⏸ ${esc(a.step)}</b> awaits approval: ${esc(a.message)}${a.approvers?.length ? ` <span class="sub">(approvers: ${esc(a.approvers.join(', '))})</span>` : ''} <span class="sp" style="flex:1"></span><button class="btn sm pri" data-act="approve" data-id="${run.id}" data-step="${esc(a.step)}">✓ Approve</button> <button class="btn sm danger" data-act="reject" data-id="${run.id}" data-step="${esc(a.step)}">Reject</button></div>`).join('')}
     ${RUN.kids?.length ? `<div class="card" style="margin-bottom:16px"><h2>Triggered pipelines</h2><table class="runs"><tbody>${RUN.kids.map(k => `<tr class="click" data-go="#/runs/${k.id}"><td>${st(rst(k))}</td><td><b>${esc(k.pipeline)}</b> #${k.number}</td><td class="mono">${esc(Object.entries(k.meta.params || {}).map(([a, b]) => a + '=' + b).join(' '))}</td><td>${k.finished && k.started ? dur(k.finished - k.started) : '–'}</td></tr>`).join('')}</tbody></table></div>` : ''}
     ${testCard()}
-    <div class="card" style="margin-bottom:16px"><h2>Flow</h2><div class="graph">${graph || '<span class="sub">Steps appear once an agent picks up the run …</span>'}</div></div>
-    <div class="split"><div class="steplist">${stepList || '<div class="sub">Steps appear once an agent picks up the run …</div>'}</div>
+    <div class="card" style="margin-bottom:16px"><h2>Flow</h2><div class="graph">${graph || `<span class="sub">${['failed', 'cancelled'].includes(run.status) ? 'No steps: the run ended before the pipeline was loaded (see Agent below).' : 'Steps appear once an agent picks up the run …'}</span>`}</div></div>
+    <div class="split"><div class="steplist">${otherLog}${stepList || (otherLog ? '' : '<div class="sub">Steps appear once an agent picks up the run …</div>')}</div>
       <div class="widgets${widgets || artCard(run) ? '' : ' none'}"><h2>Results</h2>${widgets || '<div class="sub">The pipeline can show badges, metrics, links, tables and text here with <code>ctx.ui.*</code>.</div>'}${artCard(run)}</div></div>`;
   for (const el of document.querySelectorAll('.slog[data-s]')) { const v = scroll[el.dataset.s]; el.scrollTop = v == null ? el.scrollHeight : v; }
 }
 document.addEventListener('click', e => {   // a node in the flow graph opens its step block and scrolls to it
   const s = e.target.closest('.node[data-step]'); if (!s || !RUN.run || !location.hash.startsWith('#/runs/')) return;
-  RUN.open[s.dataset.step] = true; drawRun(RUN.run); document.getElementById('sb-' + s.dataset.step)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  RUN.open[s.dataset.step] = true; getSelection().removeAllRanges(); drawRun(RUN.run); document.getElementById('sb-' + s.dataset.step)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
+async function copyText(text) {   // the Clipboard API needs HTTPS or localhost; otherwise the old execCommand way
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+  const ta = Object.assign(document.createElement('textarea'), { value: text, readOnly: true });
+  ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0'; document.body.append(ta); ta.select();
+  try { if (!document.execCommand('copy')) throw new Error('copy refused'); } finally { ta.remove(); }
+}
+document.addEventListener('click', async e => {   // copy a step's whole log (also the lines not drawn), as plain text
+  const b = e.target.closest('[data-act="scopy"]'); if (!b || !RUN.run) return; e.stopPropagation();
+  const lines = RUN.events.filter(x => x.kind === 'log' && x.step === b.dataset.s).map(x => x.text);
+  try { await copyText(lines.join('\n') + '\n'); toast(`Log of ${b.dataset.s} copied (${lines.length} lines)`); }
+  catch (err) { toast(`Copy failed: ${err.message || err}`); }
+}, true);
+document.addEventListener('click', e => {   // a test widget opens the Tests card's case list
+  if (!e.target.closest('[data-act="tests"]') || !RUN.run) return;
+  RUN.allOpen = true; getSelection().removeAllRanges(); drawRun(RUN.run); document.getElementById('testcard')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+document.addEventListener('toggle', e => { if (e.target.id === 'allcases') RUN.allOpen = e.target.open; }, true);   // survives redraws
 document.addEventListener('click', e => {
   const h = e.target.closest('[data-act="stoggle"]'); if (!h || !RUN.run) return; e.stopPropagation();
   const x = RUN.run.steps.find(y => y.name === h.dataset.s); if (!x) return;
-  const was = h.closest('.sblock').classList.contains('open'); RUN.open[x.name] = !was; drawRun(RUN.run);
+  const was = h.closest('.sblock').classList.contains('open'); RUN.open[x.name] = !was; getSelection().removeAllRanges(); drawRun(RUN.run);
 }, true);
 
 async function loadTrend(run) {   // once per run view, and again when the run's test count changes
@@ -573,12 +607,19 @@ function testCard() {
   const pill = (n, label, c) => n ? `<span class="st" style="--c:${c}">${n} ${label}</span>` : '';
   const tr = RUN.trend || [], max = Math.max(1, ...tr.map(x => x.total));
   const trend = tr.length > 1 ? `<div class="trend" title="last ${tr.length} runs">${tr.map(x => `<a href="#/runs/${x.run}" title="#${x.number}: ${x.passed} passed, ${x.failed + x.errors} failed, ${x.skipped} skipped" class="${x.run === RUN.id ? 'cur' : ''}" style="height:${Math.max(8, 100 * x.total / max)}%"><i style="flex:${x.failed + x.errors};background:var(--err)"></i><i style="flex:${x.skipped};background:var(--dim)"></i><i style="flex:${x.passed};background:var(--ok)"></i></a>`).join('')}</div>` : '';
-  const cases = T.flatMap(t => t.cases.map(c => ({ ...c, step: t.step, label: t.label || t.step })));
+  const all = T.flatMap(t => t.cases.map(c => ({ ...c, step: t.step, label: t.label || t.step })));
+  const cases = all.filter(c => c.status !== 'passed');   // failed/error/skipped, as before (older runs store only these)
+  const byClass = {};
+  for (const c of all) (byClass[(T.length > 1 ? c.label + ' · ' : '') + (c.classname || '–')] ??= []).push(c);
+  const stored = all.length < sum('total') ? ` <span class="sub">(${all.length} of ${sum('total')} stored)</span>` : '';
+  const allBox = all.some(c => c.status === 'passed') ? `<details class="cases" id="allcases"${RUN.allOpen ? ' open' : ''}><summary><b>All ${all.length} cases</b>${stored}</summary>
+    <table class="runs tcases"><tbody>${Object.keys(byClass).sort().map(k => `<tr class="grp"><td colspan="3"><b class="mono">${esc(k)}</b> <span class="sub">${byClass[k].length} · ${dur(byClass[k].reduce((a, c) => a + (c.time || 0), 0))}</span></td></tr>`
+      + byClass[k].sort((x, y) => x.name.localeCompare(y.name)).map(c => `<tr><td><span class="st ${c.status === 'passed' ? 'success' : c.status === 'skipped' ? 'skipped' : 'failed'}">${esc(c.status)}</span></td><td>${esc(c.name)}${c.message ? ` <span class="sub">${esc(c.message)}</span>` : ''}</td><td class="sub mono">${(c.time || 0).toFixed(2)} s</td></tr>`).join('')).join('')}</tbody></table></details>` : '';
   const FL = RUN.flaky || [], isFlaky = c => FL.find(f => f.name === c.name && f.classname === c.classname && f.label === (c.label || ''));
   const flakyBox = FL.length ? `<details class="cases"><summary><span class="st" style="--c:var(--warn, #d9a400)">${FL.length} flaky</span> <span class="sub">passed and failed within the last ${(RUN.trend || []).length || 30} runs</span></summary><table class="runs"><tbody>${FL.map(f => `<tr class="click" data-go="#/runs/${f.last_failed_run}"><td><b>${esc(f.name)}</b> <span class="sub mono">${esc(f.classname)}</span></td><td>${f.fails}/${f.runs} failed</td><td>${f.flips} changes${f.same_commit ? ' · <b>same commit</b>' : ''}</td><td class="sub">${esc(f.message)}</td></tr>`).join('')}</tbody></table></details>` : '';
-  return `<div class="card" style="margin-bottom:16px"><h2>Tests</h2><div class="row" style="gap:8px;flex-wrap:wrap">
+  return `<div class="card" id="testcard" style="margin-bottom:16px"><h2>Tests</h2><div class="row" style="gap:8px;flex-wrap:wrap">
     <b>${sum('passed')}/${sum('total')} passed</b>${pill(sum('failed'), 'failed', 'var(--err)')}${pill(sum('errors'), 'errors', 'var(--err)')}${pill(sum('skipped'), 'skipped', 'var(--dim)')}<span class="sub">${dur(sum('time'))} · ${T.map(t => esc(t.label || t.step)).join(', ')}</span><span style="flex:1"></span>${trend}</div>
-    ${cases.length ? `<div class="cases">${cases.map(c => `<details${bad && c.status !== 'skipped' && cases.length < 6 ? ' open' : ''}><summary><span class="st ${c.status === 'skipped' ? 'skipped' : 'failed'}">${esc(c.status)}</span> <b>${esc(c.name)}</b>${isFlaky(c) ? ' <span class="st" style="--c:var(--warn, #d9a400)" title="passed and failed in recent runs">flaky</span>' : ''} <span class="sub mono">${esc(c.classname)}</span> <span class="sub">${esc(c.message)}</span></summary>${c.output ? `<pre class="mono">${esc(c.output)}</pre>` : ''}</details>`).join('')}</div>` : ''}${flakyBox}</div>`;
+    ${cases.length ? `<div class="cases">${cases.map(c => `<details${bad && c.status !== 'skipped' && cases.length < 6 ? ' open' : ''}><summary><span class="st ${c.status === 'skipped' ? 'skipped' : 'failed'}">${esc(c.status)}</span> <b>${esc(c.name)}</b>${isFlaky(c) ? ' <span class="st" style="--c:var(--warn, #d9a400)" title="passed and failed in recent runs">flaky</span>' : ''} <span class="sub mono">${esc(c.classname)}</span> <span class="sub">${esc(c.message)}</span></summary>${c.output ? `<pre class="mono">${esc(c.output)}</pre>` : ''}</details>`).join('')}</div>` : ''}${allBox}${flakyBox}</div>`;
 }
 function fsize(n) { return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB'; }
 function artCard(run) {
@@ -590,6 +631,11 @@ function md(t) { // deliberately small: escape, then **bold**, `code`, lines
   return esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>').split(/\n{2,}/).map(p => `<p>${p.replace(/\n/g, '<br>')}</p>`).join('');
 }
 function widget(w) {
+  const isTests = ['metric', 'progress'].includes(w.type) && (RUN.tests || []).some(t => t.step === w.step && w.label.startsWith(t.label || t.step));
+  if (isTests) return widgetBody(w).replace('<div class="w ', `<div title="show the test cases" data-act="tests" class="w click `);
+  return widgetBody(w);
+}
+function widgetBody(w) {
   const tone = esc(w.tone || 'info'), lb = `<div class="lb"><span>${esc(w.label)}</span><span>${esc(w.step)}</span></div>`;
   switch (w.type) {
     case 'badge': return `<div class="w ${tone}">${lb}<div class="val">${esc(w.value)}</div></div>`;

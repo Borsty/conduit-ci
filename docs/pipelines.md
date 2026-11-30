@@ -10,7 +10,7 @@ p = Pipeline("shop-api", image="maven:3.9-eclipse-temurin-21", caches={"m2": "/r
 
 @p.step()
 def build(ctx):
-    kit.maven(ctx, "verify")                       # runs mvn, publishes JUnit results as widgets
+    kit.maven(ctx, "verify")                       # runs mvn, JUnit results in the Tests card + widgets
 
 @p.step(needs=[build], image="host")
 def image(ctx):
@@ -75,6 +75,7 @@ Defaults are small templates, filled by the server when the run is created (UI, 
 |---|---|
 | `{next}` / `{last}` | number of the new / previous build |
 | `{date}` / `{datetime}` | `2026-11-29` / `20261129-1731` (UTC) |
+| `{year}` / `{yy}` / `{week}` | `2026` / `26` / ISO week with two digits, `01` … `53` (UTC); e.g. `1.{yy}{week}.{next}` → `1.2649.17` |
 | `{branch}` (or `{ref}`) | branch the run builds |
 | `{branch~REGEX}` | `true` if the whole branch name matches REGEX, else `false` (REGEX without braces), e.g. checkbox "publish" with default `{branch~main\|release/.*}` |
 | `{prev:NAME}` | value of parameter NAME in the latest build that had it |
@@ -98,7 +99,7 @@ the filter is refused with 400. The pipeline card shows the latest run per branc
 
 ## Steps
 
-`@p.step(name=None, *, needs=(), after=(), image=None, allow_failure=False, when=None, title="", description=None)`
+`@p.step(name=None, *, needs=(), after=(), image=None, allow_failure=False, when=None, title="", description=None, memory=None)`
 
 | Argument | Meaning |
 |---|---|
@@ -106,6 +107,7 @@ the filter is refused with 400. The pipeline card shows the latest run per branc
 | `after` | Ordering only: runs after these, even if they failed (cleanup, reports). |
 | `image` | Container image for this step; default is the pipeline's `image`. `"host"` runs on the agent itself. |
 | `allow_failure` | A failure is shown as such but does not fail the run. |
+| `memory` | MB, hard limit of the step's container (e.g. `memory=4096` for a Snyk scan of a large Maven project). Default: the agent's `CONDUIT_STEPS_MEMORY` (2048) with Nomad step containers, unlimited with plain Docker. With Nomad it is also the reservation: the container is placed on any node with that much free, so `memory=1024` asks for less than the default. Steps with the same image share a container only if their `memory` matches too. |
 | `title` | Shown instead of the name in the flow graph (the name stays the id for `needs`, tabs and logs). |
 | `description` | One line under the title; default: the first line of the docstring. |
 | `when` | Condition; skips the step when not met (steps that `need` it are skipped too). `callable(ctx) -> bool`, or on build parameters: `"publish"` (true: anything but empty/false/0/no/off), `"!publish"` (the opposite), or `{"env": "prod", "region": ["eu", "us"], "tag": re.compile(r"v\d+")}` (all must match: equal, one of a list, whole-value regex). Parameter conditions are shown on the step in the run graph. |
@@ -151,8 +153,10 @@ Cycles and unknown dependencies are reported before anything runs.
 | `ctx.server` | URL of the server the run reports to (`None` locally). |
 | `ctx.local` | `True` when the run does not report to a server. |
 | `ctx.workspace` | Path of the checkout on the agent. |
+| `ctx.number` / `ctx.branch` / `ctx.sha` | Build number on the server (`None` for local runs), branch the run builds, commit of the checkout. |
 | `ctx.service(...)` | Start a helper container, see below. |
-| `ctx.docker_build(tag, context=".", dockerfile=None, build_args=None)` | `docker build` on the agent; records an artifact. Returns the tag. |
+| `ctx.docker_build(tag, context=".", dockerfile=None, build_args=None, tags=(), env=None)` | `docker build` on the agent; records an artifact. `tags`: more tags of the same image; `env`: for the docker CLI (e.g. from `kit.ecr_login`). Returns the tag. |
+| `ctx.docker_push(*tags, env=None)` | `docker push` of each tag on the agent. |
 | `ctx.artifact(name, type="image", digest=None)` | Record a build artifact for the Deployments page. |
 | `ctx.upload(*globs, required=True)` | Keep workspace files with the run (e.g. `"dist/*.tar.gz"`), stored under their relative path and downloadable in the run view. No match fails the step unless `required=False`. Returns the names. |
 | `ctx.download(name, run=None, dest=None)` | Fetch an artifact of this run (or of run `run`) into the workspace; returns the path. |
@@ -244,8 +248,9 @@ Who may approve, and whether `auto` is honoured, is set per workspace (`approver
 
 ## Deployments and Nomad
 
-`kit.nomad_deploy(ctx, jobfile, vars=None, cluster="default", addr_secret="NOMAD_ADDR", token_secret="NOMAD_TOKEN")`
-runs `nomad job plan` and `nomad job run` in a container and records the deployment. The **Deployments** page shows
+`kit.nomad_deploy(ctx, jobfile, vars=None, cluster="default", addr_secret="NOMAD_ADDR", token_secret="NOMAD_TOKEN", image_ref=None)`
+runs `nomad job plan` and `nomad job run` in a container and records the deployment (image: `image_ref`, else
+`vars["image"]`; use `image_ref` when the job file has no `image` variable). The **Deployments** page shows
 built images, deployments, and per cluster the live job status, rollout and allocations. The live data comes from an
 agent started with `--nomad` (the server itself does not talk to Nomad); the cluster's address and token are read
 from the secrets named on the cluster. Which Nomad ACL policy the token needs: [Deployment](deployment.md#nomad-with-acls).
@@ -254,9 +259,11 @@ from the secrets named on the cluster. Which Nomad ACL policy the token needs: [
 
 | Function | |
 |---|---|
-| `kit.maven(ctx, goals="verify", args="")`, `kit.gradle(ctx, tasks="build")` | Build with caches; JUnit results as widgets |
-| `kit.junit(ctx, pattern)` | Parse JUnit XML into badge + table |
-| `kit.snyk(ctx, mode, threshold="high")` | Snyk `test` / `code` / `container` / `iac`, secret `SNYK_TOKEN`; fails at `threshold` |
+| `kit.maven(ctx, goals="verify", args="")`, `kit.gradle(ctx, tasks="build")` | Build with caches; JUnit results in the Tests card (every case) and as widgets |
+| `kit.junit(ctx, pattern, label)` | JUnit XML into the Tests card (via `ctx.test_report`, never fails the step) plus a pass-rate widget; clicking the widget opens the list of all cases |
+| `kit.snyk(ctx, mode, threshold="high", report_only=False)` | Snyk `test` / `code` / `container` / `iac`, secret `SNYK_TOKEN`; fails at `threshold`. `report_only=True`: findings never fail the step; a scan that could not run (token, network, no project) marks it yellow (`allowed_failure`), the run goes on |
+| `kit.ecr_login(ctx, registry, auth=None)` | `docker login` to ECR; `auth` from `kit.cloud_auth` (`"aws-keys"` or `"aws"` with `image=kit.AWS_CLI_IMAGE`). Returns `{"DOCKER_CONFIG": …}` for `docker_build`/`docker_push` |
+| `kit.fill_placeholders(ctx, src, secret, pattern=kit.placeholders.JENKINS)` | Fills `{{PROPERTY_X}}` in `src` from a properties secret into `.conduit-secrets/…` (missing keys fail the step); returns that path, e.g. for `kit.nomad_deploy` |
 | `kit.apidog(ctx, suite=…/scenario=…/folder=…/case=…/collection=…, environment=…, base_url=…, env_vars=…)` | Apidog CLI run: token secret `APIDOG_ACCESS_TOKEN`, project/branch, target host and variables (also from secrets), JUnit report and live panel; see [API tests with Apidog](apidog.md) |
 | `kit.nomad_deploy(...)` | See above |
 | `kit.terraform(ctx, dir, auth=…, apply_auth=…)` | init → plan → summary → approval → apply of the saved plan, outputs; see [Cloud access & Terraform](cloud-auth.md) |

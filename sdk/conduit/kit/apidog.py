@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shlex
 
 from ..pipeline import StepFailed
@@ -21,8 +22,8 @@ def apidog(ctx, scenario: str | None = None, folder: str | None = None, environm
            base_url: str | None = None, base_url_var: str = "baseUrl", global_vars: dict | None = None,
            secret_vars: dict | None = None, variables: str | None = None, iterations: int | None = None,
            iteration_data: str | None = None, on_error: str | None = None, timeout: int | None = None,
-           insecure: bool = False, ca_cert: str | None = None, upload_report: bool = False, html: bool = False,
-           version: str = "2") -> dict:
+           insecure: bool = False, ca_cert: str | None = None, upload_report: bool | str = False, html: bool = False,
+           version: str = "2", api_base_url: str | None = None, carry_runtime_variables: bool = False) -> dict:
     """Apidog API tests with the Apidog CLI (``apidog run``), result as JUnit widgets. Full guide: docs/apidog.md.
 
     What to run, exactly one of:
@@ -31,10 +32,14 @@ def apidog(ctx, scenario: str | None = None, folder: str | None = None, environm
       ``branch`` (sprint branch name) | ``collection``: an exported ``*.apidog-cli.json`` in the repo (no token).
     Where: ``environment`` (Apidog environment ID) and/or ``base_url`` (sets the variable ``base_url_var``,
       default ``baseUrl``; the requests or the environment must use ``{{baseUrl}}``).
+    Account region: ``api_base_url``, e.g. ``"https://api.eu.apidog.com"`` for EU accounts (a token of an EU account
+      is rejected by the default host).
     Variables: ``env_vars`` (--env-var), ``global_vars`` (--global-var), ``secret_vars`` {"apiKey": "SECRET_NAME"}
       (environment variables from Conduit secrets, never in the command line), ``variables`` (a JSON file).
     Run: ``iterations``, ``iteration_data`` (CSV/JSON file or test data ID), ``on_error`` (ignore|continue|end),
-      ``timeout`` (ms per request), ``insecure``, ``ca_cert`` (PEM file), ``upload_report`` (overview to Apidog cloud),
+      ``timeout`` (ms per request), ``insecure``, ``ca_cert`` (PEM file), ``upload_report`` (``True``: overview to the
+      Apidog cloud, or the CLI's value, e.g. ``"detail"``; the report URL becomes a link in the run view),
+      ``carry_runtime_variables`` (variables set by one scenario reach the next in a suite/folder run),
       ``html`` (HTML report kept as run artifact), ``extra`` (more CLI options), ``version`` (apidog-cli npm version).
     ``fake=True`` (or ``"auto"`` without the token secret): own HTTP checks from ``cases`` instead (fake_apidog.py)."""
     env_vars = dict(env_vars or {})
@@ -85,10 +90,23 @@ def apidog(ctx, scenario: str | None = None, folder: str | None = None, environm
     if ca_cert:
         parts.append(f"--ssl-extra-ca-certs {q(ca_cert)}")
     if upload_report:
-        parts.append("--upload-report")
+        parts.append("--upload-report" + ("" if upload_report is True else f" {q(str(upload_report))}"))
+    if carry_runtime_variables:
+        parts.append("--carry-runtime-variables")
+    if api_base_url:
+        parts.append(f"--api-base-url {q(api_base_url)}")
     parts += [f"-r cli,junit{',html' if html else ''}", f"--out-dir {q(out)}", extra]
-    rc = ctx.sh(" ".join(p for p in parts if p), env=env, check=False, image=image)
+    log = f"{out}/apidog-run.log"   # the cloud report URL is only printed, so the output is kept for it
+    rc = ctx.sh(f"set -o pipefail; mkdir -p {q(out)}; " + " ".join(p for p in parts if p) + f" 2>&1 | tee {q(log)}",
+                env=env, check=False, image=image)
     res = junit(ctx, f"{out}/**/*.xml", "Apidog")
+    try:
+        with open(os.path.join(ctx.workspace, log), encoding="utf-8", errors="replace") as f:
+            url = re.search(r"https://\S*api-test/test-report/\d+", f.read())
+        if url:
+            ctx.ui.link("Apidog report", url.group(0))
+    except OSError:
+        pass
     if html:
         ctx.upload(f"{out}/**/*.html", required=False)
     if rc and check:

@@ -105,7 +105,9 @@ def api_tests(ctx):
 | `insecure=True` | `-k` | Skip TLS verification. Avoid it; prefer `ca_cert`. |
 | `ca_cert="certs/ca.pem"` | `--ssl-extra-ca-certs` | Extra trusted CA, e.g. a company CA. Use `ctx.secret_file(...)` for a CA from a secret. |
 | `html=True` | `-r …,html` | Also an HTML report, kept as a run artifact |
-| `upload_report=True` | `--upload-report` | Overview of the result in the Apidog app as well |
+| `upload_report=True` / `"detail"` | `--upload-report [value]` | Result in the Apidog app as well; its URL becomes a link in the run view |
+| `carry_runtime_variables=True` | `--carry-runtime-variables` | Variables a scenario sets reach the next scenario of a suite/folder run |
+| `api_base_url="https://api.eu.apidog.com"` | `--api-base-url` | Apidog API of the account's region; EU accounts need it |
 | `out="reports/apidog"` | `--out-dir` | Report directory |
 | `check=False` | | Don't fail the step; read the result from the returned counts |
 | `version="2.2.12"` | `apidog-cli@…` | Pin the CLI version (default `2`, the latest 2.x) |

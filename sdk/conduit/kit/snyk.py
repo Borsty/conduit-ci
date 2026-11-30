@@ -5,7 +5,7 @@ import json
 import os
 import shlex
 
-from ..pipeline import StepFailed
+from ..pipeline import StepFailed, StepUnstable
 from .fake import use_fake
 from .images import SNYK_IMAGE
 
@@ -15,13 +15,16 @@ _SEV = ["critical", "high", "medium", "low"]
 
 def snyk(ctx, mode: str = "test", target: str = "", threshold: str = "high", image: str | None = None,
          token_secret: str = "SNYK_TOKEN", org: str | None = None, args: str = "", out: str = "reports/snyk",
-         monitor: bool = False, check: bool = True, fake: bool | str = False) -> dict:
+         monitor: bool = False, check: bool = True, fake: bool | str = False, report_only: bool = False) -> dict:
     """Snyk scan with the results shown as widgets. Token from the secret ``SNYK_TOKEN`` (Snyk → Account → Auth Token or a service account).
 
     ``mode``: ``test`` (dependencies, image matching the build: SNYK_MAVEN_IMAGE/…), ``code`` (SAST),
     ``container`` (``target`` = image, e.g. from ``ctx.docker_build``), ``iac`` (Terraform, Kubernetes, CloudFormation; Nomad HCL is not supported).
     ``threshold``: the step fails from this severity up (critical/high/medium/low), ``check=False`` only reports.
     ``monitor=True``: also runs ``snyk monitor`` (snapshot in the Snyk UI, test/container only).
+    ``report_only=True``: the step never fails because of Snyk, neither findings nor a CLI error (missing token, no
+    supported project, network). Findings only show as widgets (step green); a scan that could not run marks the step
+    ``allowed_failure`` (yellow, StepUnstable), the run goes on. Jenkins' ``failOnIssues: false, failOnError: false``.
     CLI exit codes: 0 clean, 1 findings, 2 error, 3 no supported project.
     ``fake=True`` (or ``"auto"`` and no ``SNYK_TOKEN``): no scan, but a sample report with made-up
     findings (clearly marked FAKE), so the evaluation and widgets can be demonstrated without a Snyk account."""
@@ -37,11 +40,23 @@ def snyk(ctx, mode: str = "test", target: str = "", threshold: str = "high", ima
         _fake_snyk_report(ctx, mode, os.path.join(ctx.workspace, report))
         return _snyk_eval(ctx, mode, report, sarif, threshold, check, " (FAKE)")
     image = image or SNYK_IMAGE
-    env = {"SNYK_TOKEN": ctx.secret(token_secret)}
+    if report_only:
+        check = False
+        try:
+            env = {"SNYK_TOKEN": ctx.secret(token_secret)}
+        except StepFailed as e:
+            ctx.ui.badge(f"Snyk {mode}", "not run: no token", tone="warn")
+            raise StepUnstable(f"Snyk {mode} not run: {e}") from None
+    else:
+        env = {"SNYK_TOKEN": ctx.secret(token_secret)}
     cmd = {"test": "snyk test", "code": "snyk code test", "container": "snyk container test", "iac": "snyk iac test"}[mode]
     parts = [f"mkdir -p {shlex.quote(out)} &&", cmd, shlex.quote(target) if target else "",
              f"--{'sarif' if sarif else 'json'}-file-output={shlex.quote(report)}", f"--org={shlex.quote(org)}" if org else "", args]
     rc = ctx.sh(" ".join(p for p in parts if p), env=env, check=False, image=image)
+    if rc >= 2 and report_only:
+        why = "no supported project" if rc == 3 else "error, see log"
+        ctx.ui.badge(f"Snyk {mode}", f"not run: exit code {rc}, {why}", tone="warn")
+        raise StepUnstable(f"Snyk {mode} not run: exit code {rc} ({why})")
     if rc >= 2:
         raise StepFailed(f"Snyk {mode}: Exit-Code {rc} ({'no supported project' if rc == 3 else 'error, see log'})")
     counts = _snyk_eval(ctx, mode, report, sarif, threshold, False)

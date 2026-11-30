@@ -9,13 +9,15 @@ mechanics (containers, network, JUnit parsing).
 from .apidog import apidog
 from .build import gradle, junit, maven
 from .cloud import PROVIDERS as CLOUD_PROVIDERS, cloud_auth
-from .images import (GRADLE_IMAGE, MAVEN_IMAGE, NODE_IMAGE, NOMAD_IMAGE, PYTHON_IMAGE, SNYK_GRADLE_IMAGE, SNYK_IMAGE,
+from .images import (AWS_CLI_IMAGE, GRADLE_IMAGE, MAVEN_IMAGE, NODE_IMAGE, NOMAD_IMAGE, PYTHON_IMAGE, SNYK_GRADLE_IMAGE, SNYK_IMAGE,
                      SNYK_MAVEN_IMAGE, SNYK_NODE_IMAGE, TERRAFORM_IMAGE)
 from .nomad import nomad_deploy
+from .placeholders import fill_placeholders, properties
+from .registry import ecr_login
 from .release import PATHS, gate, not_manual, route
 from .snyk import snyk
 from .terraform import terraform
 
-__all__ = ["apidog", "cloud_auth", "CLOUD_PROVIDERS", "terraform", "TERRAFORM_IMAGE", "gradle", "junit", "maven", "nomad_deploy", "snyk", "route", "gate", "not_manual", "PATHS",
+__all__ = ["apidog", "cloud_auth", "CLOUD_PROVIDERS", "terraform", "TERRAFORM_IMAGE", "gradle", "junit", "maven", "nomad_deploy", "snyk", "ecr_login", "fill_placeholders", "properties", "AWS_CLI_IMAGE", "route", "gate", "not_manual", "PATHS",
            "GRADLE_IMAGE", "MAVEN_IMAGE", "NODE_IMAGE", "NOMAD_IMAGE", "PYTHON_IMAGE", "SNYK_GRADLE_IMAGE", "SNYK_IMAGE",
            "SNYK_MAVEN_IMAGE", "SNYK_NODE_IMAGE"]

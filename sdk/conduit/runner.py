@@ -25,7 +25,7 @@ from pathlib import Path
 
 from . import nomad_steps, testreport
 from .client import Client
-from .pipeline import Pipeline, StepFailed
+from .pipeline import Pipeline, StepFailed, StepUnstable
 
 TONES = {"ok", "warn", "err", "info"}
 
@@ -220,6 +220,9 @@ class Context:
         self.local = run.server_run is None
         self.server = run.client.server if run.client else None   # URL of the server this run reports to
         self.params = dict(run.params)   # parameters of the run (e.g. from ctx.trigger of a release pipeline)
+        self.number = run.number          # build number on the server (None locally)
+        self.branch = run.branch          # branch the run builds (None on a detached checkout)
+        self.sha = run.git.get("sha")     # commit of the checkout
         self.promotion = run.promotion   # provenance when this run was started by Promote (else None)
 
     def log(self, text):
@@ -351,7 +354,7 @@ class Context:
             proc_env = {**os.environ, **full_env, "CONDUIT_WORKSPACE": self.workspace}
             cwd = self.workspace
         else:
-            cid = self.run.container(image)
+            cid = self.run.container(image, self.step_obj.memory)
             argv = ["docker", "exec", "-w", "/workspace", "-e", "CONDUIT_WORKSPACE=/workspace"]
             for k in full_env:
                 argv += ["-e", k]   # value via docker's environment, not in argv (ps)
@@ -378,22 +381,38 @@ class Context:
             self.run.procs.discard(p)
 
     # ---------- Docker helpers (run on the agent/machine, not in the step container) ----------
-    def docker_build(self, tag: str, context: str = ".", dockerfile: str | None = None, build_args: dict | None = None) -> str:
-        """Builds an image from the workspace (e.g. the Spring Boot module), to start it as a service afterwards."""
+    def docker_build(self, tag: str, context: str = ".", dockerfile: str | None = None, build_args: dict | None = None,
+                     tags: list[str] | tuple = (), env: dict | None = None) -> str:
+        """Builds an image from the workspace (e.g. the Spring Boot module), to start it as a service afterwards.
+        ``tags``: further tags of the same image (e.g. the branch); ``env``: for the docker CLI, e.g. the
+        ``DOCKER_CONFIG`` of ``kit.ecr_login`` when the base image is in a private registry."""
         if self.run.no_docker:
             raise StepFailed("docker_build needs Docker (run without --no-docker)")
         argv = ["docker", "build", "-t", tag, "--label", "conduit.build=" + self.run.tag]   # not conduit.run: containers inherit image labels, deployed ones must not look like step containers
+        for t in tags:
+            argv += ["-t", t]
         if dockerfile:
             argv += ["-f", os.path.join(self.workspace, dockerfile)]
         for k, v in (build_args or {}).items():
             argv += ["--build-arg", f"{k}={v}"]
         argv.append(os.path.join(self.workspace, context))
         self.reporter.emit("log", step=self.step, text="$ " + " ".join(argv), cmd=True)
-        if self._stream(argv):
+        if self._stream(argv, {**os.environ, **(env or {})}):
             raise StepFailed(f"docker build {tag} failed")
         r = subprocess.run(["docker", "image", "inspect", "-f", "{{.Id}}", tag], capture_output=True, text=True)
         self.artifact(tag, digest=r.stdout.strip() if r.returncode == 0 else None)
         return tag
+
+    def docker_push(self, *tags: str, env: dict | None = None) -> list[str]:
+        """``docker push`` of each tag on the agent; ``env`` e.g. the ``DOCKER_CONFIG`` of ``kit.ecr_login``.
+        Returns the tags. Records nothing: ``docker_build`` already recorded the artifact."""
+        if self.run.no_docker:
+            raise StepFailed("docker_push needs Docker (run without --no-docker)")
+        for t in tags:
+            self.reporter.emit("log", step=self.step, text=f"$ docker push {t}", cmd=True)
+            if self._stream(["docker", "push", t], {**os.environ, **(env or {})}):
+                raise StepFailed(f"docker push {t} failed")
+        return list(tags)
 
     def artifact(self, name: str, type: str = "image", digest: str | None = None):
         """Reports a build result (image, file …) for the "Deployments" page. docker_build does this itself."""
@@ -430,7 +449,7 @@ class Context:
         self.log(f"{'✗' if bad else '✓'} tests{' ' + label if label else ''}: {r['passed']} passed, {r['failed']} failed, "
                  f"{r['errors']} errors, {r['skipped']} skipped ({r['files']} file(s), {r['time']:.1f}s)")
         for c in r["cases"]:
-            if c["status"] != "skipped":
+            if c["status"] in ("failed", "error"):
                 self.log(f"  ✗ {c['classname'] + '.' if c['classname'] else ''}{c['name']}: {c['message']}")
         self.reporter.emit("tests", step=self.step, label=label[:64], **r)
         if upload:
@@ -499,7 +518,8 @@ class Secrets:
                 if "HTTP 404" not in str(e):
                     raise
         if v is None:
-            raise StepFailed(f"Secret {name!r} not found (neither CONDUIT_SECRET_{name.upper()} nor the server)")
+            raise StepFailed(f"Secret {name!r} not found: create it in Conduit under Secrets (the job's workspace or "
+                             f"global); a local run takes CONDUIT_SECRET_{name.upper()}")
         self.cache[name] = v
         return v
 
@@ -508,8 +528,11 @@ class Run:
     def __init__(self, pipeline: Pipeline, workspace: str, client: Client | None = None, server_run: str | None = None,
                  only: list[str] | None = None, no_docker=False, quiet=False, meta: dict | None = None,
                  params: dict | None = None, attempt: int | None = None, skip: list[str] | None = None,
-                 rerun_number: int | None = None, vars: dict | None = None, promotion: dict | None = None):
+                 rerun_number: int | None = None, vars: dict | None = None, number: int | None = None,
+                 ref: str | None = None, promotion: dict | None = None):
         self.pipeline, self.workspace = pipeline, os.path.abspath(workspace)
+        self.git = git_meta(self.workspace)
+        self.number, self.branch = number, ref or self.git.get("branch")
         self.client, self.no_docker, self.only = client, no_docker, only
         self.vars, self.containers, self.services = dict(vars or {}), {}, {}
         self.skip, self.rerun_number = set(skip or ()), rerun_number   # re-run: steps that passed in run #rerun_number
@@ -518,8 +541,8 @@ class Run:
         self.procs: set = set()   # host processes of running steps (own process group, paused with SIGSTOP)
         self.server_run = server_run
         if client and not server_run:
-            self.server_run = client.post("/api/runs", {"pipeline": pipeline.name, "steps": pipeline.describe(),
-                                                        "meta": meta or {}})["id"]
+            made = client.post("/api/runs", {"pipeline": pipeline.name, "steps": pipeline.describe(), "meta": meta or {}})
+            self.server_run, self.number = made["id"], self.number or made.get("number")
         self.reporter = Reporter(client, self.server_run, quiet, attempt)
         self.reporter.on_offline, self.reporter.on_online = self.pause, self.resume
         self.secrets = Secrets(client, self.server_run)
@@ -541,33 +564,38 @@ class Run:
             self._net = self.tag
         return self._net
 
-    def container(self, image):
-        with self.lock:   # parallel steps with the same image share one container
-            return self._container(image)
+    def container(self, image, memory=None):
+        with self.lock:   # parallel steps with the same image (and memory limit) share one container
+            return self._container(image, memory)
 
-    def _container(self, image):
-        if image not in self.containers:
-            self.reporter.emit("log", step="docker", text=f"starting {image}" + (" (Nomad)" if nomad_steps.enabled() else ""))
+    def _container(self, image, memory=None):
+        key = (image, memory)
+        if key not in self.containers:
+            self.reporter.emit("log", step="docker", text=f"starting {image}" + (f", {memory} MB" if memory else "")
+                               + (" (Nomad)" if nomad_steps.enabled() else ""))
             if nomad_steps.enabled():
                 mounts = [{"type": "bind", "source": self.workspace, "target": "/workspace"}]
                 mounts += [{"type": "volume", "source": f"conduit-cache-{n}", "target": p} for n, p in self.pipeline.caches.items()]
                 try:
-                    self.containers[image] = nomad_steps.start(self, self._nomad_id(), image, entrypoint=["sh"],
-                                                               args=["-c", "sleep infinity"], mounts=mounts)
+                    cid = nomad_steps.start(self, self._nomad_id(), image, entrypoint=["sh"],
+                                            args=["-c", "sleep infinity"], mounts=mounts, memory=memory)
                 except RuntimeError as e:
                     raise StepFailed(str(e))
-                self.nomad_env[self.containers[image]] = nomad_steps.nomad_env(self.containers[image])
-                return self.containers[image]
+                self.containers[key] = cid
+                self.nomad_env[cid] = nomad_steps.nomad_env(cid)
+                return cid
             argv = ["docker", "run", "-d", "--rm", "--label", "conduit.run=" + self.tag, "--network", self.network(),
                     "-v", f"{self.workspace}:/workspace"]
+            if memory:   # swap = memory: a real limit, not one that pages to disk
+                argv += ["--memory", f"{memory}m", "--memory-swap", f"{memory}m"]
             for name, path in self.pipeline.caches.items():
                 argv += ["-v", f"conduit-cache-{name}:{path}"]
             argv += ["--entrypoint", "sh", image, "-c", "sleep infinity"]
             out = subprocess.run(argv, capture_output=True, text=True)
             if out.returncode:
                 raise StepFailed(f"docker run {image}: {out.stderr.strip()}")
-            self.containers[image] = out.stdout.strip()
-        return self.containers[image]
+            self.containers[key] = out.stdout.strip()
+        return self.containers[key]
 
     def start_service(self, ctx, name, image, env, port, wait_http, wait_log, timeout, args):
         if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,40}", name):
@@ -695,7 +723,7 @@ class Run:
             res = "success"
         except Exception as e:
             ctx.log(f"✗ {type(e).__name__}: {e}" if not isinstance(e, StepFailed) else f"✗ {e}")
-            res = "allowed_failure" if s.allow_failure else "failed"
+            res = "allowed_failure" if s.allow_failure or isinstance(e, StepUnstable) else "failed"
             if self.reporter.cancel.is_set():   # killed by an abort, not a real failure
                 res = "cancelled"
         extra = {"vars": self._vars()} if res == "success" and self.vars else {}

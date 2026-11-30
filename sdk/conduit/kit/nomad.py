@@ -10,11 +10,14 @@ from .images import NOMAD_IMAGE
 
 def nomad_deploy(ctx, jobfile: str, vars: dict | None = None, addr_secret: str = "NOMAD_ADDR",
                  token_secret: str | None = "NOMAD_TOKEN", image: str = NOMAD_IMAGE, plan_only: bool = False,
-                 cluster: str = "default", job: str | None = None, namespace: str | None = None):
+                 cluster: str = "default", job: str | None = None, namespace: str | None = None,
+                 image_ref: str | None = None):
     """``nomad job plan`` + ``nomad job run`` with ``-var``. Address and token come from secrets.
 
     ``cluster``: name for the "Deployments" page (separate secrets per cluster, e.g. ``addr_secret="NOMAD_ADDR_PROD"``).
-    ``job``: Nomad job ID, default: from ``job "…"`` in the file. The deployed image is ``vars["image"]`` if set."""
+    ``job``: Nomad job ID, default: from ``job "…"`` in the file. The deployed image (Deployments page) is
+    ``image_ref``, else ``vars["image"]``: use ``image_ref`` when the job file has no ``image`` variable
+    (``image`` is the image of the nomad CLI)."""
     env = {"NOMAD_ADDR": ctx.secret(addr_secret)}
     if token_secret:   # None: cluster without ACLs (Nomad would reject any non-UUID token)
         env["NOMAD_TOKEN"] = ctx.secret(token_secret)
@@ -31,7 +34,7 @@ def nomad_deploy(ctx, jobfile: str, vars: dict | None = None, addr_secret: str =
         ctx.ui.badge("Nomad", "plan only", tone="info")
         return
     # report before the run: `nomad job run` waits for the rollout to finish, the "Deployments" page should show it live
-    ctx.deployed(job_id or os.path.basename(jobfile).split(".")[0], cluster=cluster, image=(vars or {}).get("image"),
+    ctx.deployed(job_id or os.path.basename(jobfile).split(".")[0], cluster=cluster, image=image_ref or (vars or {}).get("image"),
                  namespace=namespace or "default", addr_secret=addr_secret, token_secret=token_secret or "")
     ctx.sh(f"nomad job run {var_args} {job}", env=env, image=image)
     ctx.ui.badge("Nomad", os.path.basename(jobfile) + " deployed", tone="ok")

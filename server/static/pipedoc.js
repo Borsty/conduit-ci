@@ -13,7 +13,7 @@ const REF = [
         ['image', 'Own image for this step'], ['allow_failure', 'A failure does not fail the run'], ['when', 'Callable(ctx) → bool, a parameter name ("publish") or {"env": "prod"}'],
         ['title / description', 'Shown in the run view']] },
     { s: 'p.param(name, type="text", default="", label="", help="", choices=None, required=False, min=None, max=None)', d: 'Build parameter, shown in the Build form after a run or a scan.',
-      p: [['type', 'text, textarea, choice, number, bool'], ['default', 'May use placeholders: {next}, {date}, {branch}, {inc:NAME|R-1}, {prev:NAME}, {branch~REGEX}'],
+      p: [['type', 'text, textarea, choice, number, bool'], ['default', 'May use placeholders: {next}, {date}, {yy}, {week}, {branch}, {inc:NAME|R-1}, {prev:NAME}, {branch~REGEX}'],
         ['choices', 'List for choice'], ['required', 'Run refused when empty'], ['min / max', 'Bounds for number']], a: 'pipelines.md#build-parameters' }]],
   ['ctx', 'pipelines.md#the-context-ctx', [
     { s: 'ctx.sh(cmd, env=None, check=True, image=None)', d: 'Shell command in the step container, workspace at /workspace. Returns the exit code.',

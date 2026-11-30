@@ -56,8 +56,9 @@ def _env_template(job_id):
 
 
 def start(run, job_id: str, image: str, *, args=None, entrypoint=None, mounts=(), aliases=(), env=None,
-          kind="step") -> str:
-    """Submits the job, waits until its container runs and returns the Docker container ID."""
+          kind="step", memory=None) -> str:
+    """Submits the job, waits until its container runs and returns the Docker container ID. ``memory`` (MB): the
+    container's limit and what Nomad reserves for it, default CONDUIT_STEPS_MEMORY."""
     if env:
         _api("PUT", f"/v1/var/nomad/jobs/{job_id}", {"Namespace": NAMESPACE, "Path": f"nomad/jobs/{job_id}",
                                                      "Items": {k: str(v) for k, v in env.items()}})
@@ -70,7 +71,7 @@ def start(run, job_id: str, image: str, *, args=None, entrypoint=None, mounts=()
     if args:
         config["args"] = [str(a) for a in args]
     task = {"Name": kind, "Driver": "docker", "Config": config, "KillTimeout": 5_000_000_000,
-            "Resources": {"CPU": CPU, "MemoryMB": MEMORY}, "Templates": [_env_template(job_id)] if env else []}
+            "Resources": {"CPU": CPU, "MemoryMB": memory or MEMORY}, "Templates": [_env_template(job_id)] if env else []}
     job = {"ID": job_id, "Name": job_id, "Type": "batch", "Namespace": NAMESPACE, "Datacenters": ["*"],
            "Meta": {"conduit_run": run.server_run or "", "conduit_pipeline": run.pipeline.name,
                     "conduit_host": HOST, "conduit_kind": kind, "conduit_image": image},
