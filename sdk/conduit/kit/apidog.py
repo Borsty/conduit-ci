@@ -61,7 +61,7 @@ def apidog(ctx, scenario: str | None = None, folder: str | None = None, environm
         parts.append(q(collection))
     else:
         parts.append('--access-token "$APIDOG_ACCESS_TOKEN"')
-        env["APIDOG_ACCESS_TOKEN"] = ctx.secret(token_secret)
+        env["APIDOG_ACCESS_TOKEN"] = ctx.secret(token_secret).strip()   # a pasted token often ends in a newline
         k, v = next(iter(picked.items()))
         parts.append(f"{TARGETS[k]} {q(str(v))}")
         if project:

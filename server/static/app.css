@@ -394,3 +394,5 @@ td.nw { white-space: nowrap; }
 .scanbar .sub { margin: 0; }
 .btn.scan { background: color-mix(in srgb, var(--acc, #7c83ff) 18%, transparent); border-color: color-mix(in srgb, var(--acc, #7c83ff) 55%, transparent); color: var(--acc, #7c83ff); font-weight: 600; }
 .btn.scan:hover { background: color-mix(in srgb, var(--acc, #7c83ff) 30%, transparent); }
+table.acts.plan td.mono { max-width: none; width: auto; white-space: normal; overflow-wrap: anywhere; }
+table.acts.plan td.mono:last-child { width: 60%; }

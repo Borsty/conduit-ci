@@ -1072,7 +1072,20 @@ function parseActivity(lines) {   // lines: [{text, cmd}] of one step
       else if ((m = /^Status\s+=\s+(\S+)/.exec(t))) nm.status = nm.phase === 'done' ? nm.status : m[1];
       else if (/^Job registration successful/.test(t) && !nm.status) nm.submitted = true;   // -detach: no deployment to follow
       else if ((m = /^Evaluation status changed: "(\w+)" -> "(\w+)"/.exec(t))) nm.eval = m[2];
-      else if ((m = /^([+\-~]\/?[+\-]?)\s*(Job|Task Group|Task): "([^"]+)"(.*)$/.exec(t)) && nm.changes.length < 20) nm.changes.push({ op: m[1], what: m[2], name: m[3], rest: m[4].trim() });
+      else if (nm.mode === 'plan' && !nm.planEnd && (m = /^([+\-~]\/?[+\-]?)\s*(Job|Task Group|Task): "([^"]+)"(.*)$/.exec(t))) {
+        nm.changes.push({ op: m[1], what: m[2], name: m[3], rest: m[4].trim().replace(/^\((.*)\)$/, '$1') });
+        nm.ctx = m[2] === 'Job' ? [] : [m[3]]; nm.blocks = [];   // a task's fields are shown under the task's name
+      }
+      else if (nm.mode === 'plan' && /^Scheduler dry-run/.test(t)) nm.planEnd = true;
+      else if (nm.blocks && !nm.planEnd && (m = /^(?:(\+\/-|[+\-~])\s+)?([A-Z][\w ]*?) \{$/.exec(t.trim()))) {
+        nm.blocks.push(m[2]);   // "+/- Config {", "+ Service {", "Resources {"
+        if (m[1] === '+' || m[1] === '-') nmField(nm, m[1], m[2] + ' block', '', '');
+      }
+      else if (nm.blocks && !nm.planEnd && t.trim() === '}') nm.blocks.pop();
+      else if (nm.blocks && !nm.planEnd && (m = /^(\+\/-|[+\-~])\s+([^:{}]+?): (.*)$/.exec(t.trim()))) {
+        const v = /^(".*"|\S+) => (".*"|\S+)$/.exec(m[3]), uq = x => x.replace(/^"(.*)"$/, '$1');
+        nmField(nm, m[1], m[2], v ? uq(v[1]) : m[1] === '-' ? uq(m[3]) : '', v ? uq(v[2]) : m[1] === '-' ? '' : uq(m[3]));
+      }
       else if (/^Task Group\s+/.test(t)) nm.cols = /Auto Revert/.test(t);
       else if (nm.cols !== undefined && (m = RX.nmdTg.exec(text))) { const g = { desired: +m[3], placed: +m[4], healthy: +m[5], unhealthy: +m[6] }; if (nm.groups[m[1]]?.healthy !== g.healthy) mark(nm); nm.groups[m[1]] = g; }
       else if (/^Error /.test(t)) nm.err = t;
@@ -1138,12 +1151,31 @@ function actPanel(step, a, running) {
   }
   const G = Object.entries(a.groups), tone = a.status === 'successful' || a.submitted ? 'ok' : ['failed', 'cancelled'].includes(a.status) || a.err ? 'err' : 'run';
   const want = G.reduce((s, [, g]) => s + g.desired, 0), ok = G.reduce((s, [, g]) => s + g.healthy, 0);
-  return `<div class="act"><div class="row"><b>◆ Nomad ${a.mode}</b><span class="sub">${step ? esc(step) : ''}</span><span style="flex:1"></span><span>${a.mode === 'plan' ? `${a.changes.length} change${a.changes.length === 1 ? '' : 's'}` : a.status ? esc(a.status) : running ? esc(a.phase) : a.submitted ? 'submitted' : 'stopped'}</span></div>
+  return `<div class="act"><div class="row"><b>◆ Nomad ${a.mode}</b><span class="sub">${step ? esc(step) : ''}</span><span style="flex:1"></span><span>${a.mode === 'plan' ? nPlan(a) : a.status ? esc(a.status) : running ? esc(a.phase) : a.submitted ? 'submitted' : 'stopped'}</span></div>
     ${a.mode === 'run' ? bar(nomadFrac(a, want, ok, running), tone + (running && !a.status ? ' live' : '')) : ''}
     ${a.mode === 'run' && running && a.phase !== 'done' ? `<div class="sub">${esc(a.phase)} for ${ago2(a.since)} · ${ago2(a.t0)} total</div>` : ''}
-    ${a.changes.length ? `<div class="mono sub">${a.changes.map(c => `${esc(c.op)} ${esc(c.what)} "${esc(c.name)}" ${esc(c.rest)}`).join('<br>')}</div>` : ''}
+    ${a.changes.length ? planChanges(a) : ''}
     ${G.length ? `<table class="acts"><tr class="sub"><td>Group</td><td>desired</td><td>placed</td><td>healthy</td><td>unhealthy</td></tr>${G.map(([n, g]) => `<tr><td>${esc(n)}</td><td>${g.desired}</td><td>${g.placed}</td><td>${g.healthy}</td><td>${g.unhealthy || ''}</td></tr>`).join('')}</table>` : a.allocs ? `<div class="sub">${a.allocs} allocation(s) created</div>` : ''}
     ${a.warns ? a.warns.map(w => `<div class="sub" style="color:var(--warn,#c90)">⚠ ${esc(w)}</div>`).join('') : ''}${a.err ? `<div class="bad">${esc(a.err)}</div>` : ''}</div>`;
+}
+function nPlan(a) { const n = (a.fields?.length || 0) + (a.more || 0) || a.changes.length; return `${n} change${n === 1 ? '' : 's'}`; }
+function planChanges(a) {   // the changed fields; the Job/Group/Task lines only as one line of notes ("1 canary", "forces create/destroy update")
+  const notes = a.changes.filter(c => c.rest).map(c => `${c.what} ${c.name}: ${c.rest}`).join(' · ');
+  const opc = { '+': 'ok', '-': 'err', '+/-': 'warn', '~': 'warn' };
+  if (!a.fields?.length) return `<div class="mono sub">${a.changes.map(c => `${esc(c.op)} ${esc(c.what)} "${esc(c.name)}"`).join('<br>')}</div>${notes ? `<div class="sub">${esc(notes)}</div>` : ''}`;
+  return `<table class="acts plan">${a.fields.map(f => `<tr><td style="color:var(--${opc[f.op] || 'dim'})">${esc(f.op)}</td><td class="mono"><span class="sub">${f.path ? esc(f.path) + ' › ' : ''}</span>${esc(f.field)}</td>`
+    + `<td class="mono">${f.from && f.to ? `<s class="sub" title="${esc(f.from)}">${esc(shortFrom(f.from, f.to))}</s> → <b>${esc(f.to)}</b>` : f.op === '-' ? `<s class="sub">${esc(f.from)}</s>` : esc(f.to)}</td></tr>`).join('')}</table>`
+    + `${a.more ? `<div class="sub">… ${a.more} more</div>` : ''}${notes ? `<div class="sub">${esc(notes)}</div>` : ''}`;
+}
+function nmField(nm, op, field, from, to) {   // one changed field of a nomad plan, under its task and block
+  const F = nm.fields ??= [];
+  if (F.length < 40) F.push({ op, path: [...nm.ctx, ...nm.blocks.filter(b => b + ' block' !== field)].join(' › '), field, from, to });
+  else nm.more = (nm.more || 0) + 1;
+}
+function shortFrom(from, to) {   // the old value without the prefix it shares with the new one ("…:1.2649.2785")
+  let i = 0; while (i < from.length && from[i] === to[i]) i++;
+  const cut = Math.max(from.lastIndexOf('/', i - 1), from.lastIndexOf(':', i - 1));   // an image keeps its ":tag"
+  return i > 12 && cut > 0 ? '…' + from.slice(cut) : from;
 }
 function nomadFrac(a, want, ok, running) {   // milestones: start .05, evaluating .2, deploying .4, healthy share of the rest
   if (a.status === 'successful' || (a.submitted && !running)) return 1;

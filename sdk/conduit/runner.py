@@ -362,7 +362,7 @@ class Context:
             proc_env = {**os.environ, **full_env, "CONDUIT_WORKSPACE": self.workspace}
             cwd = self.workspace
         else:
-            cid = self.run.container(image, self.step_obj.memory)
+            cid = self.run.container(image, self.step_obj.memory, step=self.step)
             argv = ["docker", "exec", "-w", "/workspace", "-e", "CONDUIT_WORKSPACE=/workspace"]
             for k in full_env:
                 argv += ["-e", k]   # value via docker's environment, not in argv (ps)
@@ -555,6 +555,7 @@ class Run:
         self.number, self.branch = number, ref or self.git.get("branch")
         self.client, self.no_docker, self.only = client, no_docker, only
         self.vars, self.containers, self.services = dict(vars or {}), {}, {}
+        self.container_users, self.container_jobs = {}, {}   # (image, memory) -> steps that used it; cid -> Nomad job
         self.skip, self.rerun_number = set(skip or ()), rerun_number   # re-run: steps that passed in run #rerun_number
         self.nomad_env: dict[str, list[str]] = {}   # container -> NOMAD_* variables Nomad injected
         self.procs: set = set()   # host processes of running steps (own process group, paused with SIGSTOP)
@@ -583,9 +584,32 @@ class Run:
             self._net = self.tag
         return self._net
 
-    def container(self, image, memory=None):
+    def container(self, image, memory=None, step=None):
         with self.lock:   # parallel steps with the same image (and memory limit) share one container
+            self.container_users.setdefault((image, memory), set()).add(step)
             return self._container(image, memory)
+
+    def release(self, waiting):
+        """Stops the containers no step in ``waiting`` (pending or running) can still use, so a run reserves only
+        what its current steps need (on Nomad, a finished Maven container would otherwise block the node until the
+        run ends). Kept: a waiting step's own image, and anything a running step has used (ctx.sh(image=...)).
+        A later step that runs another image via ctx.sh(image=...) just starts that container again."""
+        names = {s.name for s in waiting}
+        with self.lock:
+            keep = {(s.image or self.pipeline.image or "host", s.memory) for s in waiting}
+            for key, cid in list(self.containers.items()):
+                if key in keep or self.container_users.get(key, set()) & names:
+                    continue
+                del self.containers[key]
+                self.container_users.pop(key, None)
+                self.reporter.emit("log", step="docker", text=f"stopping {key[0]}: no later step needs it")
+                job = self.container_jobs.pop(cid, None)
+                if job:
+                    self.nomad_env.pop(cid, None)
+                    nomad_steps.stop(job)
+                    self.nomad_jobs.remove(job)
+                else:
+                    subprocess.run(["docker", "rm", "-f", cid], capture_output=True)
 
     def _container(self, image, memory=None):
         key = (image, memory)
@@ -595,12 +619,13 @@ class Run:
             if nomad_steps.enabled():
                 mounts = [{"type": "bind", "source": self.workspace, "target": "/workspace"}]
                 mounts += [{"type": "volume", "source": f"conduit-cache-{n}", "target": p} for n, p in self.pipeline.caches.items()]
+                job = self._nomad_id()
                 try:
-                    cid = nomad_steps.start(self, self._nomad_id(), image, entrypoint=["sh"],
+                    cid = nomad_steps.start(self, job, image, entrypoint=["sh"],
                                             args=["-c", "sleep infinity"], mounts=mounts, memory=memory)
                 except RuntimeError as e:
                     raise StepFailed(str(e))
-                self.containers[key] = cid
+                self.containers[key], self.container_jobs[cid] = cid, job
                 self.nomad_env[cid] = nomad_steps.nomad_env(cid)
                 return cid
             argv = ["docker", "run", "-d", "--rm", "--label", "conduit.run=" + self.tag, "--network", self.network(),
@@ -784,6 +809,7 @@ class Run:
             self._restore()
         pool = ThreadPoolExecutor(max_workers=self.pipeline.parallel, thread_name_prefix="step")
         pending, running = list(steps), {}
+        by_name = {s.name: s for s in steps}
         try:
             while pending or running:
                 progressed = True
@@ -824,6 +850,8 @@ class Run:
                     state[running.pop(f)] = res = f.result()
                     if res == "failed":
                         status = "failed"
+                if done:
+                    self.release(pending + [by_name[n] for n in running.values()])
         except KeyboardInterrupt:
             status = "cancelled"
         finally:
