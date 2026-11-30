@@ -383,5 +383,8 @@ td.nw { white-space: nowrap; }
 .scanbar .sub { margin: 0; }
 .btn.scan { background: color-mix(in srgb, var(--acc, #7c83ff) 18%, transparent); border-color: color-mix(in srgb, var(--acc, #7c83ff) 55%, transparent); color: var(--acc, #7c83ff); font-weight: 600; }
 .btn.scan:hover { background: color-mix(in srgb, var(--acc, #7c83ff) 30%, transparent); }
+table.acts.plan { width: auto; max-width: 100%; }   /* columns hug their content: the value sits right after its field */
+table.acts.plan td { padding-right: 14px; }
 table.acts.plan td.mono { max-width: none; width: auto; white-space: normal; overflow-wrap: anywhere; }
-table.acts.plan td.mono:last-child { width: 60%; }
+table.acts.plan td:nth-child(2) { white-space: nowrap; }   /* task › block › field on one line */
+table.acts.plan s { text-decoration-color: color-mix(in srgb, var(--err) 70%, transparent); }

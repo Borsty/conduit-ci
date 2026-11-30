@@ -1158,10 +1158,10 @@ function actPanel(step, a, running) {
 function nPlan(a) { const n = (a.fields?.length || 0) + (a.more || 0) || a.changes.length; return `${n} change${n === 1 ? '' : 's'}`; }
 function planChanges(a) {   // the changed fields; the Job/Group/Task lines only as one line of notes ("1 canary", "forces create/destroy update")
   const notes = a.changes.filter(c => c.rest).map(c => `${c.what} ${c.name}: ${c.rest}`).join(' · ');
-  const opc = { '+': 'ok', '-': 'err', '+/-': 'warn', '~': 'warn' };
+  const opc = { '+': 'ok', '-': 'err', '+/-': 'warn', '~': 'warn' }, uq = v => v.replace(/^"(.*)"$/, '$1');   // values without the plan's quotes
   if (!a.fields?.length) return `<div class="mono sub">${a.changes.map(c => `${esc(c.op)} ${esc(c.what)} "${esc(c.name)}"`).join('<br>')}</div>${notes ? `<div class="sub">${esc(notes)}</div>` : ''}`;
   return `<table class="acts plan">${a.fields.map(f => `<tr><td style="color:var(--${opc[f.op] || 'dim'})">${esc(f.op)}</td><td class="mono"><span class="sub">${f.path ? esc(f.path) + ' › ' : ''}</span>${esc(f.field)}</td>`
-    + `<td class="mono">${f.from && f.to ? `<s class="sub" title="${esc(f.from)}">${esc(shortFrom(f.from, f.to))}</s> → <b>${esc(f.to)}</b>` : f.op === '-' ? `<s class="sub">${esc(f.from)}</s>` : esc(f.to)}</td></tr>`).join('')}</table>`
+    + `<td class="mono">${f.from && f.to ? `<s class="sub" title="${esc(uq(f.from))}">${esc(shortFrom(uq(f.from), uq(f.to)))}</s> → <b>${esc(uq(f.to))}</b>` : f.op === '-' ? `<s class="sub">${esc(uq(f.from))}</s>` : esc(uq(f.to))}</td></tr>`).join('')}</table>`
     + `${a.more ? `<div class="sub">… ${a.more} more</div>` : ''}${notes ? `<div class="sub">${esc(notes)}</div>` : ''}`;
 }
 function nmField(nm, op, field, from, to) {   // one changed field of a nomad plan, under its task and block
