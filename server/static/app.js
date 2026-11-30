@@ -100,6 +100,7 @@ document.addEventListener('click', async e => {
     if (act === 'deluser' && confirm(`Delete user ${id}? Their sessions end immediately.`)) { await api(`/users/${encodeURIComponent(id)}`, { method: 'DELETE' }); toast('deleted'); route(); }
     if (act === 'logout') { await api('/logout', { method: 'POST' }); me = null; renderLogin(); }
     if (act === 'scan') { const r = await api(`/jobs/${id}/scan`, { method: 'POST', body: {} }); a.closest('.scrim')?.remove(); toast('Scan queued: an agent reads the pipeline file'); location.hash = `#/runs/${r.id}`; return; }
+    if (act === 'trigger' && a.dataset.from && RUN.run?.id === a.dataset.from && Object.keys(RUN.run.meta.params || {}).length) return buildForm(id, RUN.run.meta.ref || '', RUN.run.meta.params, RUN.run.number);
     if (act === 'trigger' && a.dataset.ref) return buildForm(id, a.dataset.ref);
     if (act === 'trigger') { const j = pipeData?.jobs.find(x => x.id === id); if (j ? j.params?.length || j.pipe_params?.length || j.branches : (await api(`/jobs/${id}/params`)).params.length) return buildForm(id); const r = await api(`/jobs/${id}/trigger`, { method: 'POST' }); location.hash = `#/runs/${r.id}`; }
     if (act === 'findings') return findingsPanel(id, a.dataset.step);
@@ -354,9 +355,10 @@ function paramDefs(d) {
   return Object.keys(by).sort((a, b) => a - b).map(i => by[i]).filter(p => p.name?.trim())
     .map(p => ({ ...p, name: p.name.trim(), required: !!p.required, choices: p.choices || '' }));
 }
-async function buildForm(id, ref) {
+async function buildForm(id, ref, from, fromNumber) {   // from: params of an earlier run (its ▶ Build) instead of the defaults
   const j = pipeData?.jobs.find(x => x.id === id); ref = ref || j?.ref || '';
   const { params, next } = await api(`/jobs/${id}/params?ref=${encodeURIComponent(ref)}`);
+  if (from) for (const p of params) if (p.name in from && (p.type !== 'choice' || p.choices.includes(String(from[p.name])))) p.value = String(from[p.name]);
   const field = p => {
     const n = `v_${esc(p.name)}`, req = p.required ? ' required' : '', v = esc(p.value);
     if (p.type === 'bool') return `<input type="hidden" name="${n}" value="false"><label class="check"><input type="checkbox" name="${n}" value="true"${p.value === 'true' ? ' checked' : ''}> ${esc(p.label || p.name)} <span class="sub mono">${esc(p.name)}</span></label>${p.help ? `<p class="sub">${esc(p.help)}</p>` : ''}`;
@@ -365,7 +367,7 @@ async function buildForm(id, ref) {
       : `<input name="${n}"${/secret$/i.test(p.name) ? ' list="dl-psec" placeholder="pick a secret …"' : ''}${p.type === 'number' ? ` type="number" step="any"${p.min != null ? ` min="${p.min}"` : ''}${p.max != null ? ` max="${p.max}"` : ''}` : ''} value="${v}"${req}>`;
     return `<label>${esc(p.label || p.name)}${p.required ? ' *' : ''} <span class="sub mono">${esc(p.name)}</span></label>${inp}${p.help ? `<p class="sub">${esc(p.help)}</p>` : ''}`;
   };
-  drawer(`<h1>Build ${esc(j?.name || '')} #${next}</h1><div class="scanbar"><span class="sub">Values reach the pipeline as <code>ctx.params</code>.<br>Parameters missing or outdated?</span><button class="btn sm scan" type="button" data-act="scan" data-id="${id}">↻ Scan pipeline file</button></div>
+  drawer(`<h1>Build ${esc(j?.name || '')} #${next}</h1>${from ? `<p class="sub">Parameters of #${esc(fromNumber)}</p>` : ''}<div class="scanbar"><span class="sub">Values reach the pipeline as <code>ctx.params</code>.<br>Parameters missing or outdated?</span><button class="btn sm scan" type="button" data-act="scan" data-id="${id}">↻ Scan pipeline file</button></div>
     ${j?.branches ? `<label>Branch <span class="sub">(defaults below follow it)</span></label><input name="ref" id="bref" list="dl-br" value="${esc(ref)}" required><datalist id="dl-br">${(j.known_branches || []).map(b => `<option value="${esc(b)}">`).join('')}</datalist>` : ''}${params.map(field).join('')}<datalist id="dl-psec"></datalist>`, async d => {
     const body = Object.fromEntries(Object.entries(d).filter(([k]) => k.startsWith('v_')).map(([k, v]) => [k.slice(2), v]));
     const r = await api(`/jobs/${id}/trigger`, { method: 'POST', body: { params: body, ...(d.ref ? { ref: d.ref } : {}) } }); location.hash = `#/runs/${r.id}`;
@@ -556,7 +558,7 @@ function drawRun(run) {
     <div class="row" style="margin-top:8px"><h1>${esc(theme.title || run.pipeline)} <span class="sub">#${run.number}</span></h1>${st(rst(run))}<span class="sp" style="flex:1"></span>
     ${run.status === 'queued' ? `<button class="btn sm danger" data-act="cancel" data-id="${run.id}">Cancel</button>` : ['starting', 'running'].includes(run.status) ? (run.cancel_req ? '<span class="sub">aborting…</span>' : `<button class="btn sm danger" data-act="cancel" data-id="${run.id}">■ Abort</button>`) : ''}
     ${run.job && ['failed', 'cancelled'].includes(run.status) && (run.steps || []).some(s => s.status === 'success') ? `<button class="btn sm" data-act="rerun" data-id="${run.id}" title="New run of the same commit that skips the steps that passed">↻ From failed step</button>` : ''}
-    ${run.job ? `<button class="btn sm pri" data-act="trigger" data-id="${run.job}">▶ Build</button>` : ''}</div>
+    ${run.job ? `<button class="btn sm pri" data-act="trigger" data-id="${run.job}" data-from="${run.id}"${Object.keys(m.params || {}).length ? ' title="Build again with the parameters of this run"' : ''}>▶ Build</button>` : ''}</div>
     <div class="meta" style="margin-top:8px"><span>⏱ ${runtime}${eta != null ? ` · ETA ~${dur(eta)}` : ''}</span>${RUN.times?.total && !['running', 'starting'].includes(run.status) ? `<span class="sub" title="median of the last ${RUN.times.runs} successful runs">usually ${dur(RUN.times.total)}</span>` : ''}<span>${esc(run.source)}${run.agent ? ' · ' + esc(run.agent) : ''}</span>${m.host ? `<span>🖥 ${esc(m.host)}</span>` : ''}${m.branch ? `<span>⎇ ${esc(m.branch)}</span>` : ''}${m.commit ? `<span class="mono">${esc(m.commit)} ${esc(m.message || '')}</span>` : ''}<span>by ${esc(m.by || '?')}</span><span>${ago(run.created)}</span>${m.route ? `<span>Route: <b>${esc(ROUTE[m.route] || m.route)}</b></span>` : ''}${m.parent ? `<span>↖ <a href="#/runs/${esc(m.parent)}">Release-Run</a></span>` : ''}${m.rerun_of ? `<span>↻ <a href="#/runs/${esc(m.rerun_of)}">re-run of #${esc(m.rerun_number)}</a></span>` : ''}${m.params && Object.keys(m.params).length ? `<span class="mono">${esc(Object.entries(m.params).map(([k, v]) => k + '=' + v).join(' '))}</span>` : ''}</div></div>
     ${(RUN.appr || []).filter(a => a.status === 'approved' && String(a.by || '').startsWith('auto:')).map(a => `<div class="sub" style="margin:6px 0">✓ ${esc(a.step)} auto-approved (${esc(a.by.slice(5).trim())})</div>`).join('')}
     ${(RUN.appr || []).filter(a => a.status === 'pending').map(a => `<div class="card approval"><b>⏸ ${esc(a.step)}</b> awaits approval: ${esc(a.message)}${a.approvers?.length ? ` <span class="sub">(approvers: ${esc(a.approvers.join(', '))})</span>` : ''} <span class="sp" style="flex:1"></span><button class="btn sm pri" data-act="approve" data-id="${run.id}" data-step="${esc(a.step)}">✓ Approve</button> <button class="btn sm danger" data-act="reject" data-id="${run.id}" data-step="${esc(a.step)}">Reject</button></div>`).join('')}
