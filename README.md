@@ -87,12 +87,17 @@ without the key, stored secrets cannot be decrypted.
 
 ## Architecture
 
-```
- browser ──▶ ┌────────────┐ ◀── SSE + claim (poll) ───── ┌─────────┐ ── docker run ──▶ step containers
-             │   server   │ ─── job, secrets ──────────▶ │  agent  │                   service containers
- laptop  ──▶ │ UI · API   │ ◀── events, logs, status ─── │ (SDK)   │ ── HTTP ──▶ Nomad (live status)
- (--report)  │ SQLite     │                              └─────────┘
-             └────────────┘
+```mermaid
+flowchart LR
+    browser[Browser] --> server
+    laptop["Laptop<br/>(conduit run --report)"] --> server
+    server["<b>Server</b><br/>UI · API · SQLite"]
+    agent["<b>Agent</b><br/>(SDK)"]
+    agent -- "claim job (poll / SSE)" --> server
+    server -- "job, secrets" --> agent
+    agent -- "events, logs, status" --> server
+    agent -- "docker run" --> containers["Step and service containers"]
+    agent -- "HTTP" --> nomad["Nomad (live status)"]
 ```
 
 The server never builds anything and needs no Docker socket. Agents (the SDK in `agent` mode) pull queued runs,
