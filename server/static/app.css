@@ -308,7 +308,7 @@ td.nw { white-space: nowrap; }
 .brs { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 8px 0; }
 .brs a { color: var(--ink); text-decoration: none; font-size: 12px; display: inline-flex; align-items: center; gap: 5px; font-family: ui-monospace, monospace; }
 .brs i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
-.combo { display: flex; flex-direction: column; max-height: 220px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; margin: 2px 0 6px; background: var(--panel2); }
+.combo { position: absolute; z-index: 50; box-shadow: 0 8px 24px rgba(0,0,0,.4); display: flex; flex-direction: column; max-height: 220px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; margin: 0; background: var(--panel2); }
 .combo button { all: unset; cursor: pointer; padding: 10px 10px; font-size: 14px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .combo button:hover, .combo button:focus { background: var(--hover, rgba(127,127,127,.15)); }
 @media (max-width: 700px) { th.wide, td.wide { display: none; } }
@@ -365,3 +365,7 @@ td.nw { white-space: nowrap; }
 .logbtn { display: inline-flex; align-items: center; gap: 5px; background: none; border: 0; color: var(--dim); cursor: pointer; font-size: 12px; padding: 3px 4px; border-radius: 6px; }
 .logbtn:hover, .logbtn.on { color: var(--ink); background: #151922; }
 .sblock .shead .logbtn { margin: -3px -6px -3px 0; padding: 4px 6px; }
+.scanbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 12px; margin: 4px 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel2); }
+.scanbar .sub { margin: 0; }
+.btn.scan { background: color-mix(in srgb, var(--acc, #7c83ff) 18%, transparent); border-color: color-mix(in srgb, var(--acc, #7c83ff) 55%, transparent); color: var(--acc, #7c83ff); font-weight: 600; }
+.btn.scan:hover { background: color-mix(in srgb, var(--acc, #7c83ff) 30%, transparent); }

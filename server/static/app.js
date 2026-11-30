@@ -261,7 +261,7 @@ function drawPipelines() {
     const { n, job, rs } = i, last = rs[0];
     const spark = rs.slice(0, 20).reverse().map(r => `<i style="--c:${COL[r.status] || 'var(--dim)'};height:${30 + Math.min(70, ((r.finished || 0) - (r.started || 0)) * 8)}%"></i>`).join('');
     return `<div class="card pipe" data-go="${last ? `#/runs/${last.id}` : '#/'}">
-      <div class="top"><span class="name">${esc(n)}</span>${star(favs, 'pipeline', n)}<button class="btn sm ghost mon${flags.includes(n) ? ' on' : ''}" data-act="monflag" data-id="${esc(n)}" data-on="${flags.includes(n) ? 0 : 1}" title="${flags.includes(n) ? 'Shown on the build monitor (click to hide)' : 'Show on the build monitor'}" aria-label="Build monitor">📺</button>${last ? st(last.status) : '<span class="st pending">never</span>'}</div>
+      <div class="top"><span class="name">${esc(n)}</span>${star(favs, 'pipeline', n)}${last ? st(last.status) : '<span class="st pending">never</span>'}</div>
       <div class="spark">${spark || '<span class="sub">no runs yet</span>'}</div>
       ${i.tags.length || (i.folder && view.group !== 'folder') ? `<div class="tags">${i.folder && view.group !== 'folder' ? `<span class="fold">📁 ${esc(i.folder)}</span>` : ''}${i.tags.map(t => tagChip(t, t === view.tag)).join('')}</div>` : ''}
       ${job?.branch_runs?.length ? `<div class="brs">${job.branch_runs.slice(0, 12).map(r => `<a href="#/runs/${r.id}" title="${esc(ST[r.status] || r.status)} · #${r.number}"><i style="--c:${COL[r.status] || 'var(--dim)'}"></i>${esc(r.meta.ref || '?')}</a>`).join('')}</div>` : ''}
@@ -315,7 +315,7 @@ function jobForm(j = {}) {
     <datalist id="dl-secrets"></datalist><p class="sub">SSH key → use a <code>git@host:owner/repo.git</code> URL; the host key is accepted on first contact. Token → https URL; "watch branch" uses it too (SSH repositories need a webhook instead).</p>
     <input type="hidden" name="poll" value="0"><label class="check"><input type="checkbox" name="poll" value="1"${j.poll ? ' checked' : ''}> Watch branch: run automatically on a new commit (http(s) repositories only)</label>
     <label>Build parameters (<code>ctx.params</code>)</label><p class="sub">Defaults may use placeholders: <code>{next}</code> new build number, <code>{last}</code>, <code>{date}</code>, <code>{datetime}</code>, <code>{ref}</code>, <code>{prev:NAME}</code> last value, <code>{inc:NAME|R-1}</code> last value + 1. Example: <code>R-{next}</code>.</p>
-    ${j.id ? `<p class="sub">From the pipeline file (<code>p.param(...)</code>): ${j.pipe_params?.length ? j.pipe_params.map(p => `<code>${esc(p.name)}</code>`).join(' ') : 'none yet'}. Updated by every run; a parameter below with the same name wins. <button class="btn sm ghost" type="button" data-act="scan" data-id="${j.id}">↻ Scan pipeline file</button></p>` : ''}
+    ${j.id ? `<p class="sub">From the pipeline file (<code>p.param(...)</code>): ${j.pipe_params?.length ? j.pipe_params.map(p => `<code>${esc(p.name)}</code>`).join(' ') : 'none yet'}. Updated by every run; a parameter below with the same name wins. <button class="btn sm scan" type="button" data-act="scan" data-id="${j.id}">↻ Scan pipeline file</button></p>` : ''}
     <div id="prows">${(j.params || []).map(paramRow).join('')}</div><button class="btn sm ghost" type="button" data-pact="add">+ Parameter</button>`;
 }
 let PSEQ = 0;
@@ -353,7 +353,7 @@ async function buildForm(id, ref) {
       : `<input name="${n}"${p.type === 'number' ? ` type="number" step="any"${p.min != null ? ` min="${p.min}"` : ''}${p.max != null ? ` max="${p.max}"` : ''}` : ''} value="${v}"${req}>`;
     return `<label>${esc(p.label || p.name)}${p.required ? ' *' : ''} <span class="sub mono">${esc(p.name)}</span></label>${inp}${p.help ? `<p class="sub">${esc(p.help)}</p>` : ''}`;
   };
-  drawer(`<h1>Build ${esc(j?.name || '')} #${next}</h1><p class="sub">Values are available in the pipeline as <code>ctx.params</code>. Parameters missing? <button class="btn sm ghost" type="button" data-act="scan" data-id="${id}">↻ Scan pipeline file</button></p>
+  drawer(`<h1>Build ${esc(j?.name || '')} #${next}</h1><div class="scanbar"><span class="sub">Values reach the pipeline as <code>ctx.params</code>.<br>Parameters missing or outdated?</span><button class="btn sm scan" type="button" data-act="scan" data-id="${id}">↻ Scan pipeline file</button></div>
     ${j?.branches ? `<label>Branch <span class="sub">(defaults below follow it)</span></label><input name="ref" id="bref" list="dl-br" value="${esc(ref)}" required><datalist id="dl-br">${(j.known_branches || []).map(b => `<option value="${esc(b)}">`).join('')}</datalist>` : ''}${params.map(field).join('')}`, async d => {
     const body = Object.fromEntries(Object.entries(d).filter(([k]) => k.startsWith('v_')).map(([k, v]) => [k.slice(2), v]));
     const r = await api(`/jobs/${id}/trigger`, { method: 'POST', body: { params: body, ...(d.ref ? { ref: d.ref } : {}) } }); location.hash = `#/runs/${r.id}`;
@@ -374,10 +374,11 @@ function editJob(id) {
     <label>Repository</label><input name="repo" required value="${esc(j.repo)}">
     <label>Branch</label><input name="ref" value="${esc(j.ref)}">
     <label>Pipeline file</label><input name="file" value="${esc(j.file)}">${jobForm(j)}
+    <input type="hidden" name="monitor" value="0"><label class="check"><input type="checkbox" name="monitor" value="1"${pipeData.flags?.includes(j.name) ? ' checked' : ''}> Show on the build monitor</label>
     ${ROLE === 'admin' ? `<label>GitHub webhook</label><div class="acts" style="justify-content:flex-start">${j.hook ? '<span class="sub">active</span>' : '<span class="sub">off</span>'}
       <button class="btn sm" type="button" data-act="hook" data-id="${id}" data-on="${j.hook ? 1 : 0}">${j.hook ? 'Rotate secret' : 'Create webhook'}</button>
       ${j.hook ? `<button class="btn sm ghost danger" type="button" data-act="delhook" data-id="${id}">Remove</button>` : ''}</div>` : ''}
-    <label>Danger zone</label><div class="acts" style="justify-content:flex-start"><button class="btn sm ghost danger" type="button" data-act="deljob" data-id="${id}">Delete job</button></div>`, async d => { d.params = paramDefs(d); await api(`/jobs/${id}`, { method: 'PATCH', body: d }); toast('Saved'); route(); });
+    <label>Danger zone</label><div class="acts" style="justify-content:flex-start"><button class="btn sm ghost danger" type="button" data-act="deljob" data-id="${id}">Delete job</button></div>`, async d => { d.params = paramDefs(d); const mon = d.monitor === '1'; delete d.monitor; await api(`/jobs/${id}`, { method: 'PATCH', body: d }); if (mon !== !!pipeData.flags?.includes(j.name)) await api('/monitor/flags', { method: 'PUT', body: { pipeline: j.name, on: mon } }); toast('Saved'); route(); });
 }
 function hookShow(id, r) {
   const url = location.href.split('#')[0].replace(/[^/]*$/, '') + r.url.replace(/^\//, '');
@@ -638,7 +639,7 @@ async function viewAgents() {
   const origin = location.href.split('#')[0].replace(/\/$/, '');
   document.getElementById('main').innerHTML = `<div class="head"><h1>Agents & Tokens</h1><span class="sp"></span><button class="btn pri" data-act="newtoken">+ Token</button></div>
     <div class="grid two">
-    <div class="card" style="grid-column:1/-1;display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:260px"><h2 style="margin:0 0 4px">Build monitor</h2><span class="sub">Full-screen view of the marked pipelines (📺 on the card). For screens without a login: a link with a read key that opens only the monitor.</span></div>
+    <div class="card" style="grid-column:1/-1;display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:260px"><h2 style="margin:0 0 4px">Build monitor</h2><span class="sub">Full-screen view of the marked pipelines (checkbox in the job's edit view). For screens without a login: a link with a read key that opens only the monitor.</span></div>
       <a class="btn" href="monitor.html" target="_blank" rel="noopener">Open ↗</a><button class="btn pri" data-act="monkey">Create monitor link</button><button class="btn ghost danger" data-act="delmonkey">Revoke</button></div><div class="card" style="padding:4px 8px">${rows.length ? `<table><thead><tr><th>Token</th><th>Secrets</th><th>May start</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.name)}</b></td><td class="mono">${esc(r.secrets === '*' ? 'all' : r.secrets === '-' ? 'none' : r.secrets)}</td><td class="mono">${esc(r.trigger === '*' ? 'all' : r.trigger === '-' ? 'none' : r.trigger)}</td><td>${ago(r.created)}</td><td>${ago(r.last_used)}</td><td style="text-align:right"><button class="btn sm ghost danger" data-act="deltoken" data-id="${esc(r.name)}">Revoke</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">No tokens.</div>'}</div>
     <div class="card"><h2>Connect a machine</h2><p class="sub">A token works for local runs (report + secrets) and for agents that pick up jobs.</p>
 <pre class="code"><span class="sx-c"># once</span>
@@ -1012,6 +1013,7 @@ setInterval(() => { if (RUN.run && ['running', 'starting'].includes(RUN.run.stat
     const hits = all.filter(v => v.toLowerCase().includes(q) && v !== inp.value).slice(0, 50);
     if (!hits.length) return close();
     if (!box || box.previousElementSibling !== inp) { close(); box = document.createElement('div'); box.className = 'combo'; inp.after(box); }
+    box.style.cssText = `top:${inp.offsetTop + inp.offsetHeight + 2}px;left:${inp.offsetLeft}px;width:${inp.offsetWidth}px`;
     box.innerHTML = hits.map(v => `<button type="button" data-v="${esc(v)}">${esc(v)}</button>`).join('');
   };
   document.addEventListener('focusin', e => {
@@ -1027,4 +1029,5 @@ setInterval(() => { if (RUN.run && ['running', 'starting'].includes(RUN.run.stat
     if (box && !e.target.closest('.combo') && e.target !== box.previousElementSibling) close();
   });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && box) close(); });
+  document.addEventListener('scroll', e => { if (box && !box.contains(e.target)) close(); }, true);   // it floats: don't leave it behind
 })();
