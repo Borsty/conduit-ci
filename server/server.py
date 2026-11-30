@@ -16,7 +16,7 @@ import re
 import sys
 from http.server import ThreadingHTTPServer
 
-from conduit_server import accounts, config, idp, metrics, poller, retention, runs, store, vault
+from conduit_server import accounts, config, idp, metrics, ondemand, poller, retention, runs, store, vault
 from conduit_server.settings import AGENT_TIMEOUT, BASE, DATA, PORT, ROLES
 import conduit_server.api  # noqa: F401  (registers the routes)
 from conduit_server.web import Handler
@@ -30,6 +30,7 @@ def serve():
     runs.start_reaper(AGENT_TIMEOUT)
     metrics.start()
     retention.start()
+    ondemand.start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     srv.daemon_threads = True
     print(f"conduit server on :{PORT}{BASE}/ (data: {DATA})", flush=True)

@@ -115,6 +115,15 @@ def claim_next(agent: str, labels=()) -> dict | None:
             **({"promotion": m["promoted_from"]} if m.get("promoted_from") else {})}
 
 
+def queue_counts() -> dict:
+    """{queued, starting, running, ready}: what provisioners (and the server's own on-demand dispatch) go by."""
+    counts = dict.fromkeys(("queued", "starting", "running"), 0)
+    for r in rows("SELECT status, COUNT(*) AS n FROM runs WHERE status IN ('queued','starting','running') GROUP BY status"):
+        counts[r["status"]] = r["n"]
+    counts["ready"] = ready_count()   # queued runs within the concurrency limits
+    return counts
+
+
 def ready_count() -> int:
     """Queued runs the limits would hand out now (what a provisioner should start agents for)."""
     busy = {r["job"]: r["n"] for r in rows(f"SELECT job, COUNT(*) n FROM runs WHERE status IN {ACTIVE} GROUP BY job")}

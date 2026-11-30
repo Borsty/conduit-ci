@@ -132,6 +132,23 @@ one), so webhook URLs stay encrypted.
 | `secret` | `CONDUIT_NOTIFY_SECRET` | `NOTIFY_URL` | Name of the Conduit secret holding the URL. Not set = no notifications. |
 | `format` | `CONDUIT_NOTIFY_FORMAT` | `json` | `json` (POST `{event, title, text, url, run, pipeline, number, status, commit}`), `slack` (incoming webhook; Mattermost and Rocket.Chat too) or `ntfy` (e.g. `https://ntfy.sh/<topic>`). |
 
+### `ondemand` (build agents on Nomad, dispatched by the server, optional)
+
+While runs wait beyond the free capacity of the live agents, the server dispatches the parameterized job
+[`deploy/nomad/conduit-agent-ondemand.nomad.hcl`](../deploy/nomad/conduit-agent-ondemand.nomad.hcl), one instance per
+agent. Each instance runs `agent --idle` and ends itself; the server never stops one, so a restart of the server kills
+no build. Details: [deployment](deployment.md#agents-on-demand-dispatched-by-the-server-nomad).
+
+| Key | Env | Default | Meaning |
+|---|---|---|---|
+| `nomad_addr` | `CONDUIT_ONDEMAND_NOMAD` | empty (off) | Nomad address as the server reaches it, e.g. `http://10.0.0.10:4646` (any client or server of the cluster). |
+| `nomad_token_file` | `CONDUIT_ONDEMAND_NOMAD_TOKEN_FILE` | | File with the Nomad token (`deploy/nomad/acl/conduit-provision.policy.hcl`). Or the token itself in `CONDUIT_ONDEMAND_NOMAD_TOKEN` (environment only, e.g. from the Nomad Variable `nomad/jobs/conduit`). |
+| `job` | `CONDUIT_ONDEMAND_JOB` | `conduit-agent-ondemand` | The parameterized job. |
+| `namespace` | `CONDUIT_ONDEMAND_NAMESPACE` | `default` | Its namespace. |
+| `max` | `CONDUIT_ONDEMAND_MAX` | `4` | At most this many instances alive (booting ones count). |
+| `parallel` | `CONDUIT_ONDEMAND_PARALLEL` | `1` | Runs per instance; must match the job's `-var parallel`. |
+| `interval` | `CONDUIT_ONDEMAND_INTERVAL` | `10` | Seconds between two checks of the queue. |
+
 ### `workspaces` (optional)
 
 Workspaces group pipelines, secrets and Nomad clusters (one per app or group of microservices). They are defined
@@ -228,7 +245,7 @@ The agent and CLI are configured by flags and environment, not by the YAML file:
 | Idle exit | `--idle SECONDS`: exit after that long without a run (agents started on demand) |
 | Agent name | `CONDUIT_AGENT_NAME` (default: host name). Must differ between agents on one host |
 | Step containers as Nomad jobs | `CONDUIT_STEPS_NOMAD`, `CONDUIT_STEPS_NOMAD_NAMESPACE`, `CONDUIT_STEPS_NOMAD_NODE`, `CONDUIT_STEPS_NOMAD_TOKEN[_FILE]`, `CONDUIT_STEPS_CPU`, `CONDUIT_STEPS_MEMORY` |
-| Agents on demand | `python -m conduit provision --provider docker\|ec2\|nomad --max N --opt k=v` ([deployment](deployment.md)) |
+| Agents on demand | Nomad: the server dispatches them (`ondemand` above). Docker/EC2: `python -m conduit provision --provider docker\|ec2 --max N --opt k=v` ([deployment](deployment.md)) |
 | Local secrets | `CONDUIT_SECRET_<NAME>` overrides `ctx.secret("NAME")` |
 | Local approvals | `CONDUIT_APPROVE=1` auto-approves `ctx.approve()` in runs without a server |
 

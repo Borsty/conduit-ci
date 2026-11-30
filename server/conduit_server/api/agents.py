@@ -1,7 +1,7 @@
 """Agents claim queued runs; API tokens are managed by admins."""
 from .. import accounts, audit
 from ..inputs import clean_tags
-from ..runs import agent_frames, claim_next, ready_count
+from ..runs import agent_frames, claim_next, queue_counts
 from ..store import rows, write
 from .. import metrics
 from ..web import Reply, Stream, created, route
@@ -59,8 +59,4 @@ def delete_token(req, name):
 @route("GET", "/agent/queue", by="token")
 def queue(req):
     """For provisioners: how many runs wait and how many are being worked on."""
-    counts = dict.fromkeys(("queued", "starting", "running"), 0)
-    for r in rows("SELECT status, COUNT(*) AS n FROM runs WHERE status IN ('queued','starting','running') GROUP BY status"):
-        counts[r["status"]] = r["n"]
-    counts["ready"] = ready_count()   # queued runs within the concurrency limits
-    return counts
+    return queue_counts()

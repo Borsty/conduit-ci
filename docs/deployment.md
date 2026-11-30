@@ -131,7 +131,7 @@ group or job with `count = N`, give each a token (`server.py token …`) via a N
 ### Server only
 
 [`deploy/nomad/conduit-server.nomad.hcl`](../deploy/nomad/conduit-server.nomad.hcl) runs just the server, for setups
-where the agents live elsewhere (a build VM, `python -m conduit provision`). It needs a Nomad host volume `conduit`
+where the agents live elsewhere (a build VM, on-demand agents the server dispatches, `python -m conduit provision`). It needs a Nomad host volume `conduit`
 holding `data/` and `keys/master.key` (owned by 99:100), registers service `conduit` with a router for `-var host=…`,
 and sets `CONDUIT_TRUSTED_PROXIES` (default 2: an edge proxy in front of the Traefik that reads the Nomad catalog).
 
@@ -349,8 +349,29 @@ nomad job run -var image_tag=… -var server=https://ci.example.com -var work_di
 NOMAD_TOKEN=… python -m conduit provision --server https://ci.example.com --provider nomad --max 4 --opt parallel=1
 ```
 
-To run the provisioner itself on Nomad: [`deploy/nomad/conduit-provisioner.nomad.hcl`](../deploy/nomad/conduit-provisioner.nomad.hcl)
-(no mounts; Conduit and Nomad tokens from the Variable `nomad/jobs/conduit-provisioner`, setup in the file header).
+On Nomad the server can do this itself, without a provisioner process: see the next section.
+
+### Agents on demand, dispatched by the server (Nomad)
+
+With `ondemand.nomad_addr` set ([configuration](configuration.md#ondemand-build-agents-on-nomad-dispatched-by-the-server-optional)),
+the server runs the `nomad` provider's logic in a thread: every `interval` seconds it compares the queue with the live
+instances of `conduit-agent-ondemand` and dispatches the difference, up to `max`. A run that is queued is picked up
+within `interval` plus the agent's start. Setup on the cluster:
+
+```sh
+nomad acl policy apply -description "Conduit on-demand agents" conduit-provision deploy/nomad/acl/conduit-provision.policy.hcl
+nomad acl token create -name conduit-ondemand -policy conduit-provision          # SecretID → the server's settings
+nomad var put nomad/jobs/conduit-agent-ondemand token=<agent token> [steps_token=<SecretID of conduit-steps>]
+nomad job run -var image_tag=… -var server=https://ci.example.com -var work_dir=/srv/conduit-work \
+  [-var mounts=bind] [-var steps_nomad=http://127.0.0.1:4646] deploy/nomad/conduit-agent-ondemand.nomad.hcl
+# server settings (merges into its existing settings variable; changing it restarts the server):
+nomad var get -out json nomad/jobs/conduit   # note the existing keys, `var put -force` replaces all of them
+nomad var put -force nomad/jobs/conduit <existing keys…> CONDUIT_ONDEMAND_NOMAD=http://<a Nomad node>:4646 \
+  CONDUIT_ONDEMAND_NOMAD_TOKEN=<SecretID> CONDUIT_ONDEMAND_MAX=4
+```
+
+The server logs `ondemand: dispatching conduit-agent-ondemand on … while runs wait` at start and one line per
+dispatch; a Nomad error is logged once (and again when it changes), not every round.
 
 The queue reports `ready`, the queued runs the concurrency limits (`max_runs`, a job's max. parallel runs) would
 hand out now; providers start agents for those only.

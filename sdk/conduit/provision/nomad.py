@@ -5,7 +5,7 @@ would let Nomad pick any allocation, busy or not).
 
 Options: ``addr`` (default ``$NOMAD_ADDR`` or ``http://127.0.0.1:4646``), ``job`` (default ``conduit-agent-ondemand``),
 ``namespace`` (default ``default``), ``token_env`` (variable holding the Nomad token, default ``NOMAD_TOKEN``; needs
-``list-jobs``, ``read-job`` and ``dispatch-job``: ``deploy/nomad/acl/conduit-provision.policy.hcl``). ``idle`` and ``parallel`` are set in the job file, not here:
+``list-jobs``, ``read-job`` and ``dispatch-job``: ``deploy/nomad/acl/conduit-provision.policy.hcl``) or ``token_file``. ``idle`` and ``parallel`` are set in the job file, not here:
 ``--opt parallel=`` must match its ``-var parallel`` so the provisioner counts capacity right.
 """
 from __future__ import annotations
@@ -27,6 +27,9 @@ class NomadProvider(Provider):
         addr = (o.get("addr") or os.environ.get("NOMAD_ADDR") or "http://127.0.0.1:4646").rstrip("/")
         q = {"namespace": o.get("namespace", "default"), **q}
         token = os.environ.get(o.get("token_env", "NOMAD_TOKEN"), "")
+        if not token and o.get("token_file") and os.path.exists(o["token_file"]):
+            with open(o["token_file"]) as f:
+                token = f.read().strip()
         req = urllib.request.Request(f"{addr}{path}?{urllib.parse.urlencode(q)}", method=method,
                                      data=json.dumps(body).encode() if body is not None else None,
                                      headers={"X-Nomad-Token": token, "Content-Type": "application/json"})
