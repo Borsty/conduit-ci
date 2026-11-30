@@ -116,6 +116,7 @@ document.addEventListener('click', async e => {
     if (act === 'deljob' && confirm('Delete job? Its runs are kept.')) { await api(`/jobs/${id}`, { method: 'DELETE' }); document.querySelector('.scrim')?.remove(); route(); }
     if (act === 'cancel') { if (!confirm('Abort this run?')) return; await api(`/runs/${id}/cancel`, { method: 'POST' }); route(); }
     if (act === 'newcluster') editCluster();
+    if (act === 'ctoggle') return toggleCluster(id);
     if (act === 'editcluster') editCluster(JSON.parse(a.dataset.c));
     if (act === 'delcluster' && confirm(`Remove cluster ${id}? Its deploy history here is removed too.`)) { await api(`/clusters/${id}`, { method: 'DELETE' }); route(); }
     if (act === 'newsecret') editSecret();
@@ -797,7 +798,7 @@ function allocs(a = {}) {
 const VT = { pending: ['allowed_failure', 'agent lost · verifying…'], verified: ['success', 'agent lost · verified'], failed: ['failed', 'agent lost · deploy failed'], unverified: ['allowed_failure', 'agent lost · unverified'] };
 function verifyTag(d) {
   const v = VT[d.verify];
-  return v ? `<div><span class="st ${v[0]}" title="${esc(d.verify_note || '')}">${v[1]}</span></div>` : '';
+  return v ? ` <span class="st ${v[0]}" title="${esc(d.verify_note || '')}">${v[1]}</span>` : '';
 }
 // Instances of parameterized/periodic jobs ("<parent>/dispatch-…", "<parent>/periodic-…"): one line on the parent.
 // Current agents leave them out and send the parent's counts; this folds what older agents still report.
@@ -816,13 +817,33 @@ function foldChildren(jobs) {
 function kidsLine(k) {
   if (!k) return '';
   const parts = [['running', 'running'], ['pending', 'pending'], ['dead', 'finished']].filter(([n]) => k[n]).map(([n, t]) => `${k[n]} ${t}`);
-  return parts.length ? `<div class="sub">instances: ${parts.join(' · ')}</div>` : '';
+  return parts.length ? ` <span class="sub">· instances: ${parts.join(' · ')}</span>` : '';
+}
+// Expanded clusters (by name): survives the 5 s redraw and reloads; collapsed shows a summary line only.
+const DEPLOY_OPEN = new Set(JSON.parse(localStorage.getItem('conduit.deployOpen') || '[]'));
+let DEPLOY_LAST = null;   // last /deployments response: a toggle redraws without waiting for the next poll
+function toggleCluster(name) {
+  DEPLOY_OPEN.has(name) ? DEPLOY_OPEN.delete(name) : DEPLOY_OPEN.add(name);
+  localStorage.setItem('conduit.deployOpen', JSON.stringify([...DEPLOY_OPEN]));
+  if (DEPLOY_LAST) drawDeploy(DEPLOY_LAST);
+}
+const mismatch = (j, d) => d && d.image && j.images && !j.images.includes(d.image);
+function clusterSummary(c, jobs, ci) {
+  const n = k => jobs.filter(k).length, chip = (cnt, txt, cls) => cnt ? `<span class="ac ${cls}">${cnt} ${txt}</span>` : '';
+  const tracked = n(j => j.tracked), states = ['running', 'pending', 'dead'].map(st => chip(n(j => !j.stop && j.status === st), st, { running: 'ok', pending: 'run', dead: 'mute' }[st])).join(' ');
+  const problems = [chip(n(j => j.stop), 'stopped', 'mute'), chip(n(j => j.deployment?.status === 'failed'), 'rollout failed', 'err'),
+    chip(n(j => j.deployment?.status === 'running'), 'rolling out', 'run'), chip(n(j => j.allocs?.failed || j.allocs?.lost), 'with failed allocations', 'err'),
+    chip(n(j => mismatch(j, ci[`${j.namespace}/${j.id}`])), 'image ≠ CI', 'warn'), chip(n(j => j.error), 'with errors', 'err')].join(' ');
+  const last = [...c.deploys].sort((a, b) => b.t - a.t)[0];
+  return `<b>${jobs.length} jobs</b>${tracked ? ` <span class="sub">(${tracked} via conduit)</span>` : ''} ${states} ${problems}
+    ${last ? `<span class="sub">· last CI deploy</span> <b>${esc(last.job)}</b> <span class="sub">${esc(last.pipeline)} #${last.number}, ${ago(last.t)}</span>` : ''}`;
 }
 function clusterCard(c, now) {
   const s = c.status, age = c.reported ? now - c.reported : null, stale = age == null || age > 60;
   const ci = Object.fromEntries(c.deploys.map(d => [`${d.namespace}/${d.job}`, d]));
   const jobs = foldChildren(s?.jobs || []);
-  const head = `<div class="row" style="gap:10px;flex-wrap:wrap"><h2 style="margin:0">⬡ ${esc(c.name)}</h2>${!WS && c.workspace ? `<span class="tag">${esc(c.workspace)}</span>` : ''}
+  const open = DEPLOY_OPEN.has(c.name), canOpen = jobs.length || (c.deploys.length && !c.reported);
+  const head = `<div class="row" style="gap:10px;flex-wrap:wrap">${canOpen ? `<button class="chev" data-act="ctoggle" data-id="${esc(c.name)}" title="${open ? 'Collapse' : 'Show all jobs'}">${open ? '▾' : '▸'}</button>` : ''}<h2 style="margin:0">⬡ ${esc(c.name)}</h2>${!WS && c.workspace ? `<span class="tag">${esc(c.workspace)}</span>` : ''}
     ${!c.reported ? '<span class="st pending">no report yet</span>' : !s.ok ? `<span class="st failed">query failed</span>` : stale ? `<span class="st allowed_failure">stale</span>` : '<span class="st running">live</span>'}
     <span class="sub">${c.reported ? `as of ${ago(c.reported)} · ${esc(c.reporter)}` : ''} · Secrets <code>${esc(c.addr_secret)}</code>${c.token_secret ? ` / <code>${esc(c.token_secret)}</code>` : ' · no ACL token'}${Object.keys(c.props || {}).length ? ` · ${Object.keys(c.props).length} properties` : ''}</span><span class="sp"></span>
     <button class="btn sm ghost" data-act="editcluster" data-c="${esc(JSON.stringify({ name: c.name, addr_secret: c.addr_secret, token_secret: c.token_secret, workspace: c.workspace, props: c.props }))}">Edit</button>
@@ -833,18 +854,25 @@ function clusterCard(c, now) {
     const d = ci[`${j.namespace}/${j.id}`], dep = j.deployment;
     return `<tr class="${j.tracked ? '' : 'other'}"><td><b>${esc(j.id)}</b>${j.namespace !== 'default' ? ` <span class="sub">${esc(j.namespace)}</span>` : ''}${j.type && j.type !== 'service' ? ` <span class="sub">${esc(j.type)}</span>` : ''}</td>
       <td>${nst(j.stop ? 'stopped' : j.status, j.stop ? 'cancelled' : NJ[j.status])}${j.version != null ? ` <span class="sub">v${j.version}</span>` : ''}${j.error ? ` <span class="err">${esc(j.error)}</span>` : ''}</td>
-      <td>${dep ? `${nst(dep.status, ND[dep.status])} <span class="sub">${dep.healthy}/${dep.desired} healthy${dep.unhealthy ? `, ${dep.unhealthy} unhealthy` : ''}</span>${dep.description ? `<div class="sub">${esc(dep.description)}</div>` : ''}` : '<span class="sub">–</span>'}</td>
+      <td${dep?.description ? ` title="${esc(dep.description)}"` : ''}>${dep ? `${nst(dep.status, ND[dep.status])} <span class="sub">${dep.healthy}/${dep.desired} healthy${dep.unhealthy ? `, ${dep.unhealthy} unhealthy` : ''}</span>` : '<span class="sub">–</span>'}</td>
       <td>${allocs(j.allocs)}${kidsLine(j.children)}</td>
-      <td class="mono">${(j.images || []).map(esc).join('<br>')}${d && d.image && j.images && !j.images.includes(d.image) ? `<div class="warn">CI: ${esc(d.image)}</div>` : ''}</td>
+      <td class="mono img" title="${esc((j.images || []).join('\n'))}">${esc((j.images || [])[0] || '')}${(j.images || []).length > 1 ? ` <span class="sub">+${j.images.length - 1}</span>` : ''}${mismatch(j, d) ? ` <span class="warn" title="CI deployed ${esc(d.image)}">≠ CI</span>` : ''}</td>
       <td>${d ? `<a href="#/runs/${d.run}">${esc(d.pipeline)} #${d.number}</a> <span class="sub">${ago(d.t)}</span>${verifyTag(d)}` : '<span class="sub">–</span>'}</td></tr>`;
   }).join('');
   const nOther = jobs.filter(j => !j.tracked).length;
-  return `<div class="card deploy${stale && c.reported ? ' stale' : ''}">${head}${hint}${jobs.length ? `<div class="tw"><table class="djobs"><thead><tr><th>Job</th><th>Status</th><th>Rollout</th><th>Allocations</th><th>Image</th><th>Last CI deploy</th></tr></thead><tbody>${rows}</tbody></table></div>
-    ${nOther ? `<p class="sub" style="margin:6px 0 0">${nOther} more jobs in the cluster (grey), not deployed through conduit.</p>` : ''}` : c.deploys.length && !c.reported ? `<table class="djobs"><tbody>${c.deploys.map(d => `<tr><td><b>${esc(d.job)}</b></td><td class="mono">${esc(d.image || '')}</td><td><a href="#/runs/${d.run}">${esc(d.pipeline)} #${d.number}</a> <span class="sub">${ago(d.t)}</span></td></tr>`).join('')}</tbody></table>` : ''}</div>`;
+  const body = !open ? (jobs.length ? `<div class="csum" data-act="ctoggle" data-id="${esc(c.name)}">${clusterSummary(c, jobs, ci)}</div>` : c.deploys.length && !c.reported ? `<div class="csum" data-act="ctoggle" data-id="${esc(c.name)}"><b>${c.deploys.length} CI deploys</b> <span class="sub">(cluster not reported yet)</span></div>` : '')
+    : jobs.length ? `<div class="tw"><table class="djobs"><thead><tr><th>Job</th><th>Status</th><th>Rollout</th><th>Allocations</th><th>Image</th><th>Last CI deploy</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${nOther ? `<p class="sub" style="margin:6px 0 0">${nOther} more jobs in the cluster (grey), not deployed through conduit.</p>` : ''}` : c.deploys.length && !c.reported ? `<table class="djobs"><tbody>${c.deploys.map(d => `<tr><td><b>${esc(d.job)}</b></td><td class="mono">${esc(d.image || '')}</td><td><a href="#/runs/${d.run}">${esc(d.pipeline)} #${d.number}</a> <span class="sub">${ago(d.t)}</span></td></tr>`).join('')}</tbody></table>` : '';
+  return `<div class="card deploy${stale && c.reported ? ' stale' : ''}">${head}${hint}${body}</div>`;
 }
 async function refreshDeploy() {
-  const v = await api('/deployments' + wsq()), main = document.getElementById('main');
+  const v = await api('/deployments' + wsq());
+  if (location.hash === '#/deploy') drawDeploy(v);
+}
+function drawDeploy(v) {
+  const main = document.getElementById('main');
   if (!main || location.hash !== '#/deploy') return;
+  DEPLOY_LAST = v;
   main.innerHTML = `<div class="head"><h1>Deployments</h1><span class="sub">Live Nomad clusters (every 5 s), built images</span><span class="sp"></span><button class="btn" data-act="newcluster">+ Cluster</button></div>
     <div class="stack">${v.clusters.map(c => clusterCard(c, v.now)).join('') || `<div class="card empty">No cluster yet. Add one with "+ Cluster"; pipelines deploy to it with <code>kit.nomad_deploy(ctx, …, cluster="prod")</code>.</div>`}
     <div class="card"><h2>Built containers</h2>${v.artifacts.length ? `<div class="tw"><table class="arts"><thead><tr><th>Image</th><th>Digest</th><th>Run</th><th>Step</th><th>Built</th></tr></thead><tbody>
