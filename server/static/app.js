@@ -810,7 +810,7 @@ async function refreshDeploy() {
   const v = await api('/deployments' + wsq()), main = document.getElementById('main');
   if (!main || location.hash !== '#/deploy') return;
   main.innerHTML = `<div class="head"><h1>Deployments</h1><span class="sub">Live Nomad clusters (every 5 s), built images</span><span class="sp"></span><button class="btn" data-act="newcluster">+ Cluster</button></div>
-    <div class="stack">${v.clusters.map(c => clusterCard(c, v.now)).join('') || `<div class="card empty">No cluster yet. One is created by the first <code>kit.nomad_deploy(ctx, …, cluster="prod")</code> or with "+ Cluster".</div>`}
+    <div class="stack">${v.clusters.map(c => clusterCard(c, v.now)).join('') || `<div class="card empty">No cluster yet. Add one with "+ Cluster"; pipelines deploy to it with <code>kit.nomad_deploy(ctx, …, cluster="prod")</code>.</div>`}
     <div class="card"><h2>Built containers</h2>${v.artifacts.length ? `<div class="tw"><table class="arts"><thead><tr><th>Image</th><th>Digest</th><th>Run</th><th>Step</th><th>Built</th></tr></thead><tbody>
       ${v.artifacts.map(a => `<tr><td class="mono"><b>${esc(a.name)}</b></td><td class="mono sub">${short(a.digest)}</td><td><a href="#/runs/${a.run}">${esc(a.pipeline)} #${a.number}</a></td><td>${esc(a.step)}</td><td>${ago(a.t)}</td></tr>`).join('')}</tbody></table></div>`
       : '<div class="empty">Nothing built yet. <code>ctx.docker_build(…)</code> reports images itself, anything else with <code>ctx.artifact(name)</code>.</div>'}</div></div>`;
@@ -819,7 +819,7 @@ function editCluster(c) {
   drawer(`<h1>${c ? 'Edit cluster' : 'New Nomad cluster'}</h1><label>Name (as in <code>cluster=</code> in the pipeline)</label><input name="name" required pattern="[A-Za-z0-9_.\-]+" value="${esc(c?.name || '')}" ${c ? 'readonly' : ''}>
     <p class="sub">Workspace: <b>${esc(wsTitle(c?.workspace || WS || 'default'))}</b> (${c ? 'fixed' : 'switch in the menu'}; secrets are looked up there first)</p><input type="hidden" name="workspace" value="${esc(c?.workspace || WS || 'default')}">
     <label>Secret holding the address (e.g. https://nomad.example:4646)</label><input name="addr_secret" required pattern="[A-Za-z0-9_]+" value="${esc(c?.addr_secret || 'NOMAD_ADDR')}">
-    <label>Secret holding the ACL token (read-only is enough; empty = Nomad without ACLs)</label><input name="token_secret" pattern="[A-Za-z0-9_]*" value="${esc(c ? c.token_secret : 'NOMAD_TOKEN')}">`,
+    <label>Secret holding the ACL token (deploys need submit-job; empty = Nomad without ACLs)</label><input name="token_secret" pattern="[A-Za-z0-9_]*" value="${esc(c ? c.token_secret : 'NOMAD_TOKEN')}">`,
     async d => { await api(`/clusters/${encodeURIComponent(d.name)}`, { method: 'PUT', body: d }); toast('saved'); route(); });
 }
 

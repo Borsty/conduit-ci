@@ -291,7 +291,7 @@ class _Batch:
         self.steps = {s["name"]: s for s in run["steps"]}
         self.status, self.started, self.finished = run["status"], run["started"], run["finished"]
         self.route = None
-        self.events, self.artifacts, self.deployments, self.clusters, self.approvals = [], [], [], [], []
+        self.events, self.artifacts, self.deployments, self.approvals = [], [], [], []
         self.tests = []
 
     def add(self, ev: dict):
@@ -342,9 +342,6 @@ class _Batch:
         self.deployments.append((r["id"], r["pipeline"], r["number"], str(step)[:64], cluster,
                                  str(ev.get("namespace") or "default")[:64], str(ev.get("job", ""))[:200],
                                  str(ev.get("image") or "")[:300], t))
-        # "" token secret = cluster without ACLs
-        self.clusters.append((cluster, str(ev.get("addr_secret") or "NOMAD_ADDR")[:64],
-                              str(ev.get("token_secret", "NOMAD_TOKEN") or "")[:64], r["workspace"] or "default"))
 
     def on_approval(self, ev, t, step):
         if step not in self.steps:
@@ -371,10 +368,6 @@ class _Batch:
                           "cases,t) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", self.tests)
             c.executemany("INSERT INTO deployments (run,pipeline,number,step,cluster,namespace,job,image,t) "
                           "VALUES (?,?,?,?,?,?,?,?,?)", self.deployments)
-            # clusters appear with their first deploy; secret names follow the latest deploy
-            c.executemany("INSERT INTO clusters (name,addr_secret,token_secret,workspace) VALUES (?,?,?,?) "
-                          "ON CONFLICT(name) DO UPDATE SET addr_secret=excluded.addr_secret, "
-                          "token_secret=excluded.token_secret", self.clusters)
             c.executemany("INSERT OR IGNORE INTO approvals (run,step,status,message,asked,decided,by) VALUES (?,?,?,?,?,?,?)",
                           self.approvals)
             if self.status in DONE:   # open approvals expire with the run

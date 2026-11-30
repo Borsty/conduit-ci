@@ -19,5 +19,4 @@ def build(ctx):
 
 @p.step(needs=[build], image=kit.NOMAD_IMAGE)
 def deploy(ctx):
-    kit.nomad_deploy(ctx, "deploy/nomad-demo.nomad.hcl", vars={"image": ctx.vars["image"]}, cluster="demo",
-                     addr_secret="NOMAD_ADDR_DEMO", token_secret="NOMAD_TOKEN")
+    kit.nomad_deploy(ctx, "deploy/nomad-demo.nomad.hcl", vars={"image": ctx.vars["image"]}, cluster="demo")

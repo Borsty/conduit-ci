@@ -4,7 +4,7 @@ import time
 
 from .. import runs, views
 from ..inputs import clean_ws
-from ..store import write
+from ..store import one, write
 from ..settings import VERIFY_TIMEOUT
 from ..web import route
 
@@ -20,6 +20,19 @@ def deployments(req):
 @route("GET", "/clusters", by="token")
 def clusters(req):
     return views.cluster_jobs()
+
+
+@route("GET", CLUSTER + "/config", by="token")
+def cluster_config(req, name):
+    """The deploy target of ``kit.nomad_deploy(cluster=name)``: only a cluster configured in the run's workspace."""
+    run = one("SELECT workspace FROM runs WHERE id=?", (req.q.get("run", ""),))
+    if not run:
+        raise ValueError("run= required: clusters are looked up in the workspace of the run")
+    ws = run["workspace"] or "default"
+    c = one("SELECT name, addr_secret, token_secret, workspace FROM clusters WHERE name=?", (name,))
+    if not c or (c["workspace"] or "default") != ws:
+        raise ValueError(f"no Nomad cluster {name!r} in workspace {ws!r}: add it on the Deployments page (+ Cluster)")
+    return dict(c)
 
 
 @route("POST", CLUSTER + "/status", by="token")

@@ -8,19 +8,20 @@ from ..pipeline import StepFailed
 from .images import NOMAD_IMAGE
 
 
-def nomad_deploy(ctx, jobfile: str, vars: dict | None = None, addr_secret: str = "NOMAD_ADDR",
-                 token_secret: str | None = "NOMAD_TOKEN", image: str = NOMAD_IMAGE, plan_only: bool = False,
-                 cluster: str = "default", job: str | None = None, namespace: str | None = None,
+def nomad_deploy(ctx, jobfile: str, vars: dict | None = None, cluster: str = "default", image: str = NOMAD_IMAGE,
+                 plan_only: bool = False, job: str | None = None, namespace: str | None = None,
                  image_ref: str | None = None):
-    """``nomad job plan`` + ``nomad job run`` with ``-var``. Address and token come from secrets.
+    """``nomad job plan`` + ``nomad job run`` with ``-var`` on a configured cluster.
 
-    ``cluster``: name for the "Deployments" page (separate secrets per cluster, e.g. ``addr_secret="NOMAD_ADDR_PROD"``).
+    ``cluster``: a Nomad cluster configured on the Deployments page in the run's workspace; its address and token
+    secrets are set there, not in the pipeline. An unknown cluster fails the step.
     ``job``: Nomad job ID, default: from ``job "…"`` in the file. The deployed image (Deployments page) is
     ``image_ref``, else ``vars["image"]``: use ``image_ref`` when the job file has no ``image`` variable
     (``image`` is the image of the nomad CLI)."""
-    env = {"NOMAD_ADDR": ctx.secret(addr_secret)}
-    if token_secret:   # None: cluster without ACLs (Nomad would reject any non-UUID token)
-        env["NOMAD_TOKEN"] = ctx.secret(token_secret)
+    c = ctx.cluster(cluster)
+    env = {"NOMAD_ADDR": ctx.secret(c["addr_secret"])}
+    if c["token_secret"]:   # "": cluster without ACLs (Nomad would reject any non-UUID token)
+        env["NOMAD_TOKEN"] = ctx.secret(c["token_secret"])
     if namespace:
         env["NOMAD_NAMESPACE"] = namespace
     if env["NOMAD_ADDR"].startswith("https") and (ca := _ca_bundle(ctx)):
@@ -37,7 +38,7 @@ def nomad_deploy(ctx, jobfile: str, vars: dict | None = None, addr_secret: str =
         return
     # report before the run: `nomad job run` waits for the rollout to finish, the "Deployments" page should show it live
     ctx.deployed(job_id or os.path.basename(jobfile).split(".")[0], cluster=cluster, image=image_ref or (vars or {}).get("image"),
-                 namespace=namespace or "default", addr_secret=addr_secret, token_secret=token_secret or "")
+                 namespace=namespace or "default")
     ctx.sh(f"nomad job run {var_args} {job}", env=env, image=image)
     ctx.ui.badge("Nomad", os.path.basename(jobfile) + " deployed", tone="ok")
     if env["NOMAD_ADDR"].startswith("http"):

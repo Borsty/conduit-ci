@@ -24,7 +24,7 @@ def build(ctx):
     ctx.vars["image"] = ctx.docker_build(f"demo-service:{version}", build_args={"VERSION": version})
 
 
-NOMAD = dict(cluster="demo", addr_secret="NOMAD_ADDR_DEMO", token_secret="NOMAD_TOKEN")
+NOMAD = dict(cluster="demo")   # configured on the Deployments page
 TEST_URL = "http://172.17.0.1:18080"   # fixed port of the test job on the host's docker0
 
 

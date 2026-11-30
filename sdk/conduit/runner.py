@@ -480,11 +480,23 @@ class Context:
         c.get_file(f"/api/runs/{rid}/artifacts/{hit[0]['id']}", out)
         return str(out)
 
-    def deployed(self, job: str, cluster: str = "default", image: str | None = None, namespace: str = "default",
-                 addr_secret: str = "NOMAD_ADDR", token_secret: str = "NOMAD_TOKEN"):   # token_secret "": no ACLs
-        """Reports a deploy. The server creates the cluster; agents with ``--nomad`` then read its live state."""
-        n = self.reporter.emit("deploy", step=self.step, cluster=cluster, job=job, image=image, namespace=namespace,
-                               addr_secret=addr_secret, token_secret=token_secret)
+    def cluster(self, name: str) -> dict:
+        """The Nomad cluster ``name`` as configured on the Deployments page in this run's workspace:
+        ``{name, addr_secret, token_secret, workspace}`` (token_secret "" = no ACLs)."""
+        c = self.run.client
+        if not c:
+            raise StepFailed(f"cluster {name!r}: clusters are configured on the server (run with a server)")
+        q = f"?run={self.run.server_run}" if self.run.server_run else ""
+        if not q:
+            raise StepFailed(f"cluster {name!r}: only runs started by the server can deploy to a configured cluster")
+        try:
+            return c.get(f"/api/clusters/{name}/config{q}")
+        except Exception as e:   # noqa: BLE001 - the server's message says what is missing
+            raise StepFailed(str(e)) from None
+
+    def deployed(self, job: str, cluster: str = "default", image: str | None = None, namespace: str = "default"):
+        """Reports a deploy to a configured cluster; agents with ``--nomad`` then read its live state."""
+        n = self.reporter.emit("deploy", step=self.step, cluster=cluster, job=job, image=image, namespace=namespace)
         # acknowledgement: the server knows about the deploy before it happens, so if this agent is lost
         # afterwards, another agent can verify it in Nomad instead of anybody guessing
         if not self.reporter.wait_acked(n):

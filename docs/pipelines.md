@@ -161,7 +161,8 @@ Cycles and unknown dependencies are reported before anything runs.
 | `ctx.upload(*globs, required=True)` | Keep workspace files with the run (e.g. `"dist/*.tar.gz"`), stored under their relative path and downloadable in the run view. No match fails the step unless `required=False`. Returns the names. |
 | `ctx.download(name, run=None, dest=None)` | Fetch an artifact of this run (or of run `run`) into the workspace; returns the path. |
 | `ctx.test_report(*globs, label="", fail=True, upload=False)` | Read JUnit XML reports (Surefire/Failsafe `"**/surefire-reports/TEST-*.xml"`, pytest `--junitxml`, Apidog `apidog run … -r junit`, anything JUnit-shaped) and attach them to the run: counts, a per-pipeline trend and the failing cases in the run view (up to 200 cases per report). Fails the step if a test failed or errored, unless `fail=False`; `upload=True` also keeps the XML files as artifacts. Run the test command with `check=False` so the report is read even when it exits non-zero. |
-| `ctx.deployed(job, cluster="default", image=None, ...)` | Record a deployment (done by `kit.nomad_deploy`). |
+| `ctx.cluster(name)` | The configured Nomad cluster `name` of the run's workspace (`addr_secret`, `token_secret`); used by `kit.nomad_deploy`. |
+| `ctx.deployed(job, cluster="default", image=None, namespace="default")` | Record a deployment (done by `kit.nomad_deploy`). |
 | `ctx.trigger(*jobs, params=None, wait=True, timeout=3600)` | Start other pipelines on the server, wait for all, return `{job: status}`. |
 | `ctx.approve(message, timeout=86400, auto=False)` | Wait for a human to approve in the UI; returns the approver, raises on rejection. `auto` (bool, reason or `callable(ctx)`): approve automatically when truthy, if the workspace allows it (see [Approvals](#approvals)). Local runs need `CONDUIT_APPROVE=1` or a truthy `auto`. |
 
@@ -242,9 +243,12 @@ Who may approve, and whether `auto` is honoured, is set per workspace (`approver
 
 ## Deployments and Nomad
 
-`kit.nomad_deploy(ctx, jobfile, vars=None, cluster="default", addr_secret="NOMAD_ADDR", token_secret="NOMAD_TOKEN", image_ref=None)`
-runs `nomad job plan` and `nomad job run` in a container and records the deployment (image: `image_ref`, else
-`vars["image"]`; use `image_ref` when the job file has no `image` variable). The **Deployments** page shows
+`kit.nomad_deploy(ctx, jobfile, vars=None, cluster="default", namespace=None, job=None, image_ref=None)`
+runs `nomad job plan` and `nomad job run` in a container on a **configured cluster** and records the deployment.
+Clusters are set up on the **Deployments** page (*+ Cluster*: name, secret holding the address, secret holding the
+token) in the workspace of the pipeline; the pipeline only names the cluster, never secrets. A cluster that is not
+configured in the run's workspace fails the step; the token needs the rights to submit jobs. The deployed image is
+`image_ref`, else `vars["image"]` (use `image_ref` when the job file has no `image` variable). The **Deployments** page shows
 built images, deployments, and per cluster the live job status, rollout and allocations. The live data comes from an
 agent started with `--nomad` (the server itself does not talk to Nomad); the cluster's address and token are read
 from the secrets named on the cluster. Which Nomad ACL policy the token needs: [Deployment](deployment.md#nomad-with-acls).

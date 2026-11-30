@@ -10,7 +10,7 @@ import time
 from conduit import Pipeline, kit
 from conduit.pipeline import StepFailed
 
-NOMAD = dict(cluster="shop", addr_secret="NOMAD_ADDR_DEMO", token_secret="NOMAD_TOKEN")
+NOMAD = dict(cluster="shop")   # configured on the Deployments page
 HOST = "http://172.17.0.1"   # docker0 of the host, fixed ports of the Nomad jobs
 
 

@@ -1,9 +1,9 @@
 """Conduit deploys itself: build the server image from this repository, roll it out on Nomad, check it is live.
 
 Job in Conduit: repository = this repo's https URL, branch main, file deploy/conduit.pipeline.py, "watch branch" on.
-Needs an agent with Docker on the Nomad client (the image is used locally, no registry) and the secret
-NOMAD_ADDR. Optional parameters: ``host`` (default: the host of the server the agent talks to, i.e. it updates
-itself), ``cluster`` (Deployments page, default ``default``), ``addr_secret``.
+Needs an agent with Docker on the Nomad client (the image is used locally, no registry) and the Nomad cluster
+configured on the Deployments page (its address and token secrets are set there). Optional parameters: ``host``
+(default: the host of the server the agent talks to, i.e. it updates itself), ``cluster`` (default ``default``).
 
 Rollback: the Nomad job starts the new version as a canary next to the old one. If the canary does not pass
 /api/health in time, Nomad reverts to the last good version (auto_revert) and this run fails. The old server keeps
@@ -65,8 +65,7 @@ def build(ctx):
 def deploy(ctx):
     """Nomad job conduit (server), rolling update."""
     kit.nomad_deploy(ctx, "nomad/conduit-server.nomad.hcl", cluster=ctx.params.get("cluster", "default"),
-                     vars={"image_tag": ctx.vars["tag"], "host": host(ctx)},
-                     addr_secret=ctx.params.get("addr_secret", "NOMAD_ADDR"), token_secret="NOMAD_TOKEN")
+                     vars={"image_tag": ctx.vars["tag"], "host": host(ctx)})
 
 
 @p.step(needs=[deploy])
@@ -103,7 +102,10 @@ def agent(ctx):
     vars_ = {"image_tag": tag, "sdk_tree": tree, "server": ctx.server, "work_dir": work_dir}
     if ctx.params.get("agent_steps_nomad"):
         vars_["steps_nomad"] = ctx.params["agent_steps_nomad"]
-    env = {"NOMAD_ADDR": ctx.secret(ctx.params.get("addr_secret", "NOMAD_ADDR")), "NOMAD_TOKEN": ctx.secret("NOMAD_TOKEN")}
+    c = ctx.cluster(ctx.params.get("cluster", "default"))   # configured on the Deployments page
+    env = {"NOMAD_ADDR": ctx.secret(c["addr_secret"])}
+    if c["token_secret"]:
+        env["NOMAD_TOKEN"] = ctx.secret(c["token_secret"])
     args = " ".join(f"-var {shlex.quote(f'{k}={v}')}" for k, v in vars_.items())
     running = running_sdk_tree(env)
     if running == tree:

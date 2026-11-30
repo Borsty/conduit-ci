@@ -239,9 +239,9 @@ nomad acl token create -name conduit -policy conduit-deploy      # SecretID -> C
 | `conduit-watch` | `namespace "*"` read | an agent that only reports live status |
 
 Store the token as secret `NOMAD_TOKEN` (globally or per workspace) and set it as the cluster's token secret on the
-Deployments page, so the watcher uses it too. Without `host_volume` write, jobs that mount a host volume (like
-`conduit-server.nomad.hcl`) are refused with *403 Permission denied*. For a cluster **without** ACLs pass
-`token_secret=None`: Nomad rejects any token that is not a UUID even then.
+Deployments page; deploys and the watcher both use it from there. Without `host_volume` write, jobs that mount a host
+volume (like `conduit-server.nomad.hcl`) are refused with *403 Permission denied*. For a cluster **without** ACLs leave
+the token secret empty: Nomad rejects any token that is not a UUID even then.
 
 Traefik's Nomad provider needs a read token as well (`--providers.nomad.endpoint.token=…`; if Traefik gets its static
 config from CLI flags, the matching environment variable is ignored).
