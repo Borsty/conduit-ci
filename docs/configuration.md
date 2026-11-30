@@ -21,6 +21,11 @@ oidc.allowed                 CONDUIT_OIDC_ALLOWED              admins,devs      
 …
 ```
 
+The same list, read-only, is on the admin page (*Admin*; `GET /api/config`, admins only).
+
+All `server.py` commands (`config`, `cleanup [--dry-run]`, `adduser`, `token`, `setsecret`, `rotate-key`,
+`idp-rotate`) are listed with their arguments under [Integrations › CLI](integrations.md#cli).
+
 Rules:
 
 - Unknown keys are an error and stop the server (typos are not silently ignored).
@@ -51,6 +56,11 @@ A fully commented template: [`deploy/conduit.example.yaml`](../deploy/conduit.ex
 | `requeue_max` | `CONDUIT_REQUEUE_MAX` | `2` | Attempts of a run whose agent was lost. A lost run goes back into the queue only if it has not deployed or asked for an approval yet; otherwise, or after the last attempt, it fails. `1` = never re-queue. |
 | `max_runs` | `CONDUIT_MAX_RUNS` | `0` | Runs at once over all agents (`0` = no limit). Per job: "Max. parallel runs" in the job settings. Runs over a limit wait in the queue, in order. |
 | `insecure_cookie` | `CONDUIT_INSECURE_COOKIE` | `false` | `true` drops the `Secure` cookie flag. Only for plain-HTTP development. |
+
+Two more server variables exist only in the environment, not in the YAML file: `CONDUIT_POLL_INTERVAL` (seconds
+between checks of polled repositories, default `120`, minimum `30`) and `CONDUIT_GITHUB_API` (GitHub API base URL for
+commit statuses, default `https://api.github.com`). `CONDUIT_VERSION` is set by the image build and shown
+as the server version.
 
 ### `retention` (cleanup of old runs, optional)
 
@@ -110,7 +120,7 @@ content type `application/json`, the secret, event *Just the push event*.
 A push only starts a run if every gate passes, in this order (the reply says which one refused): the job has a
 webhook; the `X-Hub-Signature-256` HMAC is valid; the delivery ID was not seen before (replays); the event is
 `push`; the repository is the job's; the branch is the job's `ref` (no tags, no deletions); the head commit has no
-`[skip ci]`, `[ci skip]`, `[no ci]`, `[skip conduit]`; the sender is not in `ignore_senders`; that commit was not
+`[skip ci]`, `[ci skip]`, `[no ci]`, `[skip conduit]`, `[conduit skip]`; the sender is not in `ignore_senders`; that commit was not
 built already (also not by polling); no run of the job is still queued; fewer than `max_runs` webhook runs in the
 last hour. Pushes made by a pipeline itself (version bumps, deploys) should carry `[skip ci]` or come from an
 ignored account.
@@ -193,7 +203,6 @@ Enabled when `issuer` and `client_id` are both set; the login page then shows an
 | `allowed` | `CONDUIT_OIDC_ALLOWED` | – | Groups or roles; a user needs at least one. Empty = everyone who can log in to the realm. Checked against the `groups` claim, `realm_access.roles` and `resource_access.*.roles`. |
 | `label` | `CONDUIT_OIDC_LABEL` | `Keycloak` | Text of the login button. |
 | `password_login` | `CONDUIT_OIDC_PASSWORD_LOGIN` | `true` | `false` hides the password form and rejects `/api/login` (SSO only). Keep one local admin around for emergencies by leaving it on until SSO works. |
-
 | `default_role` | `CONDUIT_OIDC_DEFAULT_ROLE` | `viewer` | Role an SSO user gets on first login (`admin`, `dev`, `viewer`). Admins change it later on the *Admin* page. |
 
 SSO users appear as `sso:<preferred_username>`. The prefix keeps a Keycloak
@@ -223,12 +232,20 @@ The agent and CLI are configured by flags and environment, not by the YAML file:
 | Token | `--token`, `CONDUIT_TOKEN`, the config file, or `CONDUIT_TOKEN_FILE` (path to a file with the token) |
 | Work directory | `TMPDIR` (checkouts go to `$TMPDIR/conduit-*`) |
 | Parallel runs | `--parallel N` (default 3) |
-| Nomad status reporting | `--nomad [SECONDS]` |
+| Nomad status reporting | `--nomad [SECONDS]` (default 10 s when given without a value) |
 | Labels | `--labels a,b` or `CONDUIT_AGENT_LABELS`; the agent only takes jobs whose labels it all has |
 | Agent name | `CONDUIT_AGENT_NAME` (default: host name). Must differ between agents on one host |
-| Step containers as Nomad jobs | `CONDUIT_STEPS_NOMAD`, `CONDUIT_STEPS_NOMAD_NAMESPACE`, `CONDUIT_STEPS_NOMAD_NODE`, `CONDUIT_STEPS_NOMAD_TOKEN[_FILE]`, `CONDUIT_STEPS_CPU`, `CONDUIT_STEPS_MEMORY`, `CONDUIT_STEPS_SIZES` |
+| Plain HTTP to the server | Refused except to localhost; `CONDUIT_ALLOW_HTTP=1` allows it on a private network (e.g. the Compose network) |
+| Server unreachable | `CONDUIT_PAUSE_AFTER` (default 30 s without a successful report: the run pauses) and `CONDUIT_GIVE_UP_AFTER` (default 3600 s offline: the paused run is aborted locally) |
+| Step containers as Nomad jobs | `CONDUIT_STEPS_NOMAD` (Nomad address, turns it on), `CONDUIT_STEPS_NOMAD_NAMESPACE` (default `default`), `CONDUIT_STEPS_NOMAD_NODE` (node ID of the agent: step jobs run there), `CONDUIT_STEPS_NOMAD_TOKEN[_FILE]`, `CONDUIT_STEPS_CPU` (MHz reserved, default 1000), `CONDUIT_STEPS_MEMORY` (MB hard limit, default 4096), `CONDUIT_STEPS_SIZES` |
 | Local secrets | `CONDUIT_SECRET_<NAME>` overrides `ctx.secret("NAME")` |
 | Local approvals | `CONDUIT_APPROVE=1` auto-approves `ctx.approve()` in runs without a server |
+
+`CONDUIT_STEPS_CPU` and `CONDUIT_STEPS_MEMORY` apply to images without a size of their own. Built-in sizes (MHz/MB)
+exist for `amazon/aws-cli` and `hashicorp/nomad` (250/512), `node:22-alpine` (1000/2048), `maven` and
+`snyk/snyk:maven-3-jdk-21` (2000/4096). `CONDUIT_STEPS_SIZES` replaces that table:
+`amazon/aws-cli=250/512,maven=2000/4096`. An entry is a repository (any tag) or `repository:tag`; a registry prefix
+(mirror) is ignored when matching.
 
 ## Examples
 

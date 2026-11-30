@@ -34,7 +34,7 @@ python -m conduit run            # runs locally, in Docker, exactly like the age
 - **Pipelines in Python**: steps, dependencies (`needs`), ordering (`after`), conditions (`when`, also declarative on parameters: `when="publish"`, `when={"env": "prod"}`), parallel execution,
   parameters, shared variables. No YAML DSL to learn.
 - **Docker per image**: steps with the same image share one container, steps with their own image get their own.
-  Service containers (databases, the app under test) in a per-run network, named build caches, `docker build`.
+  Service containers (databases, the app under test) in a per-run network, named build caches, `docker build` (BuildKit). Optionally the agent starts step containers as Nomad jobs, sized per image, and stops each one once no later step needs it.
 - **Local first**: `python -m conduit run` works offline; `--report` streams the run into the UI.
 - **Server**: Python standard library + SQLite, one dependency for crypto. Web UI, workspaces (defined in the config, switched in the nav), folders and tags,
   build monitor for wall screens, a Home page (24 h / 7 d numbers, runs per day, failing pipelines) with per-user favourites (star pipelines and folders), a switchable Jenkins-like layout (job table with status ball and weather, multibranch branches, stage view), deployments page with live Nomad status.
@@ -44,13 +44,13 @@ python -m conduit run            # runs locally, in Docker, exactly like the age
   that routes a change to manual / button / dark / continuous deployment.
 - **Login**: local users (scrypt) and optional **OIDC single sign-on** (Keycloak or any OIDC provider).
 - **Built-in MCP server** so AI assistants can list runs, read logs and trigger pipelines.
-- **Kit** for Java shops: Maven, Gradle, JUnit reports, Snyk, Apidog, Nomad deploys.
+- **Kit** for Java shops: Maven, Gradle, JUnit reports, Snyk, Apidog, Nomad deploys (to a cluster configured per workspace, with non-secret cluster properties), a weekend deploy gate (`kit.weekend_gate`).
 - **Terraform and cloud access via OIDC**: `kit.terraform` (plan → summary → approval → apply of the saved plan); Conduit is an OIDC identity provider for steps, so AWS roles are assumed with short-lived tokens (`AssumeRoleWithWebIdentity`) instead of stored keys, and a `prod` role can require a human approval.
 - **Artifacts**: upload files per run (`ctx.upload`), content-addressed store on the data volume or S3, download
-  in the run view.
+  in the run view. HTML artifacts open in a new tab, sandboxed.
 - **Test reports**: JUnit, Surefire and Apidog results via `ctx.test_report`, failing cases, a trend per pipeline and
   flaky-test detection. Log search over recent runs.
-  Live progress panels for docker build, Maven, Nomad deploys, Apidog CLI test runs and Terraform plan/apply, each step with its own collapsible log, ETA from recent step times.
+  Live progress panels for docker build, Maven, Nomad deploys (with the changed fields of the plan), Apidog CLI test runs and Terraform plan/apply, each step with its own collapsible log, ETA from recent step times. Step headers show the `when` condition, the image and, while running, elapsed vs. usual duration.
 - **Build parameters** per job: text, multi-line, dropdown, number and checkbox fields with scripted defaults (`R-{next}`, `{inc:revision}`, `{date}`, `{branch}`, `{branch~main|release/.*}`), validated on the server.
 - **Multibranch jobs**: a branch regex per job; new branches are discovered by the poller and webhooks, each built on its own, branch chosen when triggering.
 - **Re-run from the failed step**: same commit and parameters, passed steps skipped, their uploads and `ctx.vars`
@@ -106,7 +106,7 @@ check out the repository, execute the pipeline and stream events back.
 |---|---|
 | `server/` | `server.py` (CLI), package `conduit_server/` (store, vault, accounts, runs, views, web router, `api/` routes per area, MCP, OIDC), web UI (`static/`) |
 | `sdk/conduit/` | Python SDK and CLI (standard library only): DSL, runner, agent, kit |
-| `deploy/` | Example config (`conduit.example.yaml`), Nomad ACL policies (`nomad/acl/`), Nomad jobs (`nomad/conduit.nomad.hcl` server + agent, `nomad/conduit-server.nomad.hcl` server only) and Conduit's own self-deploy pipeline (`conduit.pipeline.py`) |
+| `deploy/` | Example config (`conduit.example.yaml`), Nomad ACL policies (`nomad/acl/`), Nomad jobs (`nomad/conduit.nomad.hcl` server + agent, `nomad/conduit-server.nomad.hcl` server with an optional agent sidecar, `nomad/conduit-agent.nomad.hcl` agent only) and Conduit's own self-deploy pipeline (`conduit.pipeline.py`) |
 | `examples/` | Example pipelines: basics, Spring Boot, Nomad demo, a two-service shop with a release pipeline |
 | `Dockerfile` | One image `conduit-ci` for server and agent; the command picks the role (`serve`, `agent …`), see [Deployment](docs/deployment.md) |
 

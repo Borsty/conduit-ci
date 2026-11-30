@@ -1,9 +1,10 @@
 # API tests with Apidog
 
 `kit.apidog` runs the [Apidog CLI](https://www.npmjs.com/package/apidog-cli) (`apidog run`, npm package
-`apidog-cli`, major version 2 by default) in a Node container. It shows a live panel in the run view, and the JUnit
-report becomes test widgets, the per-pipeline trend and flaky-test data. A failed request or assertion fails the
-step, unless `check=False`.
+`apidog-cli`, major version 2 by default) in a Node container. It shows a live panel in the run view (requests and
+assertions so far, totals over every scenario of a suite or folder run and, with `upload_report`, a link to the
+uploaded Apidog report), and the JUnit report becomes test widgets, the per-pipeline trend and flaky-test data. A
+failed request or assertion fails the step, unless `check=False`.
 
 ```python
 from conduit import Pipeline, kit

@@ -133,7 +133,13 @@ group or job with `count = N`, give each a token (`server.py token …`) via a N
 [`deploy/nomad/conduit-server.nomad.hcl`](../deploy/nomad/conduit-server.nomad.hcl) runs just the server, for setups
 where the agents live elsewhere (a build VM, the `conduit-agent` Nomad job). It needs a Nomad host volume `conduit`
 holding `data/` and `keys/master.key` (owned by 99:100), registers service `conduit` with a router for `-var host=…`,
-and sets `CONDUIT_TRUSTED_PROXIES` (default 2: an edge proxy in front of the Traefik that reads the Nomad catalog).
+and sets `CONDUIT_TRUSTED_PROXIES` (variable `trusted_proxies`, default 2: an edge proxy in front of the Traefik that reads the
+Nomad catalog).
+
+Instance settings without editing the job file: every `CONDUIT_*` key of the Nomad Variable `nomad/jobs/conduit` becomes
+an environment variable of the server, e.g.
+`nomad var put -force nomad/jobs/conduit CONDUIT_KEEP_RUNS=50 CONDUIT_KEEP_DAYS=90`. Changing the variable restarts the
+server. Keys that are not `CONDUIT_*` (like `steps_token`) never reach it.
 
 ```sh
 nomad job run -var host=ci.example.com -var image_tag=1.0 deploy/nomad/conduit-server.nomad.hcl
@@ -151,8 +157,8 @@ only once promoted).
 server's allocation. Its token needs no setup, because the server creates it on first start in `keys/agent.token`, and
 the agent mounts the `conduit` volume read-only. The Docker socket and the workspace path come in as with the
 `conduit-agent` job: host volumes `docker-sock` and `conduit-work`, or `-var agent_mounts=bind`.
-`-var agent_steps_nomad=…` makes the step containers Nomad jobs; their token goes in key `steps_token` of
-`nomad/jobs/conduit`.
+`-var agent_steps_nomad=…` makes the step containers Nomad jobs (namespace `agent_steps_namespace`, default `ci`); their
+token goes in key `steps_token` of `nomad/jobs/conduit`. `agent_parallel` (default 2) sets `--parallel`.
 
 ```sh
 nomad job run -var host=ci.example.com -var image_tag=1.0 \
@@ -168,7 +174,8 @@ as its own job instead.
 
 [`deploy/nomad/conduit-agent.nomad.hcl`](../deploy/nomad/conduit-agent.nomad.hcl) runs the build agent as a separate
 Nomad job, so Nomad restarts it and a server rollout (often run by a pipeline on this very agent) leaves it alone.
-Steps still run as sibling containers on the client's Docker daemon. It needs two host volumes on the client:
+Steps still run as sibling containers on the client's Docker daemon. It needs two host volumes on the client (or `-var mounts=bind` for Docker bind mounts, if the client has
+`docker.volumes.enabled`):
 
 ```hcl
 host_volume "docker-sock"  { path = "/var/run/docker.sock" }   # root on the host: trusted pipelines only
@@ -191,10 +198,12 @@ The token is rendered to the task's `local/` directory, not `secrets/`: when Nom
 #### Step containers as Nomad jobs (optional)
 
 With `-var steps_nomad=http://127.0.0.1:4646` the agent starts every step container and every `ctx.service` as a
-Nomad batch job `ci-<run>-<n>` (namespace `ci`, meta `conduit_pipeline`, `conduit_run`, `conduit_host`), so builds
+Nomad batch job `ci-<run>-<n>` (namespace `steps_namespace`, default `ci`, meta `conduit_pipeline`, `conduit_run`, `conduit_host`, `conduit_kind`,
+`conduit_image`), so builds
 show up in the Nomad UI with their CPU and memory. Nomad only starts and stops the containers; commands still go in
 with `docker exec`, so the agent must share the Docker daemon with that Nomad client. Off (the default), steps use
-`docker run` as before. Setup:
+`docker run` as before. Either way, a step container is stopped as soon as no later step needs it, so a run holds only
+what its current steps use (a stopped Maven container no longer blocks the node until the run ends). Setup:
 
 ```sh
 # client config: plugin "docker" { config { volumes { enabled = true } } }   (workspace bind mount)
@@ -207,9 +216,9 @@ nomad var put -force nomad/jobs/conduit-agent token=<agent token> steps_token=<S
 | Agent variable | Default | |
 |---|---|---|
 | `CONDUIT_STEPS_NOMAD` | empty (off) | Nomad address as the agent sees it |
-| `CONDUIT_STEPS_NOMAD_NAMESPACE` | `default` (`ci` in the job file) | |
+| `CONDUIT_STEPS_NOMAD_NAMESPACE` | `default` (`ci` in the job file) | set from `steps_namespace` (`agent_steps_namespace` in the server job's sidecar) |
 | `CONDUIT_STEPS_NOMAD_NODE` | empty (`${node.unique.id}` in the job files) | Nomad node ID of the agent; step and service jobs are constrained to it, since the agent reaches their containers through its own Docker daemon. Without it, a cluster with several clients can place a step elsewhere and the step fails after 10 minutes |
-| `CONDUIT_STEPS_NOMAD_TOKEN` / `_TOKEN_FILE` | | token with `conduit-steps.policy.hcl` |
+| `CONDUIT_STEPS_NOMAD_TOKEN` / `_TOKEN_FILE` | | token with `conduit-steps.policy.hcl`; both job files set `_TOKEN_FILE` to `${NOMAD_TASK_DIR}/steps.token`, rendered from key `steps_token` |
 | `CONDUIT_STEPS_CPU` / `CONDUIT_STEPS_MEMORY` | 1000 MHz / 4096 MB | reservation per container (Maven, Snyk, …); memory is a hard limit (a step's `memory=` overrides it) |
 | `CONDUIT_STEPS_SIZES` | `amazon/aws-cli=250/512,hashicorp/nomad=250/512,node:22-alpine=1000/2048,maven=2000/4096,snyk/snyk:maven-3-jdk-21=2000/4096` | defaults per image (MHz/MB): a repository (any tag) or `repository:tag`, also behind a registry prefix; setting it replaces the whole list. `node:22-alpine` is `kit.NODE_IMAGE`, the Apidog CLI; `maven` and `snyk/snyk:maven-3-jdk-21` are `kit.MAVEN_IMAGE` and `kit.SNYK_MAVEN_IMAGE` |
 
@@ -221,10 +230,12 @@ restarts, no rescheduling). At start the agent purges `ci-*` jobs its host left 
 
 [`deploy/conduit.pipeline.py`](../deploy/conduit.pipeline.py) lets Conduit deploy itself. Create a job with the
 repository's https URL, branch `main`, file `deploy/conduit.pipeline.py` and **Watch branch** on. The server then checks
-the branch every `CONDUIT_POLL_INTERVAL` seconds (default 120, smart-HTTP ref lookup, no git binary or webhook needed)
+the branch every `CONDUIT_POLL_INTERVAL` seconds (default 120, at least 30, smart-HTTP ref lookup, no git binary or webhook needed)
 and queues a run for each new commit. The run builds `conduit-ci:<commit>` on an agent that shares the Docker
 daemon with the Nomad client, rolls it out as above and fails unless the public `/api/health` reports the new version.
-It needs the secrets `NOMAD_ADDR` and `NOMAD_TOKEN` (see below); `host` defaults to the server the agent talks to.
+It needs a Nomad cluster configured on the Deployments page (default name `default`, parameter `cluster` picks another);
+the address and token secrets named there (e.g. `NOMAD_ADDR`, `NOMAD_TOKEN`, see below) are what it uses.
+`host` defaults to the server the agent talks to.
 
 With the build parameter `agent_work_dir` (path of the agent's conduit-work host volume; optional `agent_steps_nomad`)
 the last step also updates the permanent agent to the same `conduit-ci:<commit>` image: it runs
@@ -234,12 +245,12 @@ it was rolled out with, and the step skips the rollout while it matches. On Noma
 takes no new runs and exits once its current runs are reported (Nomad kills it after `kill_timeout`, 30 s).
 
 **Publishing to a registry** (step *Publish image*) only runs when a run has the parameter `registry`, so start it by
-hand (▶ with parameters) and don't set `registry` as a job default:
+hand (▶ Build, which shows the parameters) and don't set `registry` as a job default:
 
 | Parameter | |
 |---|---|
 | `registry` | Repository, e.g. `sebastianjandt/conduit-ci` (Docker Hub) or `ghcr.io/owner/conduit-ci` |
-| `version` | Required, e.g. `1.2.0`; the verified image is retagged (no rebuild) and pushed as `<version>` only (no `latest`: it breaks with immutable tags); the UI and `/api/health` of that image show the commit |
+| `version` | Required, e.g. `1.2.0`; the verified image gets one `ENV` layer on top (no rebuild of the files) and is pushed as `<version>` only (no `latest`: it breaks with immutable tags); the UI and `/api/health` of that image show the commit |
 | `registry_secret` | Optional *Username / password* secret for `docker login` (Docker Hub: username + access token) |
 | `publish_gate` | `false` skips the approval that is asked for before the push |
 
@@ -257,7 +268,7 @@ nomad acl token create -name conduit -policy conduit-deploy      # SecretID -> C
 
 | Policy | Rules | For |
 |---|---|---|
-| `conduit-deploy` | `namespace "*"` write, `host_volume "*"` write | pipelines using `kit.nomad_deploy`, also covers the `--nomad` watcher |
+| `conduit-deploy` | `namespace "*"` write, `host_volume "*"` write, `agent` read | pipelines using `kit.nomad_deploy`, also covers the `--nomad` watcher. `agent` read lets the deploy step read the Nomad version and pick the matching `hashicorp/nomad` image |
 | `conduit-watch` | `namespace "*"` read | an agent that only reports live status |
 
 Store the token as secret `NOMAD_TOKEN` (globally or per workspace) and set it as the cluster's token secret on the

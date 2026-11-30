@@ -127,12 +127,12 @@ Write it so it works in all three modes: offline, on an agent, and with `--no-do
 ### New widgets and event kinds
 
 Events are a fixed vocabulary between agent and server: `run_start`, `step_start`, `step_end`, `run_end`,
-`log`, `ui`, `artifact`, `deploy` and `approval`. The server stores unknown kinds but does nothing with them, and the web UI
+`log`, `ui`, `artifact`, `tests`, `deploy`, `approval` and `route`. The server stores unknown kinds but does nothing with them, and the web UI
 only draws the widget types listed in [pipelines.md](pipelines.md#ui-widgets). A new kind or widget therefore
 needs three changes together:
 
 1. SDK: the method in `Context`/`UI` that emits it (`runner.py`).
-2. Server: handling in `_Batch.add` in `server/conduit_server/runs.py` (called by `apply_events`) if it changes stored state.
+2. Server: an `on_<kind>` method on `_Batch` in `server/conduit_server/runs.py` (`_Batch.add` calls it; `apply_events` feeds `add`) if it changes stored state.
 3. UI: rendering in `server/static/app.js` (the run view's widget renderer).
 
 Prefer composing the existing widgets (`table`, `markdown`, `link`) before adding a new type.

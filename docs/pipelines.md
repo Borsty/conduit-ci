@@ -10,7 +10,7 @@ p = Pipeline("shop-api", image="maven:3.9-eclipse-temurin-21", caches={"m2": "/r
 
 @p.step()
 def build(ctx):
-    kit.maven(ctx, "verify")                       # runs mvn, JUnit results in the Tests card + widgets
+    kit.maven(ctx, "verify")                       # runs mvn, JUnit results in the Results lane + widgets
 
 @p.step(needs=[build], image="host")
 def image(ctx):
@@ -107,10 +107,10 @@ the filter is refused with 400. The pipeline card shows the latest run per branc
 | `after` | Ordering only: runs after these, even if they failed (cleanup, reports). |
 | `image` | Container image for this step; default is the pipeline's `image`. `"host"` runs on the agent itself. |
 | `allow_failure` | A failure is shown as such but does not fail the run. |
-| `memory` | MB, hard limit of the step's container (e.g. `memory=8192` for a Snyk scan of a large Maven project). Default with Nomad step containers: the image's size from the agent's `CONDUIT_STEPS_SIZES` (AWS CLI and Nomad 512, `kit.NODE_IMAGE` 2048), else `CONDUIT_STEPS_MEMORY` (4096); unlimited with plain Docker. With Nomad it is also the reservation: the container is placed on any node with that much free, so `memory=2048` asks for less than the default. Steps with the same image share a container only if their `memory` matches too. |
+| `memory` | MB, hard limit of the step's container (e.g. `memory=8192` for a Snyk scan of a large Maven project). Default with Nomad step containers: the image's size from the agent's `CONDUIT_STEPS_SIZES` (AWS CLI and Nomad 512, `kit.NODE_IMAGE` 2048, Maven 4096), else `CONDUIT_STEPS_MEMORY` (4096); unlimited with plain Docker. With Nomad it is also the reservation: the container is placed on any node with that much free, so `memory=2048` asks for less than the default. Steps with the same image share a container only if their `memory` matches too. |
 | `title` | Shown instead of the name in the run view (the name stays the id for `needs`, tabs and logs). |
 | `description` | One line under the title; default: the first line of the docstring. |
-| `when` | Condition; skips the step when not met (steps that `need` it are skipped too). `callable(ctx) -> bool`, or on build parameters: `"publish"` (true: anything but empty/false/0/no/off), `"!publish"` (the opposite), or `{"env": "prod", "region": ["eu", "us"], "tag": re.compile(r"v\d+")}` (all must match: equal, one of a list, whole-value regex). Parameter conditions are shown on the step in the run graph. |
+| `when` | Condition; skips the step when not met (steps that `need` it are skipped too). `callable(ctx) -> bool`, or on build parameters: `"publish"` (true: anything but empty/false/0/no/off), `"!publish"` (the opposite), or `{"env": "prod", "region": ["eu", "us"], "tag": re.compile(r"v\d+")}` (all must match: equal, one of a list, whole-value regex). Parameter conditions are shown in the step's header in the run view. |
 
 ### Conditional steps
 
@@ -122,15 +122,17 @@ def push_image(ctx): ...
 def deploy(ctx): ...                               # skipped (with push_image) when publish is false
 ```
 
-A skipped step shows the reason in the run graph ("condition not met (publish)", "dependency skipped").
+A skipped step shows the reason in its header and log ("condition not met (publish)", "dependency skipped").
 
 Steps without a relation run in parallel, at most `Pipeline(parallel=N)` at once (`1` = sequential).
 Cycles and unknown dependencies are reported before anything runs.
 
 ## Containers
 
-- One container per image and run: steps with the same image share it (state such as installed packages carries
-  over), steps with a different image get their own.
+- One container per image (and `memory`) and run: steps with the same image share it (state such as installed
+  packages carries over), steps with a different image get their own.
+- A container is stopped as soon as no pending or running step needs its image any more, so a run holds only what
+  its current steps use (on Nomad it frees the node). A later `ctx.sh(image=…)` starts it again from scratch.
 - The pipeline's directory is mounted at `/workspace` (also `$CONDUIT_WORKSPACE`).
 - `Pipeline(env={...})` sets environment variables in every step; `ctx.sh(cmd, env={...})` per command.
 - `Pipeline(caches={"m2": "/root/.m2"})` mounts the named volume `conduit-cache-m2` into every step container.
@@ -144,6 +146,7 @@ Cycles and unknown dependencies are reported before anything runs.
 | `ctx.sh(cmd, env=None, check=True, image=None)` | Run a shell command in the step's container. Returns the exit code; raises on failure if `check`. |
 | `ctx.log(text)` | Write a line to the step log. |
 | `ctx.secret_file(name)` | Writes a secret (e.g. type *Config file*: a Maven `settings.xml`, `.npmrc`, kubeconfig) to `.conduit-secrets/<name>` in the workspace and returns that relative path, valid in `ctx.sh` on the host and in containers: `ctx.sh(f"mvn -s {ctx.secret_file('MAVEN_SETTINGS')} deploy")`. Deleted when the run ends; its content is not masked line by line, so don't print it, and keep `.conduit-secrets/` out of anything you commit or archive. |
+| `ctx.write_secret_file(name, value)` | Like `secret_file` for a value the step made itself (e.g. a token): writes it to `.conduit-secrets/<name>` and returns the relative path. Same rules: deleted when the run ends, not masked line by line. |
 | `ctx.id_token(audience, environment=None, ttl=None)` | Short-lived OIDC token signed by the server for cloud federation (AWS, …); only in runs an agent claimed. Usually via `kit.cloud_auth`, see [Cloud access](cloud-auth.md). |
 | `ctx.path(rel, image=None)` | Absolute path of a workspace file as a command in `image` sees it (`/workspace/…` in containers). |
 | `ctx.login(name)` | A *Username / password* secret as `(user, password)`; the password is masked in the log. |
@@ -160,7 +163,7 @@ Cycles and unknown dependencies are reported before anything runs.
 | `ctx.artifact(name, type="image", digest=None)` | Record a build artifact for the Deployments page. |
 | `ctx.upload(*globs, required=True)` | Keep workspace files with the run (e.g. `"dist/*.tar.gz"`), stored under their relative path and downloadable in the run view. No match fails the step unless `required=False`. Returns the names. |
 | `ctx.download(name, run=None, dest=None)` | Fetch an artifact of this run (or of run `run`) into the workspace; returns the path. |
-| `ctx.test_report(*globs, label="", fail=True, upload=False)` | Read JUnit XML reports (Surefire/Failsafe `"**/surefire-reports/TEST-*.xml"`, pytest `--junitxml`, Apidog `apidog run … -r junit`, anything JUnit-shaped) and attach them to the run: counts, a per-pipeline trend and the failing cases in the run view (up to 200 cases per report). Fails the step if a test failed or errored, unless `fail=False`; `upload=True` also keeps the XML files as artifacts. Run the test command with `check=False` so the report is read even when it exits non-zero. |
+| `ctx.test_report(*globs, label="", fail=True, upload=False)` | Read JUnit XML reports (Surefire/Failsafe `"**/surefire-reports/TEST-*.xml"`, pytest `--junitxml`, Apidog `apidog run … -r junit`, anything JUnit-shaped) and attach them to the run: counts, a per-pipeline trend and the failing cases in the run view (up to 2000 cases per report, failures first). Fails the step if a test failed or errored, unless `fail=False`; `upload=True` also keeps the XML files as artifacts. Run the test command with `check=False` so the report is read even when it exits non-zero. |
 | `ctx.cluster(name)` | The configured Nomad cluster `name` of the run's workspace: `addr_secret`, `token_secret`, `props` (its properties, a dict); used by `kit.nomad_deploy`. |
 | `ctx.deployed(job, cluster="default", image=None, namespace="default")` | Record a deployment (done by `kit.nomad_deploy`). |
 | `ctx.trigger(*jobs, params=None, wait=True, timeout=3600)` | Start other pipelines on the server, wait for all, return `{job: status}`. |
@@ -194,6 +197,7 @@ def services(ctx):
 - `wait_http` polls from a throw-away `busybox` container inside the network; `wait_log` waits for text in the log.
 - At the end of the run the last 60 log lines of each service are attached (`svc:<name>`), then containers and
   network are removed.
+- `ctx.service_logs(name, tail=200)` returns the last `tail` log lines of a service as text (empty if the service is unknown).
 - Without Docker (`--no-docker`) `port` is published on `127.0.0.1`.
 
 ## Release flows
@@ -243,7 +247,7 @@ Who may approve, and whether `auto` is honoured, is set per workspace (`approver
 
 ## Deployments and Nomad
 
-`kit.nomad_deploy(ctx, jobfile, vars=None, cluster="default", namespace=None, job=None, image_ref=None, fill=None, fill_secret=None)`
+`kit.nomad_deploy(ctx, jobfile, vars=None, cluster="default", image=None, plan_only=False, job=None, namespace=None, image_ref=None, fill=None, fill_secret=None)`
 runs `nomad job plan` and `nomad job run` in a container on a **configured cluster** and records the deployment.
 Clusters are set up on the **Deployments** page (*+ Cluster*: name, secret holding the address, secret holding the
 token) in the workspace of the pipeline; the pipeline only names the cluster, never secrets. A cluster that is not
@@ -267,7 +271,7 @@ then use `JENKINS` or your own regex. Every placeholder needs a value. The fille
 
 The nomad CLI runs in `hashicorp/nomad:<version>` matching the cluster: the step asks the cluster's Nomad for its
 version (`/v1/agent/self`, from the agent host). That needs `agent { policy = "read" }` in the token's policy; without
-it (or if Nomad is unreachable) the step logs why and uses `kit.NOMAD_IMAGE`. `image=` overrides both.
+it (or if Nomad is unreachable) the step logs why and uses `kit.NOMAD_IMAGE`. `image=` overrides both. `plan_only=True` stops after `nomad job plan`.
 
 The **Deployments** page shows
 built images, deployments, and per cluster the live job status, rollout and allocations. The live data comes from an
@@ -278,15 +282,15 @@ from the secrets named on the cluster. Which Nomad ACL policy the token needs: [
 
 | Function | |
 |---|---|
-| `kit.maven(ctx, goals="verify", args="")`, `kit.gradle(ctx, tasks="build")` | Build with caches; JUnit results in the Tests card (every case) and as widgets |
-| `kit.junit(ctx, pattern, label)` | JUnit XML into the Tests card (via `ctx.test_report`, never fails the step) plus a count widget (and a pass-rate bar when tests failed); clicking the widget opens the list of all cases |
+| `kit.maven(ctx, goals="verify", args="")`, `kit.gradle(ctx, tasks="build")` | Build with caches; JUnit results in the Results lane (every case) and as widgets |
+| `kit.junit(ctx, pattern, label)` | JUnit XML into the Results lane (via `ctx.test_report`, never fails the step) plus a count widget (and a pass-rate bar when tests failed); clicking the widget opens the list of all cases |
 | `kit.snyk(ctx, mode, threshold="high", report_only=False, debug=False)` | Snyk `test` / `code` / `container` / `iac`, secret `SNYK_TOKEN`; fails at `threshold`. `report_only=True`: findings never fail the step; a scan that could not run (token, network, no project) marks it yellow (`allowed_failure`), the run goes on. `debug=True`: `snyk -d`, shows the output of the build tool Snyk runs (e.g. for `Child process failed`) |
 | `kit.ecr_login(ctx, registry, auth=None)` | `docker login` to ECR; `auth` from `kit.cloud_auth` (`"aws-keys"` or `"aws"` with `image=kit.AWS_CLI_IMAGE`). Returns `{"DOCKER_CONFIG": …}` for `docker_build`/`docker_push` |
 | `kit.fill_placeholders(ctx, src, secret=None, pattern=kit.placeholders.JENKINS, cluster=None)` | Fills `{{PROPERTY_X}}` (or `kit.placeholders.PLAIN`: `{{key}}`) in `src` from the properties of a configured `cluster` and/or a properties secret (secret wins; missing keys fail the step) into `.conduit-secrets/…`; returns that path, e.g. for `kit.nomad_deploy` |
 | `kit.apidog(ctx, suite=…/scenario=…/folder=…/case=…/collection=…, environment=…, base_url=…, env_vars=…)` | Apidog CLI run: token secret `APIDOG_ACCESS_TOKEN`, project/branch, target host and variables (also from secrets), JUnit report and live panel; see [API tests with Apidog](apidog.md) |
 | `kit.nomad_deploy(...)` | See above |
 | `kit.terraform(ctx, dir, auth=…, apply_auth=…)` | init → plan → summary → approval → apply of the saved plan, outputs; see [Cloud access & Terraform](cloud-auth.md) |
-| `kit.cloud_auth(ctx, "aws", role_arn=…)` | Environment for AWS via OIDC (no stored keys) |
+| `kit.cloud_auth(ctx, "aws", role_arn=…)` | Environment for AWS via OIDC (no stored keys); `"aws-keys"` instead uses the static keys of a secret (`secret="AWS_KEYS"`, `ACCESS_KEY_ID:SECRET_ACCESS_KEY`). The provider functions are not exported by `kit`; `cloud_auth` is the entry point |
 | `kit.route`, `kit.gate`, `kit.not_manual` | Release decision matrix |
 | `kit.weekend_gate(ctx, override="weekend_override", days=kit.window.WEEKEND, tz="Europe/Berlin")` | First call in a prod step: fails it Friday to Sunday (in `tz`) unless the build parameter `override` is true (declare it with `p.param("weekend_override", type="bool", default="false")`); an override shows a warning badge. Jenkins: `preventWeekendDeployment` |
 
@@ -321,8 +325,8 @@ a later step that needs a file from an earlier one should `ctx.upload` it.
 
 The run view reads the step logs and shows a progress panel for each `docker build` (BuildKit steps with
 done/cached/error and their times, or `Step n/m` of the legacy builder), each Maven build (module n/m of the
-reactor, current plugin goal, test counts, reactor summary) and each `nomad job plan`/`nomad job run` (plan changes,
-evaluation → deployment, desired/placed/healthy per task group) and each `apidog run` (Apidog CLI test scenarios:
+reactor, current plugin goal, test counts, reactor summary) and each `nomad job plan`/`nomad job run` (the changed fields as task › block › field, old → new,
+evaluation → deployment, desired/placed/healthy per task group) and each `apidog run` or `npx apidog-cli@2 run` (Apidog CLI test scenarios:
 requests and assertions passed/failed, current folder and request, failed checks per request, iteration n/m, and the
 summary table at the end; keep the default `cli` reporter) and each `terraform plan`/`apply`/`destroy` (resources
 to create/update/destroy/replace, the plan counts, then per resource running/done with its time, `Apply complete!`
@@ -339,11 +343,11 @@ also shows the time since the last output.
 
 ## Finding things in logs and flaky tests
 
-**Log search** (page *Runs*, `GET /api/search/logs?q=…[&pipeline=…][&ws=…]`): log lines containing the text
-(case-insensitive for ASCII, at least 3 characters) in the newest 500 runs, newest first, up to 100 hits. Logs are
+**Log search** (page *Runs*, `GET /api/search/logs?q=…[&pipeline=…][&ws=…][&limit=N]`): log lines containing the text
+(case-insensitive for ASCII, at least 3 characters) in the newest 500 runs, newest first, up to 100 hits in the UI (`limit`: default 50, at most 200). Logs are
 stored masked, so a search never finds a secret value.
 
-**Flaky tests** (test card in the run view, `GET /api/pipelines/<name>/flaky`): within the last 30 runs that reported
+**Flaky tests** (Tests summary in the run view's Results lane, `GET /api/pipelines/<name>/flaky`): within the last 30 runs that reported
 tests, a case is flaky when its result changed at least twice, or when it failed and passed on the same commit
 (typically a re-run). A case that broke once and stayed broken, or was fixed once, is not flaky. Only failing cases are
 stored, so a case counts as passed in a run whose report with the same label does not list it.

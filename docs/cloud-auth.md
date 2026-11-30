@@ -61,7 +61,8 @@ The server refuses (HTTP 403, audit entry `idtoken.denied`) unless all of these 
   `conduit run --report` runs never get tokens, because they could report any branch name;
 - the step is running (or waiting for its approval);
 - the run has a branch, and the workspace, pipeline and branch names contain no `:`;
-- with `environment`: a human **approved this step** (`ctx.approve`) first. `approved_by` names that person.
+- with `environment`: it uses only letters, digits, `_` and `-` (at most 32), and a human **approved this step**
+  (`ctx.approve`) first. `approved_by` names that person.
 
 A token that was handed out is logged as `idtoken.issued` with its `sub`. The token value is masked in the logs and
 written only to `.conduit-secrets/`, which is deleted at the end of the run.
@@ -103,7 +104,7 @@ written only to `.conduit-secrets/`, which is deleted at the end of the run.
 3. Give the plan role read access plus access to the state backend (S3 bucket, DynamoDB lock table). Give the apply
    role what the configuration manages.
 
-`kit.cloud_auth(ctx, "aws", role_arn=..., region=..., environment=None, session_name=None, ttl=None, image=None)`
+`kit.cloud_auth(ctx, "aws", role_arn=..., region=..., environment=None, audience="sts.amazonaws.com", session_name=None, ttl=None, image=None)`
 returns the environment for `ctx.sh`: `AWS_ROLE_ARN`, `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_ROLE_SESSION_NAME`
 (`conduit-<pipeline>-<run number>`, visible in CloudTrail), `AWS_STS_REGIONAL_ENDPOINTS` and the region. The AWS
 CLI, the SDKs and the Terraform AWS provider pick these up by themselves:
