@@ -221,7 +221,7 @@ job "conduit" {
       labels   = [task.value]
       content {
         driver       = "docker"
-        kill_timeout = "5m" # finish the current run on a stop; the client's max_kill_timeout caps it
+        kill_timeout = "30s" # finish the current run on a stop; at most the client's max_kill_timeout, below progress_deadline
 
         lifecycle {
           hook    = "poststart" # the server creates the agent token on start
