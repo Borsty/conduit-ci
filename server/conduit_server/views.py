@@ -74,7 +74,7 @@ def monitor(ws=None) -> dict:
                            if r["status"] == "success" and r["started"] and r["finished"])
         last = recent[0] if recent else None
         if last:
-            last = {k: last[k] for k in ("id", "number", "status", "created", "started", "finished", "steps", "source")} | {
+            last = {k: last[k] for k in ("id", "number", "status", "waiting", "created", "started", "finished", "steps", "source")} | {
                 "meta": {k: last["meta"].get(k, "") for k in ("branch", "commit", "message", "by", "route", "parent")}}
         out.append({"pipeline": pl, "last": last, "history": [r["status"] for r in recent],
                     "typical": durations[len(durations) // 2] if durations else None})

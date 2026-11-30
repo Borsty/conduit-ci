@@ -9,13 +9,13 @@ body.mon { display: flex; flex-direction: column; height: 100vh; overflow: hidde
 #tiles { flex: 1; display: grid; gap: 1.6vh 1.2vw; grid-template-columns: repeat(var(--cols, 3), 1fr); grid-auto-rows: 1fr; min-height: 0; }
 .tile { --c: var(--dim); border-radius: 18px; padding: 2.2vh 1.6vw; display: flex; flex-direction: column; gap: 1vh; min-height: 0; overflow: hidden; position: relative;
   background: linear-gradient(150deg, color-mix(in srgb, var(--c) 30%, var(--panel)), color-mix(in srgb, var(--c) 8%, var(--panel)) 70%); border: 2px solid color-mix(in srgb, var(--c) 55%, transparent); }
-.tile.success { --c: var(--ok); } .tile.failed { --c: var(--err); } .tile.running, .tile.starting { --c: var(--run); }
+.tile.success { --c: var(--ok); } .tile.failed { --c: var(--err); } .tile.running, .tile.starting { --c: var(--run); } .tile.waiting { --c: var(--warn); }
 .tile.queued { --c: var(--mute); } .tile.cancelled { --c: var(--dim); }
 .tile.failed { animation: alarm 2.4s ease-in-out infinite; }
 @keyframes alarm { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--err) 35%, transparent); } }
 .tile .nm { font-size: clamp(18px, calc(var(--fs, 1) * 2.4vw), 64px); font-weight: 750; letter-spacing: -.02em; line-height: 1.1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile .stt { font-size: clamp(13px, calc(var(--fs, 1) * 1.4vw), 34px); font-weight: 650; color: var(--c); display: flex; gap: .6em; align-items: center; }
-.tile.running .stt::before, .tile.starting .stt::before { content: ""; width: .6em; height: .6em; border-radius: 50%; background: var(--c); animation: pulse 1.2s infinite; }
+.tile.running .stt::before, .tile.starting .stt::before, .tile.waiting .stt::before { content: ""; width: .6em; height: .6em; border-radius: 50%; background: var(--c); animation: pulse 1.2s infinite; }
 .tile .info { color: var(--mute); font-size: clamp(11px, calc(var(--fs, 1) * 1vw), 22px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile .info b { color: var(--ink); font-weight: 600; }
 .tile .steps { display: flex; gap: 4px; margin-top: auto; }

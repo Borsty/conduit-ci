@@ -14,6 +14,8 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const ago = t => { if (!t) return '–'; const s = Date.now() / 1000 - t; if (s < 60) return 'just now'; if (s < 3600) return `${Math.floor(s / 60)} min ago`; if (s < 86400) return `${Math.floor(s / 3600)} h ago`; return new Date(t * 1000).toLocaleDateString('en-GB'); };
 const dur = s => s == null ? '–' : s < 60 ? `${s.toFixed(1)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
 const ST = { success: 'success', failed: 'failed', running: 'running', starting: 'starting', queued: 'queued', pending: 'pending', skipped: 'skipped', cancelled: 'cancelled', allowed_failure: 'failure allowed', waiting: 'awaiting approval' };
+// run status as shown: "awaiting approval" while a step waits for a human
+const rst = r => r?.waiting ? 'waiting' : r?.status;
 const st = s => `<span class="st ${esc(s)}">${esc(ST[s] || s)}</span>`;
 const COL = { success: 'var(--ok)', failed: 'var(--err)', running: 'var(--run)', starting: 'var(--run)', allowed_failure: 'var(--warn)', waiting: 'var(--warn)' };
 
@@ -134,7 +136,7 @@ async function viewHome() {
   const days = Array.from({ length: 14 }, (_, d) => m.per_day.find(x => x.d === 13 - d) || { n: 0, ok: 0, bad: 0 });
   const peak = Math.max(1, ...days.map(d => d.n));
   const bars = days.map((d, i) => `<i title="${13 - i ? `${13 - i} d ago` : 'last 24 h'}: ${d.n} runs, ${d.ok || 0} ok, ${d.bad || 0} failed" style="height:${4 + 96 * d.n / peak}%;--ok-p:${d.n ? 100 * (d.ok || 0) / d.n : 0}%;--fl:${d.n ? 100 * (d.bad || 0) / d.n : 0}%"></i>`).join('');
-  const row = n => { const r = last[n]; return `<a class="fav" href="${r ? `#/runs/${r.id}` : '#/'}">${r ? st(r.status) : '<span class="st pending">never</span>'}<span class="name">${esc(n)}</span><span class="sub">${r ? `#${r.number} ${ago(r.created)}` : ''}</span></a>`; };
+  const row = n => { const r = last[n]; return `<a class="fav" href="${r ? `#/runs/${r.id}` : '#/'}">${r ? st(rst(r)) : '<span class="st pending">never</span>'}<span class="name">${esc(n)}</span><span class="sub">${r ? `#${r.number} ${ago(r.created)}` : ''}</span></a>`; };
   const favHtml = favs.map(f => {
     if (f.kind === 'pipeline') return `<div class="favrow">${row(f.key)}${star(favs, 'pipeline', f.key)}</div>`;
     const inside = pipes.filter(n => { const d = folderOf(n); return d === f.key || d.startsWith(f.key + '/'); });
@@ -148,7 +150,7 @@ async function viewHome() {
     <div class="card"><div class="sub" style="margin-bottom:6px">Runs per day, 14 days (green ok, red failed)</div><div class="days">${bars}</div></div>
     <h2>Favourites</h2>${favHtml || '<div class="empty">No favourites yet. Star pipelines or folders (☆) on the <a href="#/">Pipelines</a> page.</div>'}
     <h2>Failing now</h2>${failing.length ? failing.map(n => `<div class="favrow">${row(n)}</div>`).join('') : '<div class="empty">Nothing failing. 🎉</div>'}
-    <h2>Recent runs</h2>${runs.slice(0, 8).map(r => `<div class="favrow">${row(r.pipeline).replace(/href="[^"]*"/, `href="#/runs/${r.id}"`).replace(/#\d+ [^<]*/, `#${r.number} ${ago(r.created)}`).replace(/<span class="st[^]*?<\/span>/, st(r.status))}</div>`).join('') || '<div class="empty">no runs yet</div>'}`;
+    <h2>Recent runs</h2>${runs.slice(0, 8).map(r => `<div class="favrow">${row(r.pipeline).replace(/href="[^"]*"/, `href="#/runs/${r.id}"`).replace(/#\d+ [^<]*/, `#${r.number} ${ago(r.created)}`).replace(/<span class="st[^]*?<\/span>/, st(rst(r)))}</div>`).join('') || '<div class="empty">no runs yet</div>'}`;
   timer = setInterval(() => { if (location.hash === '#/home' && !document.hidden) viewHomeQuiet(); }, 15000);
 }
 async function viewHomeQuiet() { const y = scrollY; clearInterval(timer); await viewHome(); scrollTo(0, y); }
@@ -261,7 +263,7 @@ function drawPipelines() {
     const { n, job, rs } = i, last = rs[0];
     const spark = rs.slice(0, 20).reverse().map(r => `<i style="--c:${COL[r.status] || 'var(--dim)'};height:${30 + Math.min(70, ((r.finished || 0) - (r.started || 0)) * 8)}%"></i>`).join('');
     return `<div class="card pipe" data-go="${last ? `#/runs/${last.id}` : '#/'}">
-      <div class="top"><span class="name">${esc(n)}</span>${star(favs, 'pipeline', n)}${last ? st(last.status) : '<span class="st pending">never</span>'}</div>
+      <div class="top"><span class="name">${esc(n)}</span>${star(favs, 'pipeline', n)}${last ? st(rst(last)) : '<span class="st pending">never</span>'}</div>
       <div class="spark">${spark || '<span class="sub">no runs yet</span>'}</div>
       ${i.tags.length || (i.folder && view.group !== 'folder') ? `<div class="tags">${i.folder && view.group !== 'folder' ? `<span class="fold">📁 ${esc(i.folder)}</span>` : ''}${i.tags.map(t => tagChip(t, t === view.tag)).join('')}</div>` : ''}
       ${job?.branch_runs?.length ? `<div class="brs">${job.branch_runs.slice(0, 12).map(r => `<a href="#/runs/${r.id}" title="${esc(ST[r.status] || r.status)} · #${r.number}"><i style="--c:${COL[r.status] || 'var(--dim)'}"></i>${esc(r.meta.ref || '?')}</a>`).join('')}</div>` : ''}
@@ -408,7 +410,7 @@ function drawRunList(runs) {
   const box = document.getElementById('runlist'); if (!box) return;
   document.getElementById('runcount').textContent = `the last ${runs.length} · live`;
   box.innerHTML = runs.length ? `<table class="runs"><thead><tr><th>Status</th><th>Pipeline</th><th>Source</th><th>Commit</th><th>Duration</th><th>Started</th></tr></thead><tbody>
-    ${runs.map(r => `<tr class="click" data-go="#/runs/${r.id}"><td>${st(r.status)}</td><td><b>${esc(r.pipeline)}</b> <span class="sub">#${r.number}</span></td>
+    ${runs.map(r => `<tr class="click" data-go="#/runs/${r.id}"><td>${st(rst(r))}</td><td><b>${esc(r.pipeline)}</b> <span class="sub">#${r.number}</span></td>
       <td>${esc(r.source)}${r.meta.route ? ` · <b>${esc(ROUTE[r.meta.route] || r.meta.route)}</b>` : ''}${r.agent ? ` · <span class="sub">${esc(r.agent)}</span>` : r.meta.host ? ` · <span class="sub">${esc(r.meta.host)}</span>` : ''}</td>
       <td class="mono">${r.meta.ref ? `<span class="tag">⎇ ${esc(r.meta.ref)}</span> ` : ''}${esc(r.meta.commit || '')} <span class="sub">${esc((r.meta.message || '').slice(0, 50))}</span></td>
       <td class="nw">${r.finished && r.started ? dur(r.finished - r.started) : r.started && ACTIVE.includes(r.status) ? dur(Date.now() / 1000 - r.started) + '…' : '–'}</td><td class="nw">${ago(r.created)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No runs yet.</div>';
@@ -446,7 +448,7 @@ async function searchLogs() {
   box.innerHTML = '<div class="empty">searching …</div>';
   const hits = await api('/search/logs?limit=100&q=' + encodeURIComponent(LOGQ) + wsq('&')).catch(e => { toast(e.message); return []; });
   const mark = t => esc(t).replace(new RegExp(esc(LOGQ).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), m => `<mark>${m}</mark>`);
-  box.innerHTML = `<div class="card" style="padding:4px 8px;margin-bottom:16px"><h2 style="padding:10px 8px 0">${hits.length}${hits.length === 100 ? '+' : ''} log line${hits.length === 1 ? '' : 's'} with “${esc(LOGQ)}”</h2>${hits.length ? `<table class="runs"><tbody>${hits.map(h => `<tr class="click" data-go="#/runs/${h.run}"><td>${st(h.status)}</td><td><b>${esc(h.pipeline)}</b> #${h.number}</td><td class="sub">${esc(h.step || '')}</td><td class="mono" style="white-space:pre-wrap;word-break:break-all">${mark(h.text)}</td><td class="sub">${ago(h.t)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nothing found.</div>'}</div>`;
+  box.innerHTML = `<div class="card" style="padding:4px 8px;margin-bottom:16px"><h2 style="padding:10px 8px 0">${hits.length}${hits.length === 100 ? '+' : ''} log line${hits.length === 1 ? '' : 's'} with “${esc(LOGQ)}”</h2>${hits.length ? `<table class="runs"><tbody>${hits.map(h => `<tr class="click" data-go="#/runs/${h.run}"><td>${st(rst(h))}</td><td><b>${esc(h.pipeline)}</b> #${h.number}</td><td class="sub">${esc(h.step || '')}</td><td class="mono" style="white-space:pre-wrap;word-break:break-all">${mark(h.text)}</td><td class="sub">${ago(h.t)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nothing found.</div>'}</div>`;
 }
 
 const RUN = { id: null, after: 0, events: [], step: null, run: null, open: {} };
@@ -524,13 +526,13 @@ function drawRun(run) {
   const widgets = RUN.events.filter(e => e.kind === 'ui' && e.widget.type !== 'theme' && (!RUN.step || e.widget.step === RUN.step)).map(e => widget(e.widget)).join('');
   const m = run.meta;
   main.innerHTML = `<div class="runhead"><div class="row"><a href="${esc(BACK[0])}" class="sub">← ${BACK[1]}</a></div>
-    <div class="row" style="margin-top:8px"><h1>${esc(theme.title || run.pipeline)} <span class="sub">#${run.number}</span></h1>${st(run.status)}<span class="sp" style="flex:1"></span>
+    <div class="row" style="margin-top:8px"><h1>${esc(theme.title || run.pipeline)} <span class="sub">#${run.number}</span></h1>${st(rst(run))}<span class="sp" style="flex:1"></span>
     ${run.status === 'queued' ? `<button class="btn sm danger" data-act="cancel" data-id="${run.id}">Cancel</button>` : ['starting', 'running'].includes(run.status) ? (run.cancel_req ? '<span class="sub">aborting…</span>' : `<button class="btn sm danger" data-act="cancel" data-id="${run.id}">■ Abort</button>`) : ''}
     ${run.job && ['failed', 'cancelled'].includes(run.status) && (run.steps || []).some(s => s.status === 'success') ? `<button class="btn sm" data-act="rerun" data-id="${run.id}" title="New run of the same commit that skips the steps that passed">↻ From failed step</button>` : ''}
     ${run.job ? `<button class="btn sm pri" data-act="trigger" data-id="${run.job}">▶ Build</button>` : ''}</div>
     <div class="meta" style="margin-top:8px"><span>⏱ ${runtime}${eta != null ? ` · ETA ~${dur(eta)}` : ''}</span>${RUN.times?.total && !['running', 'starting'].includes(run.status) ? `<span class="sub" title="median of the last ${RUN.times.runs} successful runs">usually ${dur(RUN.times.total)}</span>` : ''}<span>${esc(run.source)}${run.agent ? ' · ' + esc(run.agent) : ''}</span>${m.host ? `<span>🖥 ${esc(m.host)}</span>` : ''}${m.branch ? `<span>⎇ ${esc(m.branch)}</span>` : ''}${m.commit ? `<span class="mono">${esc(m.commit)} ${esc(m.message || '')}</span>` : ''}<span>by ${esc(m.by || '?')}</span><span>${ago(run.created)}</span>${m.route ? `<span>Route: <b>${esc(ROUTE[m.route] || m.route)}</b></span>` : ''}${m.parent ? `<span>↖ <a href="#/runs/${esc(m.parent)}">Release-Run</a></span>` : ''}${m.rerun_of ? `<span>↻ <a href="#/runs/${esc(m.rerun_of)}">re-run of #${esc(m.rerun_number)}</a></span>` : ''}${m.params && Object.keys(m.params).length ? `<span class="mono">${esc(Object.entries(m.params).map(([k, v]) => k + '=' + v).join(' '))}</span>` : ''}</div></div>
     ${(RUN.appr || []).filter(a => a.status === 'pending').map(a => `<div class="card approval"><b>⏸ ${esc(a.step)}</b> awaits approval: ${esc(a.message)} <span class="sp" style="flex:1"></span><button class="btn sm pri" data-act="approve" data-id="${run.id}" data-step="${esc(a.step)}">✓ Approve</button> <button class="btn sm danger" data-act="reject" data-id="${run.id}" data-step="${esc(a.step)}">Reject</button></div>`).join('')}
-    ${RUN.kids?.length ? `<div class="card" style="margin-bottom:16px"><h2>Triggered pipelines</h2><table class="runs"><tbody>${RUN.kids.map(k => `<tr class="click" data-go="#/runs/${k.id}"><td>${st(k.status)}</td><td><b>${esc(k.pipeline)}</b> #${k.number}</td><td class="mono">${esc(Object.entries(k.meta.params || {}).map(([a, b]) => a + '=' + b).join(' '))}</td><td>${k.finished && k.started ? dur(k.finished - k.started) : '–'}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${RUN.kids?.length ? `<div class="card" style="margin-bottom:16px"><h2>Triggered pipelines</h2><table class="runs"><tbody>${RUN.kids.map(k => `<tr class="click" data-go="#/runs/${k.id}"><td>${st(rst(k))}</td><td><b>${esc(k.pipeline)}</b> #${k.number}</td><td class="mono">${esc(Object.entries(k.meta.params || {}).map(([a, b]) => a + '=' + b).join(' '))}</td><td>${k.finished && k.started ? dur(k.finished - k.started) : '–'}</td></tr>`).join('')}</tbody></table></div>` : ''}
     ${testCard()}
     <div class="card" style="margin-bottom:16px"><h2>Flow</h2><div class="graph">${graph || '<span class="sub">Steps appear once an agent picks up the run …</span>'}</div></div>
     <div class="split"><div class="steplist">${stepList || '<div class="sub">Steps appear once an agent picks up the run …</div>'}</div>

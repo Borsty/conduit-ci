@@ -11,8 +11,8 @@ const ago = s => s < 60 ? 'just now' : s < 3600 ? `${Math.floor(s / 60)} min ago
 let data = null, skew = 0, lastOk = 0;
 
 function tile(p, now) {
-  const r = p.last, s = r ? r.status : 'none';
-  const live = ['running', 'starting'].includes(s);
+  const r = p.last, s = r ? (r.waiting ? 'waiting' : r.status) : 'none';
+  const live = ['running', 'starting', 'waiting'].includes(s);
   const cur = r && (r.steps.find(x => x.status === 'waiting') || r.steps.find(x => x.status === 'running'));
   let info = 'no runs yet', bar = '';
   if (r) {

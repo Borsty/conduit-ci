@@ -198,6 +198,8 @@ def run_row(r) -> dict:
     d = dict(r)
     d["steps"] = json.loads(d["steps"] or "[]")
     d["meta"] = json.loads(d["meta"] or "{}")
+    # display only: a running run that waits for a human (ctx.approve); its status stays "running"
+    d["waiting"] = d.get("status") == "running" and any(s.get("status") == "waiting" for s in d["steps"])
     return d
 
 
