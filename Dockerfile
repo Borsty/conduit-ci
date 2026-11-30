@@ -4,7 +4,7 @@
 #   docker run conduit-ci adduser admin           any other server.py command (token, setsecret, config, …)
 FROM python:3.13-alpine
 # apk upgrade: take the Alpine security fixes released after the base image was built
-RUN apk upgrade --no-cache && apk add --no-cache docker-cli git openssh-client
+RUN apk upgrade --no-cache && apk add --no-cache docker-cli docker-cli-buildx git openssh-client
 WORKDIR /app
 COPY server/requirements.txt ./
 # pip is not needed at runtime; removing it also drops its vendored libraries (urllib3, msgpack, …) and their CVEs

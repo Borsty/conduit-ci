@@ -7,7 +7,7 @@ Conduit has two parts:
   registries and deploy targets.
 
 All variants below use one image for server and agent, built from the repository root:
-`docker build -t conduit-ci .` (Python 3.13 alpine, server, UI, SDK, docker-cli, git, default config
+`docker build -t conduit-ci .` (Python 3.13 alpine, server, UI, SDK, docker-cli with buildx (BuildKit), git, default config
 `/etc/conduit/conduit.yaml`). The command picks the role:
 
 | Command | Role |
