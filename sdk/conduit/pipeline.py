@@ -36,6 +36,7 @@ class Step:
     title: str = ""                # shown instead of the name in the flow graph
     description: str = ""          # one line under it; default: first docstring line
     cond: str = ""                 # readable form of a parameter condition (shown in the UI)
+    memory: int | None = None      # MB, hard limit of the step's container; None → the agent's default
 
 
 FALSE = ("", "false", "0", "no", "off")
@@ -98,7 +99,11 @@ class Pipeline:
         return name
 
     def step(self, name: str | None = None, *, needs=(), after=(), image: str | None = None,
-             allow_failure: bool = False, when: Callable | None = None, title: str = "", description: str | None = None):
+             allow_failure: bool = False, when: Callable | None = None, title: str = "", description: str | None = None,
+             memory: int | None = None):
+        if memory is not None and (not isinstance(memory, int) or isinstance(memory, bool) or memory < 64):
+            raise ValueError(f"memory={memory!r}: megabytes as an int, at least 64")
+
         def deco(fn):
             n = name or fn.__name__
             if n in self.steps:
@@ -107,7 +112,7 @@ class Pipeline:
             desc = description if description is not None else ((fn.__doc__ or "").strip().splitlines() or [""])[0]
             fn_when, cond = condition(when)
             self.steps[n] = Step(n, fn, [ref(d) for d in needs], [ref(d) for d in after], image, allow_failure, fn_when,
-                                 title, desc, cond)
+                                 title, desc, cond, memory)
             fn.__conduit_step__ = n
             return fn
         return deco
@@ -137,5 +142,5 @@ class Pipeline:
     def describe(self) -> list[dict]:
         return [{"name": s.name, "needs": s.needs, "after": s.after, "image": s.image or self.image or "host",
                  **({"title": s.title} if s.title else {}), **({"description": s.description} if s.description else {}),
-                 **({"when": s.cond} if s.cond else {})}
+                 **({"when": s.cond} if s.cond else {}), **({"memory": s.memory} if s.memory else {})}
                 for s in self.order()]

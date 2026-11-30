@@ -346,7 +346,7 @@ class Context:
             proc_env = {**os.environ, **full_env, "CONDUIT_WORKSPACE": self.workspace}
             cwd = self.workspace
         else:
-            cid = self.run.container(image)
+            cid = self.run.container(image, self.step_obj.memory)
             argv = ["docker", "exec", "-w", "/workspace", "-e", "CONDUIT_WORKSPACE=/workspace"]
             for k in full_env:
                 argv += ["-e", k]   # value via docker's environment, not in argv (ps)
@@ -555,33 +555,38 @@ class Run:
             self._net = self.tag
         return self._net
 
-    def container(self, image):
-        with self.lock:   # parallel steps with the same image share one container
-            return self._container(image)
+    def container(self, image, memory=None):
+        with self.lock:   # parallel steps with the same image (and memory limit) share one container
+            return self._container(image, memory)
 
-    def _container(self, image):
-        if image not in self.containers:
-            self.reporter.emit("log", step="docker", text=f"starting {image}" + (" (Nomad)" if nomad_steps.enabled() else ""))
+    def _container(self, image, memory=None):
+        key = (image, memory)
+        if key not in self.containers:
+            self.reporter.emit("log", step="docker", text=f"starting {image}" + (f", {memory} MB" if memory else "")
+                               + (" (Nomad)" if nomad_steps.enabled() else ""))
             if nomad_steps.enabled():
                 mounts = [{"type": "bind", "source": self.workspace, "target": "/workspace"}]
                 mounts += [{"type": "volume", "source": f"conduit-cache-{n}", "target": p} for n, p in self.pipeline.caches.items()]
                 try:
-                    self.containers[image] = nomad_steps.start(self, self._nomad_id(), image, entrypoint=["sh"],
-                                                               args=["-c", "sleep infinity"], mounts=mounts)
+                    cid = nomad_steps.start(self, self._nomad_id(), image, entrypoint=["sh"],
+                                            args=["-c", "sleep infinity"], mounts=mounts, memory=memory)
                 except RuntimeError as e:
                     raise StepFailed(str(e))
-                self.nomad_env[self.containers[image]] = nomad_steps.nomad_env(self.containers[image])
-                return self.containers[image]
+                self.containers[key] = cid
+                self.nomad_env[cid] = nomad_steps.nomad_env(cid)
+                return cid
             argv = ["docker", "run", "-d", "--rm", "--label", "conduit.run=" + self.tag, "--network", self.network(),
                     "-v", f"{self.workspace}:/workspace"]
+            if memory:   # swap = memory: a real limit, not one that pages to disk
+                argv += ["--memory", f"{memory}m", "--memory-swap", f"{memory}m"]
             for name, path in self.pipeline.caches.items():
                 argv += ["-v", f"conduit-cache-{name}:{path}"]
             argv += ["--entrypoint", "sh", image, "-c", "sleep infinity"]
             out = subprocess.run(argv, capture_output=True, text=True)
             if out.returncode:
                 raise StepFailed(f"docker run {image}: {out.stderr.strip()}")
-            self.containers[image] = out.stdout.strip()
-        return self.containers[image]
+            self.containers[key] = out.stdout.strip()
+        return self.containers[key]
 
     def start_service(self, ctx, name, image, env, port, wait_http, wait_log, timeout, args):
         if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,40}", name):

@@ -188,7 +188,7 @@ nomad var put -force nomad/jobs/conduit-agent token=<agent token> steps_token=<S
 | `CONDUIT_STEPS_NOMAD` | empty (off) | Nomad address as the agent sees it |
 | `CONDUIT_STEPS_NOMAD_NAMESPACE` | `default` (`ci` in the job file) | |
 | `CONDUIT_STEPS_NOMAD_TOKEN` / `_TOKEN_FILE` | | token with `conduit-steps.policy.hcl` |
-| `CONDUIT_STEPS_CPU` / `CONDUIT_STEPS_MEMORY` | 500 MHz / 2048 MB | reservation per container; memory is a hard limit |
+| `CONDUIT_STEPS_CPU` / `CONDUIT_STEPS_MEMORY` | 500 MHz / 2048 MB | reservation per container; memory is a hard limit (a step's `memory=` overrides it) |
 
 The environment of a service (it can hold secrets) is stored in a Nomad Variable of its job and rendered with
 `env = true`; it is not in the job spec and is deleted with the job. A container that dies fails the step (no
