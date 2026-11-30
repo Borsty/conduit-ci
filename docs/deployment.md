@@ -187,6 +187,7 @@ nomad var put -force nomad/jobs/conduit-agent token=<agent token> steps_token=<S
 |---|---|---|
 | `CONDUIT_STEPS_NOMAD` | empty (off) | Nomad address as the agent sees it |
 | `CONDUIT_STEPS_NOMAD_NAMESPACE` | `default` (`ci` in the job file) | |
+| `CONDUIT_STEPS_NOMAD_NODE` | empty (`${node.unique.id}` in the job files) | Nomad node ID of the agent; step and service jobs are constrained to it, since the agent reaches their containers through its own Docker daemon. Without it, a cluster with several clients can place a step elsewhere and the step fails after 10 minutes |
 | `CONDUIT_STEPS_NOMAD_TOKEN` / `_TOKEN_FILE` | | token with `conduit-steps.policy.hcl` |
 | `CONDUIT_STEPS_CPU` / `CONDUIT_STEPS_MEMORY` | 500 MHz / 2048 MB | reservation per container; memory is a hard limit (a step's `memory=` overrides it) |
 

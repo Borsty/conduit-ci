@@ -147,6 +147,7 @@ job "conduit-agent" {
       env {
         CONDUIT_STEPS_NOMAD            = var.steps_nomad
         CONDUIT_STEPS_NOMAD_NAMESPACE  = var.steps_namespace
+        CONDUIT_STEPS_NOMAD_NODE       = "${node.unique.id}"   # step jobs on this node: they share its Docker daemon
         CONDUIT_STEPS_NOMAD_TOKEN_FILE = "${NOMAD_TASK_DIR}/steps.token"
         CONDUIT_TOKEN_FILE = "${NOMAD_TASK_DIR}/agent.token"
         TMPDIR             = var.work_dir

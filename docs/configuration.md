@@ -227,7 +227,7 @@ The agent and CLI are configured by flags and environment, not by the YAML file:
 | Labels | `--labels a,b` or `CONDUIT_AGENT_LABELS`; the agent only takes jobs whose labels it all has |
 | Idle exit | `--idle SECONDS`: exit after that long without a run (agents started on demand) |
 | Agent name | `CONDUIT_AGENT_NAME` (default: host name). Must differ between agents on one host |
-| Step containers as Nomad jobs | `CONDUIT_STEPS_NOMAD`, `CONDUIT_STEPS_NOMAD_NAMESPACE`, `CONDUIT_STEPS_NOMAD_TOKEN[_FILE]`, `CONDUIT_STEPS_CPU`, `CONDUIT_STEPS_MEMORY` |
+| Step containers as Nomad jobs | `CONDUIT_STEPS_NOMAD`, `CONDUIT_STEPS_NOMAD_NAMESPACE`, `CONDUIT_STEPS_NOMAD_NODE`, `CONDUIT_STEPS_NOMAD_TOKEN[_FILE]`, `CONDUIT_STEPS_CPU`, `CONDUIT_STEPS_MEMORY` |
 | Agents on demand | `python -m conduit provision --provider docker\|ec2\|nomad --max N --opt k=v` ([deployment](deployment.md)) |
 | Local secrets | `CONDUIT_SECRET_<NAME>` overrides `ctx.secret("NAME")` |
 | Local approvals | `CONDUIT_APPROVE=1` auto-approves `ctx.approve()` in runs without a server |

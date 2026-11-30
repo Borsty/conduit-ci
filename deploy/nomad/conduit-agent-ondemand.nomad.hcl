@@ -136,6 +136,7 @@ job "conduit-agent-ondemand" {
         CONDUIT_AGENT_NAME             = "${attr.unique.hostname}-${NOMAD_SHORT_ALLOC_ID}"
         CONDUIT_STEPS_NOMAD            = var.steps_nomad
         CONDUIT_STEPS_NOMAD_NAMESPACE  = var.steps_namespace
+        CONDUIT_STEPS_NOMAD_NODE       = "${node.unique.id}"   # step jobs on this node: they share its Docker daemon
         CONDUIT_STEPS_NOMAD_TOKEN_FILE = "${NOMAD_TASK_DIR}/steps.token"
         CONDUIT_TOKEN_FILE             = "${NOMAD_TASK_DIR}/agent.token"
         TMPDIR                         = var.work_dir

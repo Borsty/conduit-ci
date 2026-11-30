@@ -111,7 +111,10 @@ def main(argv=None):
         print(f"[conduit] agent waiting for jobs from {client.server}" + (f", labels {','.join(labels)}" if labels else ""))
         from . import nomad_steps
         if nomad_steps.enabled():
-            print(f"[conduit] step containers as Nomad jobs on {nomad_steps.ADDR} (namespace {nomad_steps.NAMESPACE})")
+            print(f"[conduit] step containers as Nomad jobs on {nomad_steps.ADDR} (namespace {nomad_steps.NAMESPACE}"
+                  + (f", node {nomad_steps.NODE[:8]})" if nomad_steps.NODE else
+                     "); CONDUIT_STEPS_NOMAD_NODE is not set: with several Nomad clients a step can land on another"
+                     " node, where this agent cannot reach its container"))
             nomad_steps.sweep()
         if a.nomad:
             from . import nomad_watch
