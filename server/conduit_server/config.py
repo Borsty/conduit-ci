@@ -8,6 +8,7 @@ Secrets do not belong in the file: use the *_file keys.
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -62,8 +63,8 @@ source: dict[str, str] = {}   # env name -> "env" | "file" (for `server.py confi
 def _flatten(d, prefix=""):
     for k, v in d.items():
         key = f"{prefix}{k}"
-        if key == "workspaces" and isinstance(v, dict):   # {name: title} -> ["name=title", ...]
-            yield key, [f"{n}={t or n}" for n, t in v.items()]
+        if key == "workspaces" and isinstance(v, dict):   # {name: title | {title, approvers, auto_approve}} -> JSON
+            yield key, json.dumps({n: (t if isinstance(t, dict) else (t or n)) for n, t in v.items()})
         elif isinstance(v, dict):
             yield from _flatten(v, key + ".")
         else:

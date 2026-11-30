@@ -220,6 +220,7 @@ class Context:
         self.local = run.server_run is None
         self.server = run.client.server if run.client else None   # URL of the server this run reports to
         self.params = dict(run.params)   # parameters of the run (e.g. from ctx.trigger of a release pipeline)
+        self.promotion = run.promotion   # provenance when this run was started by Promote (else None)
 
     def log(self, text):
         for line in str(text).splitlines() or [""]:
@@ -306,16 +307,23 @@ class Context:
             raise StepFailed(f"Failed: {', '.join(bad)}")
         return res
 
-    def approve(self, message: str = "Approve this step?", timeout: float = 86400) -> str:
+    def approve(self, message: str = "Approve this step?", timeout: float = 86400, auto=False) -> str:
         """Button press: waits until a human approves in the UI (returns their name) or rejects (StepFailed).
-        Locally without a server: only with CONDUIT_APPROVE=1."""
+        ``auto`` (bool, reason string or callable(ctx)): the pipeline approves itself when it is truthy, if the
+        workspace allows it (``auto_approve``); otherwise a human still decides.
+        Locally without a server: only with CONDUIT_APPROVE=1 or a truthy ``auto``."""
+        auto = auto(self) if callable(auto) else auto
+        auto = (auto if isinstance(auto, str) else "pipeline") if auto else None
         c = self.run.client
         if not c or not self.run.server_run:
+            if auto:
+                self.log(f"auto-approved locally: {auto}")
+                return f"auto: {auto}"
             if os.environ.get("CONDUIT_APPROVE") == "1":
                 self.log("approved locally via CONDUIT_APPROVE=1")
                 return "local"
             raise StepFailed("approval required: run locally with CONDUIT_APPROVE=1")
-        self.reporter.emit("approval", step=self.step, message=message)
+        self.reporter.emit("approval", step=self.step, message=message, **({"auto": auto} if auto else {}))
         self.reporter.flush()
         self.log(f"⏸ awaiting approval: {message}")
         t0 = time.time()
@@ -500,11 +508,12 @@ class Run:
     def __init__(self, pipeline: Pipeline, workspace: str, client: Client | None = None, server_run: str | None = None,
                  only: list[str] | None = None, no_docker=False, quiet=False, meta: dict | None = None,
                  params: dict | None = None, attempt: int | None = None, skip: list[str] | None = None,
-                 rerun_number: int | None = None, vars: dict | None = None):
+                 rerun_number: int | None = None, vars: dict | None = None, promotion: dict | None = None):
         self.pipeline, self.workspace = pipeline, os.path.abspath(workspace)
         self.client, self.no_docker, self.only = client, no_docker, only
         self.vars, self.containers, self.services = dict(vars or {}), {}, {}
         self.skip, self.rerun_number = set(skip or ()), rerun_number   # re-run: steps that passed in run #rerun_number
+        self.promotion = promotion or None   # promoted run: {run, pipeline, number, image, digest, by, sha}
         self.nomad_env: dict[str, list[str]] = {}   # container -> NOMAD_* variables Nomad injected
         self.procs: set = set()   # host processes of running steps (own process group, paused with SIGSTOP)
         self.server_run = server_run

@@ -256,6 +256,8 @@ class Handler(BaseHTTPRequestHandler):
                 result = Reply(405, {"error": "method not allowed"})
         except (ValueError, json.JSONDecodeError) as e:
             result = Reply(400, {"error": str(e)})
+        except PermissionError as e:
+            result = Reply(403, {"error": str(e)})
         except KeyError as e:
             result = Reply(404, {"error": f"not found: {e}"})
         if isinstance(result, Stream):

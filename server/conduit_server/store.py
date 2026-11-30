@@ -50,6 +50,10 @@ CREATE INDEX IF NOT EXISTS tests_pipeline ON tests(pipeline, number);
 
 # Columns added after the first release: (table, column, type). Existing users stay admin (roles since 2026-11-28).
 MIGRATIONS = [
+    ("workspaces", "approvers", "TEXT"),      # JSON list: user names, role:<r>, group:<g>; empty = any non-viewer
+    ("workspaces", "auto_approve", "INTEGER"),  # 1/0; NULL = allowed unless the workspace has approvers
+    ("jobs", "promote_from", "TEXT"),         # JSON list of pipeline globs; set = the job only starts by promotion
+    ("users", "groups", "TEXT"),              # JSON list of SSO groups/roles (last login)
     ("jobs", "params", "TEXT"),   # build parameter definitions (params.py), JSON list
     ("jobs", "pipe_params", "TEXT"),   # definitions declared in the pipeline file, as the agent last reported them
     ("deployments", "verify", "TEXT"),   # NULL: run finished normally; pending/verified/failed/unverified: agent lost
@@ -149,23 +153,44 @@ def wait_for_change(seen: int, timeout: float) -> tuple[bool, int]:
 WS_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 
 
-def _sync_workspaces(c):
-    """Workspaces come from the config (``workspaces``, env CONDUIT_WORKSPACES="name=Title,..."); unset = keep the DB.
-    Listed ones are created or retitled; unlisted ones are dropped when empty, kept (with a warning) when they still
-    have pipelines, clusters or secrets. ``default`` always exists."""
+def configured_workspaces() -> dict | None:
+    """The ``workspaces`` config: {name: {"title", "approvers", "auto_approve"}}, or None when not set.
+    Env CONDUIT_WORKSPACES is "name=Title,..." or JSON (what the YAML turns into)."""
     raw = os.environ.get("CONDUIT_WORKSPACES", "").strip()
     if not raw:
-        return
+        return None
+    if raw.startswith("{"):
+        items = json.loads(raw).items()
+    else:
+        items = [(n.strip(), t) for n, _, t in (p.strip().partition("=") for p in raw.split(",")) if n.strip()]
     want = {}
-    for part in raw.split(","):
-        name, _, title = part.strip().partition("=")
-        name = name.strip()
+    for name, v in items:
         if not WS_NAME.match(name):
             raise SystemExit(f"workspaces: invalid name {name!r} (a-z, 0-9, _-, max. 32)")
-        want[name] = title.strip()[:80] or name
-    for name, title in want.items():
-        c.execute("INSERT INTO workspaces VALUES (?,?,?) ON CONFLICT(name) DO UPDATE SET title=excluded.title",
-                  (name, title, time.time()))
+        v = v if isinstance(v, dict) else {"title": v}
+        unknown = set(v) - {"title", "approvers", "auto_approve"}
+        if unknown:
+            raise SystemExit(f"workspaces.{name}: unknown key(s) {', '.join(sorted(unknown))} (title, approvers, auto_approve)")
+        ap = v.get("approvers") or []
+        ap = [a.strip() for a in (ap.split(",") if isinstance(ap, str) else ap) if str(a).strip()]
+        aa = v.get("auto_approve")
+        want[name] = {"title": str(v.get("title") or name).strip()[:80] or name, "approvers": [str(a)[:100] for a in ap][:50],
+                      "auto_approve": None if aa is None else int(str(aa).lower() in ("1", "true", "yes", "on"))}
+    return want
+
+
+def _sync_workspaces(c):
+    """Workspaces come from the config (``workspaces``); unset = keep the DB.
+    Listed ones are created or updated; unlisted ones are dropped when empty, kept (with a warning) when they still
+    have pipelines, clusters or secrets. ``default`` always exists (hidden when the config leaves it out)."""
+    want = configured_workspaces()
+    if want is None:
+        return
+    for name, w in want.items():
+        c.execute("INSERT INTO workspaces (name, title, created, approvers, auto_approve) VALUES (?,?,?,?,?) "
+                  "ON CONFLICT(name) DO UPDATE SET title=excluded.title, approvers=excluded.approvers, "
+                  "auto_approve=excluded.auto_approve",
+                  (name, w["title"], time.time(), json.dumps(w["approvers"]), w["auto_approve"]))
     if "default" not in want and (c.execute("SELECT 1 FROM jobs WHERE workspace='default'").fetchone()
                                   or c.execute("SELECT 1 FROM clusters WHERE workspace='default'").fetchone()):
         print("WARNING: workspace 'default' is not in the config but still has pipelines or clusters; shown until "
@@ -189,7 +214,7 @@ def init_db():
         for table, col, typ in MIGRATIONS:
             if col not in {r[1] for r in c.execute(f"PRAGMA table_info({table})")}:
                 c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
-        c.execute("INSERT OR IGNORE INTO workspaces VALUES ('default', 'Default', ?)", (time.time(),))
+        c.execute("INSERT OR IGNORE INTO workspaces (name, title, created) VALUES ('default', 'Default', ?)", (time.time(),))
         _sync_workspaces(c)
         # build monitor: drop flags of pipelines that no longer exist (no job, no runs), e.g. deleted before this was handled
         n = c.execute("DELETE FROM monitor WHERE pipeline NOT IN (SELECT name FROM jobs) "
@@ -200,7 +225,7 @@ def init_db():
 
 def default_hidden() -> bool:
     """``default`` is hidden when the config lists workspaces without it and it holds no pipelines or clusters."""
-    names = {p.strip().partition("=")[0].strip() for p in os.environ.get("CONDUIT_WORKSPACES", "").split(",")} - {""}
+    names = configured_workspaces() or {}
     return bool(names) and "default" not in names and not (
         one("SELECT 1 FROM jobs WHERE workspace='default'") or one("SELECT 1 FROM clusters WHERE workspace='default'"))
 

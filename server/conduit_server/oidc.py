@@ -98,7 +98,7 @@ def _roles(claims: dict) -> set:
     return out
 
 
-def finish(state: str, code: str) -> str:
+def finish(state: str, code: str) -> tuple[str, list[str]]:
     """Exchanges the code, checks the ID token, returns the username (ValueError when rejected)."""
     with _lock:
         p = _pending.pop(state, None)
@@ -124,4 +124,4 @@ def finish(state: str, code: str) -> str:
     if ALLOWED and not (ALLOWED & roles):
         raise ValueError("no access (group/role missing)")
     user = str(c.get("preferred_username") or c.get("email") or c["sub"])[:64]
-    return "sso:" + user
+    return "sso:" + user, sorted(roles)[:100]   # groups/roles: workspace approvers may name them (group:…)

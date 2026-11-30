@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import hmac
 import secrets
@@ -91,10 +92,12 @@ def save_local_user(name: str, pw: str, role: str):
           "SET pw=excluded.pw, role=excluded.role", (name, hash_pw(pw), time.time(), role))
 
 
-def ensure_sso_user(name: str):
-    """SSO accounts are created on first login with ``oidc.default_role``; an admin changes the role later."""
-    write("INSERT INTO users (name, pw, created, role, sso) VALUES (?, '', ?, ?, 1) ON CONFLICT(name) DO NOTHING",
-          (name, time.time(), SSO_DEFAULT_ROLE))
+def ensure_sso_user(name: str, groups=()):
+    """SSO accounts are created on first login with ``oidc.default_role``; an admin changes the role later.
+    Their groups/roles from the ID token are refreshed on every login (workspace approvers: ``group:…``)."""
+    write("INSERT INTO users (name, pw, created, role, sso, groups) VALUES (?, '', ?, ?, 1, ?) "
+          "ON CONFLICT(name) DO UPDATE SET groups=excluded.groups",
+          (name, time.time(), SSO_DEFAULT_ROLE, json.dumps(list(groups))))
     touch_login(name)
 
 

@@ -1,6 +1,7 @@
 """Runs: creation, the agent queue, event ingestion, approvals and the live stream (SSE frames)."""
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import sys
@@ -32,7 +33,9 @@ def new_run(job, pipeline, source, meta, ws, steps="[]") -> str:
     rid = uuid.uuid4().hex[:12]
     with transaction() as c:
         number = c.execute("SELECT COALESCE(MAX(number),0)+1 FROM runs WHERE pipeline=?", (pipeline,)).fetchone()[0]
-        row = c.execute("SELECT params, pipe_params FROM jobs WHERE id=?", (job,)).fetchone() if job else None
+        row = c.execute("SELECT params, pipe_params, promote_from FROM jobs WHERE id=?", (job,)).fetchone() if job else None
+        if row and json.loads(row[2] or "[]") and not meta.get("promoted_from") and not meta.get("scan"):
+            raise ValueError(f"{pipeline} only starts by promotion of a green run (Promote on the source run)")
         defs = P.effective(row[0], row[1]) if row and not meta.get("scan") else []
         if defs:   # build parameters: defaults (placeholders) filled here, so every trigger source gets them
             ctx = P.context(c, pipeline, meta.get("ref") or "", number)
@@ -61,7 +64,7 @@ def rerun(rid: str, by: str) -> str:
     vars_ = (json.loads(last["data"]).get("vars") if last else None) or {}
     om = old["meta"]
     meta = {"by": by, "ref": om.get("ref"), "rerun_of": rid, "rerun_number": old["number"], "skip": passed,
-            **{k: om[k] for k in ("params", "sha", "branch") if om.get(k)}, **({"vars": vars_} if vars_ else {})}
+            **{k: om[k] for k in ("params", "sha", "branch", "promoted_from") if om.get(k)}, **({"vars": vars_} if vars_ else {})}
     new = new_run(old["job"], old["pipeline"], "rerun", meta, old["workspace"] or "default")
     artifacts.copy(rid, new, passed)
     return new
@@ -108,7 +111,8 @@ def claim_next(agent: str, labels=()) -> dict | None:
             "params": m.get("params") or {}, "attempt": r["attempt"] or 1, **({"scan": True} if m.get("scan") else {}),
             **({"git_secret": r["git_secret"]} if r["git_secret"] else {}),
             **({"skip": m["skip"], "rerun_number": m.get("rerun_number"), "vars": m.get("vars") or {}} if m.get("skip") else {}),
-            **({"sha": m["sha"]} if m.get("sha") and m.get("rerun_of") else {})}
+            **({"sha": m["sha"]} if m.get("sha") and m.get("rerun_of") else {}),
+            **({"promotion": m["promoted_from"]} if m.get("promoted_from") else {})}
 
 
 def ready_count() -> int:
@@ -220,8 +224,27 @@ def search_logs(q: str, pipeline: str | None = None, ws: str | None = None, limi
     return found
 
 
+def ws_policy(ws: str | None) -> dict:
+    """Approval policy of a workspace: approvers (names, role:X, group:X; empty = any non-viewer) and whether
+    pipelines may approve themselves (auto_approve; unset = only when there are no approvers)."""
+    w = one("SELECT approvers, auto_approve FROM workspaces WHERE name=?", (ws or "default",))
+    ap = json.loads((w and w["approvers"]) or "[]")
+    aa = w["auto_approve"] if w and w["auto_approve"] is not None else int(not ap)
+    return {"approvers": ap, "auto_approve": bool(aa)}
+
+
+def may_approve(user: str, approvers: list[str]) -> bool:
+    if not approvers:
+        return True
+    u = one("SELECT role, groups FROM users WHERE name=?", (user,))
+    have = {user} | ({f"role:{u['role']}"} | {f"group:{g}" for g in json.loads(u["groups"] or "[]")} if u else set())
+    return bool(have & set(approvers))
+
+
 def approvals(rid: str) -> list[dict]:
-    return rows("SELECT * FROM approvals WHERE run=?", (rid,))
+    r = one("SELECT workspace FROM runs WHERE id=?", (rid,))
+    ap = ws_policy(r and r["workspace"])["approvers"]
+    return [a | {"approvers": ap} for a in rows("SELECT * FROM approvals WHERE run=?", (rid,))]
 
 
 def approval(rid: str, step: str) -> dict:
@@ -234,6 +257,10 @@ def approval(rid: str, step: str) -> dict:
 def decide(rid: str, step: str, ok: bool, by: str):
     """Button press by a human; the step shows ``running`` again instead of ``waiting``."""
     approval(rid, step)
+    r = one("SELECT workspace FROM runs WHERE id=?", (rid,))
+    ap = ws_policy(r and r["workspace"])["approvers"]
+    if not may_approve(by, ap):
+        raise PermissionError(f"only {', '.join(ap)} may decide approvals in this workspace")
     with transaction() as c:
         cur = c.execute("UPDATE approvals SET status=?, decided=?, by=? WHERE run=? AND step=? AND status='pending'",
                         ("approved" if ok else "rejected", time.time(), by, rid, step))
@@ -243,6 +270,47 @@ def decide(rid: str, step: str, ok: bool, by: str):
         steps = [s | ({"status": "running"} if s["name"] == step and s.get("status") == "waiting" else {})
                  for s in json.loads(r["steps"] or "[]")]
         c.execute("UPDATE runs SET steps=? WHERE id=?", (json.dumps(steps), rid))
+
+
+def promotable(rid: str) -> dict:
+    """Targets a run may be promoted to (jobs whose promote_from matches its pipeline) and its image artifacts."""
+    src = get_run(rid)
+    targets = [{"id": j["id"], "name": j["name"], "workspace": j["workspace"] or "default"}
+               for j in rows("SELECT id, name, workspace, promote_from FROM jobs WHERE promote_from IS NOT NULL "
+                             "AND promote_from NOT IN ('', '[]') ORDER BY name")
+               if any(fnmatch.fnmatchcase(src["pipeline"], g) for g in json.loads(j["promote_from"]))]
+    images = rows("SELECT id, step, name, digest FROM artifacts WHERE run=? AND kind='image' ORDER BY id", (rid,))
+    return {"green": src["status"] == "success", "targets": targets, "images": images,
+            "promoted_to": promoted_to(rid)}
+
+
+def promote(rid: str, job: str, artifact: int | None, by: str) -> str:
+    """Start ``job`` with an image a green run built. The server checks the provenance: the source run is green,
+    the artifact is one of its images and the target accepts promotions from the source pipeline."""
+    src = get_run(rid)
+    if src["status"] != "success":
+        raise ValueError("only green runs can be promoted")
+    j = one("SELECT id, name, ref, workspace, promote_from FROM jobs WHERE id=? OR name=?", (job, job))
+    if not j:
+        raise KeyError(job)
+    if not any(fnmatch.fnmatchcase(src["pipeline"], g) for g in json.loads(j["promote_from"] or "[]")):
+        raise ValueError(f"{j['name']} does not accept promotions from {src['pipeline']}")
+    img = None
+    if artifact is not None:
+        img = one("SELECT name, digest FROM artifacts WHERE id=? AND run=? AND kind='image'", (int(artifact), rid))
+        if not img:
+            raise ValueError("artifact is not an image of this run")
+    prov = {"run": rid, "pipeline": src["pipeline"], "number": src["number"], "by": by,
+            "sha": src["meta"].get("sha"), **({"image": img["name"], "digest": img["digest"]} if img else {})}
+    params = {"image": img["name"], "image_digest": img["digest"] or ""} if img else {}
+    meta = {"by": by, "ref": j["ref"], "promoted_from": prov, **({"params": params} if params else {})}
+    return new_run(j["id"], j["name"], "promote", meta, j["workspace"] or "default")
+
+
+def promoted_to(rid: str) -> list[dict]:
+    return [{"id": r["id"], "pipeline": r["pipeline"], "number": r["number"], "status": r["status"]}
+            for r in rows("SELECT id, pipeline, number, status FROM runs "
+                          "WHERE json_extract(meta,'$.promoted_from.run')=? ORDER BY created DESC LIMIT 50", (rid,))]
 
 
 def children(rid: str, limit=50) -> list[dict]:
@@ -315,9 +383,16 @@ class _Batch:
                               str(ev.get("token_secret", "NOMAD_TOKEN") or "")[:64], r["workspace"] or "default"))
 
     def on_approval(self, ev, t, step):
-        if step in self.steps:
-            self.approvals.append((self.run["id"], str(step)[:64], str(ev.get("message") or "")[:500], t))
-            self.steps[step]["status"] = "waiting"
+        if step not in self.steps:
+            return
+        msg, auto = str(ev.get("message") or "")[:500], ev.get("auto")
+        if auto and ws_policy(self.run["workspace"])["auto_approve"]:
+            self.approvals.append((self.run["id"], str(step)[:64], "approved", msg, t, t, f"auto: {str(auto)[:100]}"))
+            return
+        if auto:
+            msg = (msg + " (auto-approval refused: workspace policy)")[:500]
+        self.approvals.append((self.run["id"], str(step)[:64], "pending", msg, t, None, None))
+        self.steps[step]["status"] = "waiting"
 
     def on_route(self, ev, t, step):
         self.route = str(ev.get("path") or "")[:20]   # path chosen by the decision matrix (kit.route)
@@ -336,7 +411,7 @@ class _Batch:
             c.executemany("INSERT INTO clusters (name,addr_secret,token_secret,workspace) VALUES (?,?,?,?) "
                           "ON CONFLICT(name) DO UPDATE SET addr_secret=excluded.addr_secret, "
                           "token_secret=excluded.token_secret", self.clusters)
-            c.executemany("INSERT OR IGNORE INTO approvals (run,step,status,message,asked) VALUES (?,?,'pending',?,?)",
+            c.executemany("INSERT OR IGNORE INTO approvals (run,step,status,message,asked,decided,by) VALUES (?,?,?,?,?,?,?)",
                           self.approvals)
             if self.status in DONE:   # open approvals expire with the run
                 c.execute("UPDATE approvals SET status='expired' WHERE run=? AND status='pending'", (rid,))
@@ -498,7 +573,7 @@ def stream_frames(rid: str, after: int) -> Iterator[str]:
             out.append(f"id: {after}\nevent: events\ndata: {json.dumps(evs, ensure_ascii=False)}\n\n")
             if full_page:
                 gen = -1   # send the rest right away
-        state = json.dumps({"run": run, "approvals": approvals(rid), "kids": kids, "artifacts": artifacts.listing(rid),
+        state = json.dumps({"run": run, "approvals": approvals(rid), "kids": kids, "promoted_to": promoted_to(rid), "artifacts": artifacts.listing(rid),
                             "tests": tests(rid)},
                            ensure_ascii=False)
         if state != last_state:

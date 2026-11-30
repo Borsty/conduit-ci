@@ -92,7 +92,7 @@ if oidc.ENABLED:   # otherwise these paths fall through to 401 like any unknown 
         if not cookie or not hmac.compare_digest(cookie, state) or not q.get("code"):
             return redirect(BASE + "/#sso=state", CLEAR_STATE)
         try:
-            user = oidc.finish(state, q["code"])
+            user, groups = oidc.finish(state, q["code"])
         except ValueError as e:
             print(f"SSO rejected: {e}", flush=True)
             return redirect(BASE + "/#sso=denied", CLEAR_STATE)
@@ -100,7 +100,7 @@ if oidc.ENABLED:   # otherwise these paths fall through to 401 like any unknown 
             print(f"SSO error: {e}", flush=True)
             return redirect(BASE + "/#sso=error", CLEAR_STATE)
         print(f"SSO-Login: {user}", flush=True)
-        accounts.ensure_sso_user(user)
+        accounts.ensure_sso_user(user, groups)
         return redirect(BASE + "/", accounts.new_session(user), CLEAR_STATE)
 
 

@@ -262,7 +262,7 @@ def run_job(client, job, no_docker):
             return
         Run(pl, os.path.dirname(os.path.join(tmp, job["file"])), client, server_run=job["run"], no_docker=no_docker,
             params=job.get("params"), attempt=job.get("attempt"), skip=job.get("skip"),
-            rerun_number=job.get("rerun_number"), vars=job.get("vars")).execute()
+            rerun_number=job.get("rerun_number"), vars=job.get("vars"), promotion=job.get("promotion")).execute()
     except Exception as e:
         client.post(ev, {"events": [
             {"t": time.time(), "kind": "log", "step": "agent", "text": f"✗ {e}"},

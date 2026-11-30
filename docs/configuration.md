@@ -151,6 +151,24 @@ Leaving `default` out hides it from the menu, the overview and the MCP server, a
 go to the first listed one. It stays visible (with a warning) while it still holds pipelines or clusters: move them
 first (pipeline editor). Global secrets are not part of any workspace and keep working.
 
+A workspace can also carry an approval policy (long form):
+
+```yaml
+workspaces:
+  test: Test
+  prod:
+    title: Production
+    approvers: [alice, "group:ops", "role:admin"]   # who may decide ctx.approve in this workspace
+    auto_approve: false                             # may pipelines approve themselves (ctx.approve(auto=…))?
+```
+
+- `approvers`: user names (local, or `sso:name`), `role:<admin|dev|viewer>`, or `group:<name>` (groups/roles from
+  the OIDC token, refreshed on every SSO login). Empty = any user who is not a viewer, as before. Others get 403.
+- `auto_approve`: default `true` without approvers, `false` with approvers. When refused, the approval waits for a
+  human and its message says so.
+
+As env: `CONDUIT_WORKSPACES` also takes JSON, e.g. `{"test":"Test","prod":{"title":"Production","approvers":["alice"]}}`.
+
 ### `security`
 
 | Key | Env | Default | Meaning |

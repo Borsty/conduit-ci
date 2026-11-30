@@ -3,7 +3,7 @@ import json
 import os
 import re
 
-from .. import artifacts, metrics, runs, views
+from .. import artifacts, audit, metrics, runs, views
 from ..inputs import clean_meta, clean_params, clean_steps
 from .. import params as P
 from ..store import get_run, one, write
@@ -108,7 +108,22 @@ def show_approval(req, rid, step):
 
 @route("POST", RUN + "/approvals/(?P<step>[A-Za-z0-9_.-]{1,64})", by="user")   # only humans approve, tokens never
 def decide_approval(req, rid, step):
-    runs.decide(rid, step, bool(req.body().get("ok")), req.name)
+    ok = bool(req.body().get("ok"))
+    runs.decide(rid, step, ok, req.name)
+    audit.log(req.name, "approval." + ("approved" if ok else "rejected"), f"{rid}/{step}", "")
+
+
+@route("GET", RUN + "/promote")
+def promote_targets(req, rid):
+    return runs.promotable(rid)
+
+
+@route("POST", RUN + "/promote", by="user")   # humans only: promotion is the entry point to guarded pipelines
+def promote(req, rid):
+    b = req.body()
+    new = runs.promote(rid, str(b.get("job") or ""), b.get("artifact"), req.name)
+    audit.log(req.name, "run.promote", f"{rid} -> {new}", f"job={b.get('job')} artifact={b.get('artifact')}")
+    return created({"id": new})
 
 
 @route("POST", RUN + "/rerun", by="user")

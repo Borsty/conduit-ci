@@ -1,5 +1,6 @@
 """Jobs: pipelines the server starts (repository, ref, file)."""
 import json
+import re
 import time
 import uuid
 
@@ -39,6 +40,16 @@ def list_jobs(req):
     return views.jobs(req.q.get("ws", ""))
 
 
+def _promote(v) -> str | None:
+    """Pipeline globs a job accepts promotions from ("shop-*, app"); set = the job only starts by promotion."""
+    v = v.split(",") if isinstance(v, str) else (v or [])
+    globs = [str(g).strip()[:100] for g in v if str(g).strip()][:20]
+    for g in globs:
+        if not re.fullmatch(r"[A-Za-z0-9_.*?\[\]-]+", g):
+            raise ValueError(f"promote from: {g!r} is not a pipeline name or glob")
+    return json.dumps(globs) if globs else None
+
+
 @route("POST", "/jobs", by="user")
 def create_job(req):
     b = req.body()
@@ -46,13 +57,13 @@ def create_job(req):
     if not NAME_RE.match(name) or not b.get("repo"):
         raise ValueError("name (A-Z, 0-9, _.-) and repository required")
     jid = uuid.uuid4().hex[:12]
-    write("INSERT INTO jobs (id,name,repo,ref,file,created,folder,tags,workspace,poll,labels,max_parallel,params,git_secret,branches) "
-          "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    write("INSERT INTO jobs (id,name,repo,ref,file,created,folder,tags,workspace,poll,labels,max_parallel,params,git_secret,branches,promote_from) "
+          "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
           (jid, name, str(b["repo"])[:500], str(b.get("ref") or "main")[:100], str(b.get("file") or "pipeline.py")[:200],
            time.time(), clean_folder(b.get("folder")), json.dumps(clean_tags(b.get("tags"))), clean_ws(b.get("workspace")),
            _flag(b.get("poll")), json.dumps(clean_tags(b.get("labels"))), _limit(b.get("max_parallel")),
            json.dumps(P.clean_defs(b.get("params"))), clean_secret_name(b.get("git_secret")),
-           clean_branches(b.get("branches"))))
+           clean_branches(b.get("branches")), _promote(b.get("promote_from"))))
     return created({"id": jid})
 
 
@@ -134,11 +145,12 @@ def update_job(req, jid):
     limit = _limit(b.get("max_parallel", j["max_parallel"]))
     defs = json.dumps(P.clean_defs(b["params"])) if "params" in b else j["params"]
     write("UPDATE jobs SET folder=?, tags=?, repo=?, ref=?, file=?, workspace=?, poll=?, labels=?, max_parallel=?, params=?, git_secret=?, "
-          "branches=? WHERE id=?",
+          "branches=?, promote_from=? WHERE id=?",
           (clean_folder(b.get("folder", j["folder"])), json.dumps(clean_tags(b.get("tags", json.loads(j["tags"] or "[]")))),
            repo[:500], str(b.get("ref") or j["ref"])[:100], str(b.get("file") or j["file"])[:200], ws,
            _flag(b.get("poll", j["poll"])), labels, limit, defs,
-           clean_secret_name(b.get("git_secret", j["git_secret"])), clean_branches(b.get("branches", j["branches"])), jid))
+           clean_secret_name(b.get("git_secret", j["git_secret"])), clean_branches(b.get("branches", j["branches"])),
+           _promote(b["promote_from"]) if "promote_from" in b else j["promote_from"], jid))
     write("UPDATE runs SET workspace=? WHERE job=?", (ws, jid))
 
 
