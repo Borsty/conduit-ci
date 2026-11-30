@@ -1,7 +1,7 @@
 """Agents claim queued runs; API tokens are managed by admins."""
 from .. import accounts, audit
 from ..inputs import clean_tags
-from ..runs import agent_frames, claim_next, queue_counts
+from ..runs import agent_frames, claim_next
 from ..store import rows, write
 from .. import metrics
 from ..web import Reply, Stream, created, route
@@ -54,9 +54,3 @@ def create_token(req):
 def delete_token(req, name):
     if write("DELETE FROM tokens WHERE name=?", (name,)).rowcount:
         audit.log(req.name, "token.delete", name)
-
-
-@route("GET", "/agent/queue", by="token")
-def queue(req):
-    """For provisioners: how many runs wait and how many are being worked on."""
-    return queue_counts()

@@ -131,7 +131,7 @@ group or job with `count = N`, give each a token (`server.py token …`) via a N
 ### Server only
 
 [`deploy/nomad/conduit-server.nomad.hcl`](../deploy/nomad/conduit-server.nomad.hcl) runs just the server, for setups
-where the agents live elsewhere (a build VM, on-demand agents the server dispatches, `python -m conduit provision`). It needs a Nomad host volume `conduit`
+where the agents live elsewhere (a build VM, the `conduit-agent` Nomad job). It needs a Nomad host volume `conduit`
 holding `data/` and `keys/master.key` (owned by 99:100), registers service `conduit` with a router for `-var host=…`,
 and sets `CONDUIT_TRUSTED_PROXIES` (default 2: an edge proxy in front of the Traefik that reads the Nomad catalog).
 
@@ -301,85 +301,6 @@ If an agent stops reporting for `agent_timeout` seconds, its run goes **back int
 `↻ … queued again`) as long as it has not deployed anything or asked for an approval and `requeue_max` (default 2)
 is not used up. Otherwise it fails as before. If the lost agent comes back, the server tells it to stop: its events
 carry the old attempt number.
-
-## Agents on demand (provisioner)
-
-`python -m conduit provision` starts agents only while runs wait. It polls `GET /api/agent/queue` (any API token)
-every `--interval` seconds (default 15) and, when queued runs exceed the free capacity of the agents that already
-exist, asks a provider for more, up to `--max` (default 4). The agents it starts run with `agent --idle SEC` and
-end themselves after SEC seconds without work. The provisioner never stops an agent, so restarting it is harmless.
-
-```sh
-export CONDUIT_TOKEN=…   # agent token
-python -m conduit provision --server https://ci.example.com --provider docker --max 3 --opt idle=300
-```
-
-| Option | |
-|---|---|
-| `--provider` | `docker`, `ec2`, or `module:Class` for your own |
-| `--agent-server URL` | Server URL as the agents see it, if different (e.g. a Docker network name) |
-| `--opt K=V` | Provider options, repeatable. All providers: `idle` (seconds, default 300), `parallel` (runs per agent, default 1) |
-
-**docker**: one `conduit-agent` container per agent on this host, with the Docker socket. Options `image`, `network`,
-`work_dir` (default `/var/lib/conduit-work`, mounted at the same path), `volume` (one extra mount), `token_env`.
-The token is passed to the container by variable name, never on the command line.
-
-**ec2**: one instance per agent through the AWS CLI (`aws` must be installed and configured where the provisioner
-runs). Needs an AMI with Docker, git, Python 3 and the SDK (`sdk_dir`, default `/opt/conduit/sdk`) and an instance
-profile allowed to read the agent token from SSM Parameter Store (`token_param`, default `/conduit/agent-token`,
-SecureString). The token is never in the user data. The instance powers off when the agent ends and is started with
-`InstanceInitiatedShutdownBehavior=terminate`. Options: `ami` (required), `instance_type` (default `t3.large`),
-`spot` (default `1`, one-time Spot), `subnet`, `security_group`, `key_name`, `instance_profile`, `region`, `tag`
-(default `conduit-agent`; instances are counted by this tag). **Not yet tested against AWS.**
-
-**nomad**: one dispatched instance of the parameterized batch job `deploy/nomad/conduit-agent-ondemand.nomad.hcl`
-per agent. It runs `agent --idle` and ends itself, which completes the batch job, so nothing is stopped from
-outside and no build is killed when the load drops (lowering a service job's `count` would let Nomad pick any
-allocation, busy or not). Booting and running instances count as alive. Options: `addr` (default `$NOMAD_ADDR`),
-`job` (default `conduit-agent-ondemand`), `namespace`, `token_env` (default `NOMAD_TOKEN`; the token needs
-`list-jobs`, `read-job` and `dispatch-job`: `deploy/nomad/acl/conduit-provision.policy.hcl`). Set `idle` and `parallel` with `-var` on the job file; `--opt parallel=` must match.
-The agent token goes into `nomad/jobs/conduit-agent-ondemand` (dispatched jobs read their parent job's variables).
-Each instance gets its own name (`CONDUIT_AGENT_NAME`, host name plus allocation id), because agents on one host
-would otherwise share a name. Clients without the `docker-sock`/`conduit-work` host volumes but with
-`docker.volumes.enabled`: `-var mounts=bind` uses Docker bind mounts instead. **Not yet run against a real cluster.**
-
-```sh
-nomad job run -var image_tag=… -var server=https://ci.example.com -var work_dir=/srv/conduit-work \
-  deploy/nomad/conduit-agent-ondemand.nomad.hcl
-NOMAD_TOKEN=… python -m conduit provision --server https://ci.example.com --provider nomad --max 4 --opt parallel=1
-```
-
-On Nomad the server can do this itself, without a provisioner process: see the next section.
-
-### Agents on demand, dispatched by the server (Nomad)
-
-With `ondemand.nomad_addr` set ([configuration](configuration.md#ondemand-build-agents-on-nomad-dispatched-by-the-server-optional)),
-the server runs the `nomad` provider's logic in a thread: every `interval` seconds it compares the queue with the live
-instances of `conduit-agent-ondemand` and dispatches the difference, up to `max`. A run that is queued is picked up
-within `interval` plus the agent's start. Setup on the cluster:
-
-```sh
-nomad acl policy apply -description "Conduit on-demand agents" conduit-provision deploy/nomad/acl/conduit-provision.policy.hcl
-nomad acl token create -name conduit-ondemand -policy conduit-provision          # SecretID → the server's settings
-nomad var put nomad/jobs/conduit-agent-ondemand token=<agent token> [steps_token=<SecretID of conduit-steps>]
-nomad job run -var image_tag=… -var server=https://ci.example.com -var work_dir=/srv/conduit-work \
-  [-var mounts=bind] [-var steps_nomad=http://127.0.0.1:4646] deploy/nomad/conduit-agent-ondemand.nomad.hcl
-# server settings (merges into its existing settings variable; changing it restarts the server):
-nomad var get -out json nomad/jobs/conduit   # note the existing keys, `var put -force` replaces all of them
-nomad var put -force nomad/jobs/conduit <existing keys…> CONDUIT_ONDEMAND_NOMAD=http://<a Nomad node>:4646 \
-  CONDUIT_ONDEMAND_NOMAD_TOKEN=<SecretID> CONDUIT_ONDEMAND_MAX=4
-```
-
-The server logs `ondemand: dispatching conduit-agent-ondemand on … while runs wait` at start and one line per
-dispatch; a Nomad error is logged once (and again when it changes), not every round.
-
-The queue reports `ready`, the queued runs the concurrency limits (`max_runs`, a job's max. parallel runs) would
-hand out now; providers start agents for those only.
-
-Own provider: subclass `conduit.provision.Provider`, implement `alive() -> int` (agents that exist, including booting
-ones) and `launch(count) -> list[str]`, and pass `--provider mypkg.mod:MyProvider`.
-
-An agent that dies mid-run (Spot interruption, OOM) is noticed by the server: after `agent_timeout` (120 s) without a sign of life the run is marked failed.
 
 ## Monitoring (Prometheus)
 

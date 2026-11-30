@@ -111,30 +111,6 @@ def claim_next(agent: str, labels=()) -> dict | None:
             **({"sha": m["sha"]} if m.get("sha") and m.get("rerun_of") else {})}
 
 
-def queue_counts() -> dict:
-    """{queued, starting, running, ready}: what provisioners (and the server's own on-demand dispatch) go by."""
-    counts = dict.fromkeys(("queued", "starting", "running"), 0)
-    for r in rows("SELECT status, COUNT(*) AS n FROM runs WHERE status IN ('queued','starting','running') GROUP BY status"):
-        counts[r["status"]] = r["n"]
-    counts["ready"] = ready_count()   # queued runs within the concurrency limits
-    return counts
-
-
-def ready_count() -> int:
-    """Queued runs the limits would hand out now (what a provisioner should start agents for)."""
-    busy = {r["job"]: r["n"] for r in rows(f"SELECT job, COUNT(*) n FROM runs WHERE status IN {ACTIVE} GROUP BY job")}
-    room = {}
-    n = 0
-    for q in rows("SELECT r.job, j.max_parallel FROM runs r JOIN jobs j ON j.id=r.job WHERE r.status='queued'"):
-        left = room.setdefault(q["job"], (q["max_parallel"] - busy.get(q["job"], 0)) if q["max_parallel"] else 10 ** 9)
-        if left > 0:
-            room[q["job"]] -= 1
-            n += 1
-    if MAX_RUNS:
-        n = min(n, max(0, MAX_RUNS - sum(busy.values())))
-    return n
-
-
 def set_steps(rid: str, steps: list[dict], meta: dict):
     """The agent reports the steps after cloning."""
     r = one("SELECT meta FROM runs WHERE id=?", (rid,))

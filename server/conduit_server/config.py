@@ -54,13 +54,6 @@ KEYS = {
     "hooks.status_secret": ("CONDUIT_GITHUB_STATUS_SECRET", "GITHUB_STATUS_TOKEN"),
     "notify.secret": ("CONDUIT_NOTIFY_SECRET", "NOTIFY_URL"),
     "notify.format": ("CONDUIT_NOTIFY_FORMAT", "json"),
-    "ondemand.nomad_addr": ("CONDUIT_ONDEMAND_NOMAD", ""),
-    "ondemand.nomad_token_file": ("CONDUIT_ONDEMAND_NOMAD_TOKEN_FILE", ""),
-    "ondemand.job": ("CONDUIT_ONDEMAND_JOB", "conduit-agent-ondemand"),
-    "ondemand.namespace": ("CONDUIT_ONDEMAND_NAMESPACE", "default"),
-    "ondemand.max": ("CONDUIT_ONDEMAND_MAX", "4"),
-    "ondemand.parallel": ("CONDUIT_ONDEMAND_PARALLEL", "1"),
-    "ondemand.interval": ("CONDUIT_ONDEMAND_INTERVAL", "10"),
     "workspaces": ("CONDUIT_WORKSPACES", ""),
 }
 

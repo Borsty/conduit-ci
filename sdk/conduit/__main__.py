@@ -1,4 +1,4 @@
-"""CLI: python -m conduit run|steps|login|agent|provision"""
+"""CLI: python -m conduit run|steps|login|agent|trigger"""
 from __future__ import annotations
 
 import argparse
@@ -46,21 +46,11 @@ def main(argv=None):
                     help="up to N runs at once (default 3; release pipelines wait for their services)")
     ag.add_argument("--labels", default=os.environ.get("CONDUIT_AGENT_LABELS", ""), metavar="A,B",
                     help="labels of this agent (e.g. docker,arm64); it only takes jobs whose labels it all has")
-    ag.add_argument("--idle", type=float, metavar="SEC", help="exit when no run arrived for SEC seconds")
 
     tr = sub.add_parser("trigger", help="start a pipeline on the server (token needs it in its trigger scope)")
     tr.add_argument("pipeline"), tr.add_argument("--server"), tr.add_argument("--token")
     tr.add_argument("-p", "--param", action="append", default=[], metavar="K=V", help="parameter (repeatable)")
     tr.add_argument("--wait", action="store_true", help="wait for the result; exit code 0 only on success")
-
-    pv = sub.add_parser("provision", help="start agents on demand (Docker, EC2 or a custom provider)")
-    pv.add_argument("--server"), pv.add_argument("--token")
-    pv.add_argument("--provider", required=True, help="docker, ec2, nomad or module:Class")
-    pv.add_argument("--max", type=int, default=4, help="at most this many agents (default 4)")
-    pv.add_argument("--interval", type=float, default=15, metavar="SEC", help="polling interval (default 15)")
-    pv.add_argument("--agent-server", help="server URL as the agents reach it (default: --server)")
-    pv.add_argument("--opt", action="append", default=[], metavar="K=V", help="provider option (repeatable)")
-    pv.add_argument("--once", action="store_true", help="a single round only")
 
     a = ap.parse_args(argv)
 
@@ -91,17 +81,6 @@ def main(argv=None):
     if a.cmd == "trigger":
         return trigger(a)
 
-    if a.cmd == "provision":
-        from . import provision
-        client = Client.from_env(a.server, a.token)
-        if not client:
-            sys.exit("no server/token (conduit login or CONDUIT_SERVER/CONDUIT_TOKEN)")
-        provider = provision.load_provider(a.provider, a.agent_server or client.server,
-                                           dict(x.split("=", 1) for x in a.opt))
-        print(f"[conduit] Provisioner {a.provider}: up to {a.max} agents for {client.server}", flush=True)
-        provision.loop(client, provider, a.max, a.interval, once=a.once)
-        return 0
-
     if a.cmd == "agent":
         client = Client.from_env(a.server, a.token)
         if not client:
@@ -126,7 +105,7 @@ def main(argv=None):
                 run_job(client, job, a.no_docker)
             return 0
         print(f"[conduit] up to {a.parallel} runs at once")
-        state = {"busy": 0, "last": time.monotonic()}
+        state = {"busy": 0}
         lock = threading.Lock()
         wake, live = threading.Event(), threading.Event()   # live = stream connected, polling slows down
 
@@ -170,7 +149,7 @@ def main(argv=None):
 
         def worker():
             while True:
-                with lock:   # the claim counts as busy, so the idle check never ends a claimed run
+                with lock:   # the claim counts as busy, so a stop waits for a claimed run
                     if stopping.is_set():
                         return
                     state["busy"] += 1
@@ -184,8 +163,6 @@ def main(argv=None):
                 finally:
                     with lock:
                         state["busy"] -= 1
-                        if job:
-                            state["last"] = time.monotonic()
                 if not job:   # wait for the next 'job' event; poll anyway (rarely while the stream is up)
                     if wake.wait(30 if live.is_set() else 5):
                         wake.clear()
@@ -198,9 +175,6 @@ def main(argv=None):
             with lock:
                 if stopping.is_set() and not state["busy"]:
                     print("[conduit] agent stopped", flush=True)
-                    return 0
-                if a.idle and not state["busy"] and time.monotonic() - state["last"] > a.idle:
-                    print(f"[conduit] {a.idle:g} s without a run, agent exits", flush=True)
                     return 0
 
 

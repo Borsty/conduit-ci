@@ -9,8 +9,7 @@
 | `run [file] [-s STEP]… [-p K=V]… [--no-docker] [--report] [--offline]` | Run a pipeline locally |
 | `steps [file]` | List steps |
 | `login SERVER TOKEN` | Store server URL and token in `~/.config/conduit/config.json` (mode 0600) |
-| `agent [--parallel N] [--nomad [SEC]] [--once] [--idle SEC] [--no-docker]` | Work off queued runs; `--idle` ends the agent after SEC s without a run |
-| `provision --provider docker\|ec2\|mod:Class [--max N] [--opt K=V]…` | Start agents on demand, see [Deployment](deployment.md#agents-on-demand-provisioner) |
+| `agent [--parallel N] [--nomad [SEC]] [--once] [--no-docker]` | Work off queued runs |
 
 Server administration (`python server.py <command>`, inside the container `docker exec … python server.py …`):
 
@@ -73,7 +72,6 @@ The browser UI uses a session cookie (`HttpOnly`, `SameSite=Strict`); write requ
 
 | Call | |
 |---|---|
-| `GET /api/agent/queue` | `{queued, starting, running}` run counts, for provisioners |
 | `POST /api/agent/claim` | Returns the oldest queued run (`run`, `repo`, `ref`, `file`, `params`, `workspace`) or nothing |
 | `GET /api/agent/stream?host=` | Live channel (SSE): `job` (queued runs changed, claim now), `cancel` (ids of this agent's runs to abort) |
 | `POST /api/runs/<id>/events` | Steps, log lines, widgets, status changes, artifacts, deployments; answers `{"cancel": bool}` |

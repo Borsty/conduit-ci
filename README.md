@@ -55,8 +55,7 @@ python -m conduit run            # runs locally, in Docker, exactly like the age
 - **Multibranch jobs**: a branch regex per job; new branches are discovered by the poller and webhooks, each built on its own, branch chosen when triggering.
 - **Re-run from the failed step**: same commit and parameters, passed steps skipped, their uploads and `ctx.vars`
   restored.
-- **Scaling**: agent labels, re-queue of runs whose agent was lost, concurrency limits (global and per job), agents
-  on demand (Docker, EC2 or Nomad dispatch, ending themselves when idle).
+- **Scaling**: agent labels, re-queue of runs whose agent was lost, concurrency limits (global and per job).
 - **Integrations**: `conduit trigger` / REST trigger with scoped tokens, GitHub webhooks with commit status, notifications, Prometheus `/metrics` (Bearer token).
 
 ## Quick start (Docker Compose)
@@ -101,14 +100,12 @@ flowchart LR
 ```
 
 The server never builds anything and needs no Docker socket. Agents (the SDK in `agent` mode) pull queued runs,
-check out the repository, execute the pipeline and stream events back. On Nomad the server
-dispatches agents on demand itself; elsewhere `python -m conduit provision` starts them (Docker containers, EC2 Spot
-instances or your own provider). They end themselves when idle.
+check out the repository, execute the pipeline and stream events back.
 
 | Directory | Contents |
 |---|---|
 | `server/` | `server.py` (CLI), package `conduit_server/` (store, vault, accounts, runs, views, web router, `api/` routes per area, MCP, OIDC), web UI (`static/`) |
-| `sdk/conduit/` | Python SDK and CLI (standard library only): DSL, runner, agent, agent provisioner (`provision/`), kit |
+| `sdk/conduit/` | Python SDK and CLI (standard library only): DSL, runner, agent, kit |
 | `deploy/` | Example config (`conduit.example.yaml`), Nomad ACL policies (`nomad/acl/`), Nomad jobs (`nomad/conduit.nomad.hcl` server + agent, `nomad/conduit-server.nomad.hcl` server only) and Conduit's own self-deploy pipeline (`conduit.pipeline.py`) |
 | `examples/` | Example pipelines: basics, Spring Boot, Nomad demo, a two-service shop with a release pipeline |
 | `Dockerfile` | One image `conduit-ci` for server and agent; the command picks the role (`serve`, `agent …`), see [Deployment](docs/deployment.md) |

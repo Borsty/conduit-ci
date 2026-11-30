@@ -40,7 +40,7 @@ def _summary(js: dict) -> dict:
 
 def cluster_status(addr: str, token: str, tracked: list[dict]) -> dict:
     jobs = []
-    # Instances of parameterized/periodic jobs (e.g. every on-demand agent) are folded into their parent: Nomad keeps
+    # Instances of parameterized/periodic jobs are folded into their parent: Nomad keeps
     # each one, dead, until its garbage collection, and they would crowd out the real jobs
     for j in [j for j in _get(addr, token, "/v1/jobs", "*") or [] if not j.get("ParentID")][:MAX_JOBS]:
         kids = ((j.get("JobSummary") or {}).get("Children") or {})
