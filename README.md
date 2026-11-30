@@ -101,8 +101,9 @@ flowchart LR
 ```
 
 The server never builds anything and needs no Docker socket. Agents (the SDK in `agent` mode) pull queued runs,
-check out the repository, execute the pipeline and stream events back. `python -m conduit provision` can start
-agents on demand (Docker containers, EC2 Spot instances or your own provider) that end themselves when idle.
+check out the repository, execute the pipeline and stream events back. On Nomad the server
+dispatches agents on demand itself; elsewhere `python -m conduit provision` starts them (Docker containers, EC2 Spot
+instances or your own provider). They end themselves when idle.
 
 | Directory | Contents |
 |---|---|

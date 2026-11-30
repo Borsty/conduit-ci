@@ -4,7 +4,9 @@ Turned on with ``CONDUIT_STEPS_NOMAD=http://nomad:4646`` on the agent (token: ``
 ``CONDUIT_STEPS_NOMAD_TOKEN_FILE``). Nomad starts the container; the agent then talks to it with ``docker exec``
 exactly as before, so the agent and the Nomad client must share one Docker daemon (and the Docker driver needs
 ``volumes { enabled = true }`` for the workspace bind mount). One job per container: ``ci-<run>-<n>``, meta
-``conduit_run``, ``conduit_pipeline``, ``conduit_host``. Environment of services goes into a Nomad Variable of the
+``conduit_run``, ``conduit_pipeline``, ``conduit_host``. ``CONDUIT_STEPS_NOMAD_NODE`` (the agent's Nomad node ID,
+``${node.unique.id}`` in the agent's job file) pins the jobs to the agent's node: on another node its Docker daemon
+would not see the container. Environment of services goes into a Nomad Variable of the
 job (rendered with ``env = true``), never into the job spec.
 """
 from __future__ import annotations
@@ -23,6 +25,7 @@ NAMESPACE = os.environ.get("CONDUIT_STEPS_NOMAD_NAMESPACE", "default")
 CPU = int(os.environ.get("CONDUIT_STEPS_CPU", 500))          # MHz, what Nomad reserves (not a hard limit)
 MEMORY = int(os.environ.get("CONDUIT_STEPS_MEMORY", 2048))   # MB, hard limit of the container
 START_TIMEOUT = 600                                            # pulling a big image can take a while
+NODE = os.environ.get("CONDUIT_STEPS_NOMAD_NODE", "")            # Nomad node ID of the agent: step jobs run there
 HOST = os.environ.get("CONDUIT_AGENT_NAME") or os.uname().nodename   # sweep() only removes this agent's jobs
 
 
@@ -75,6 +78,7 @@ def start(run, job_id: str, image: str, *, args=None, entrypoint=None, mounts=()
     job = {"ID": job_id, "Name": job_id, "Type": "batch", "Namespace": NAMESPACE, "Datacenters": ["*"],
            "Meta": {"conduit_run": run.server_run or "", "conduit_pipeline": run.pipeline.name,
                     "conduit_host": HOST, "conduit_kind": kind, "conduit_image": image},
+           **({"Constraints": [{"LTarget": "${node.unique.id}", "RTarget": NODE, "Operand": "="}]} if NODE else {}),
            "TaskGroups": [{"Name": kind, "Count": 1, "Tasks": [task],
                            "RestartPolicy": {"Attempts": 0, "Mode": "fail"},
                            "ReschedulePolicy": {"Attempts": 0, "Unlimited": False}}]}
@@ -92,7 +96,8 @@ def start(run, job_id: str, image: str, *, args=None, entrypoint=None, mounts=()
             if cid:
                 return cid[0]
         if time.time() > deadline:
-            why = _why(a) if a else "not placed (no capacity? check `nomad job status`)"
+            why = _why(a) if a else ("not placed (no capacity on the agent's node? check `nomad job status`)" if NODE
+                                     else "not placed (no capacity? check `nomad job status`)")
             stop(job_id)
             raise RuntimeError(f"Nomad job {job_id} not running after {START_TIMEOUT}s: {why}")
         time.sleep(1)

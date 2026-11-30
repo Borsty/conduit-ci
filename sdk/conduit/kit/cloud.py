@@ -70,7 +70,6 @@ def aws(ctx, image, role_arn: str, region: str | None = None, environment: str |
     if region:
         env["AWS_REGION"] = env["AWS_DEFAULT_REGION"] = region
     ctx.log(f"AWS: role {role_arn} via OIDC (sub {c['sub']}, session {session})")
-    ctx.ui.badge("AWS", role_arn.split("/")[-1] + (f" · {environment}" if environment else ""), tone="info")
     return env
 
 
@@ -80,7 +79,7 @@ def aws_keys(ctx, image, secret: str = "AWS_KEYS", region: str | None = None) ->
     env = {"AWS_ACCESS_KEY_ID": key_id, "AWS_SECRET_ACCESS_KEY": key}
     if region:
         env["AWS_REGION"] = env["AWS_DEFAULT_REGION"] = region
-    ctx.ui.badge("AWS", f"static keys ({secret})", tone="warn")
+    ctx.log(f"AWS: static keys from {secret}")
     return env
 
 

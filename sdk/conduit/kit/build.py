@@ -10,7 +10,8 @@ from ..pipeline import StepFailed
 
 def junit(ctx, pattern: str, label: str = "Tests") -> dict:
     """Reads JUnit XML (Surefire, Gradle, Apidog) from the workspace: the cases go to the run's Tests card (via
-    ``ctx.test_report``, without failing the step) and the counts show as widgets."""
+    ``ctx.test_report``, without failing the step) and the counts show as a widget,
+    plus a pass-rate bar if tests failed."""
     tot = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0, "time": 0.0}
     if not testreport.files_of(ctx.workspace, [pattern]):
         ctx.ui.badge(label, f"no reports ({pattern})", tone="warn")
@@ -26,7 +27,8 @@ def junit(ctx, pattern: str, label: str = "Tests") -> dict:
     ran = r["total"] - r["skipped"]
     if r["total"]:
         ctx.ui.metric(label, f"{r['passed']}/{ran}", "green", tone="err" if bad else "ok")
-        ctx.ui.progress(f"{label}: pass rate", r["passed"] / max(1, ran), tone="err" if bad else "ok")
+        if bad:   # the count says it all when everything passed
+            ctx.ui.progress(f"{label}: pass rate", r["passed"] / max(1, ran), tone="err")
     else:
         ctx.ui.badge(label, f"no test cases ({pattern})", tone="warn")
     return tot

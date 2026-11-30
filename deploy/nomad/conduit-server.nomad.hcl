@@ -1,5 +1,7 @@
 # Conduit server alone on Nomad, data in a Nomad host volume (no Docker bind mounts needed), reached through a
-# Traefik with the Nomad provider. Agents run elsewhere (python -m conduit agent / provision).
+# Traefik with the Nomad provider. Agents run elsewhere (python -m conduit agent), or
+# on demand: the server dispatches conduit-agent-ondemand.nomad.hcl with CONDUIT_ONDEMAND_NOMAD and
+# CONDUIT_ONDEMAND_NOMAD_TOKEN in the settings variable below (docs/configuration.md, ondemand).
 #
 # Prerequisites:
 #   * Nomad client config:   host_volume "conduit" { path = "/srv/conduit" }

@@ -15,10 +15,13 @@ _SEV = ["critical", "high", "medium", "low"]
 
 def snyk(ctx, mode: str = "test", target: str = "", threshold: str = "high", image: str | None = None,
          token_secret: str = "SNYK_TOKEN", org: str | None = None, args: str = "", out: str = "reports/snyk",
-         monitor: bool = False, check: bool = True, fake: bool | str = False, report_only: bool = False) -> dict:
+         monitor: bool = False, check: bool = True, fake: bool | str = False, report_only: bool = False,
+         debug: bool = False) -> dict:
     """Snyk scan with the results shown as widgets. Token from the secret ``SNYK_TOKEN`` (Snyk → Account → Auth Token or a service account).
 
     ``mode``: ``test`` (dependencies, image matching the build: SNYK_MAVEN_IMAGE/…), ``code`` (SAST),
+    ``image``: default the step's image if it is a Snyk image (``snyk/snyk:maven-…`` etc.), else ``snyk/snyk:alpine``,
+    which has no build tool: ``snyk test`` on a Maven project there fails with ``spawn mvn ENOENT`` / exit code -2.
     ``container`` (``target`` = image, e.g. from ``ctx.docker_build``), ``iac`` (Terraform, Kubernetes, CloudFormation; Nomad HCL is not supported).
     ``threshold``: the step fails from this severity up (critical/high/medium/low), ``check=False`` only reports.
     ``monitor=True``: also runs ``snyk monitor`` (snapshot in the Snyk UI, test/container only).
@@ -26,6 +29,8 @@ def snyk(ctx, mode: str = "test", target: str = "", threshold: str = "high", ima
     supported project, network). Findings only show as widgets (step green); a scan that could not run marks the step
     ``allowed_failure`` (yellow, StepUnstable), the run goes on. Jenkins' ``failOnIssues: false, failOnError: false``.
     CLI exit codes: 0 clean, 1 findings, 2 error, 3 no supported project.
+    ``debug=True``: ``snyk -d`` (test and monitor), the CLI's debug output incl. STDERR/STDOUT of the build tool it
+    runs (e.g. ``Child process failed with exit code: -2``); goes before ``args``, so it works with ``args="-- …"``.
     ``fake=True`` (or ``"auto"`` and no ``SNYK_TOKEN``): no scan, but a sample report with made-up
     findings (clearly marked FAKE), so the evaluation and widgets can be demonstrated without a Snyk account."""
     if mode not in ("test", "code", "container", "iac"):
@@ -39,7 +44,9 @@ def snyk(ctx, mode: str = "test", target: str = "", threshold: str = "high", ima
     if use_fake(ctx, fake, token_secret):
         _fake_snyk_report(ctx, mode, os.path.join(ctx.workspace, report))
         return _snyk_eval(ctx, mode, report, sarif, threshold, check, " (FAKE)")
-    image = image or SNYK_IMAGE
+    # The step's own image if it is a Snyk one (e.g. @p.step(image=SNYK_MAVEN_IMAGE): mvn for snyk test), else alpine
+    step_image = ctx.step_obj.image or ""
+    image = image or (step_image if "snyk" in step_image else SNYK_IMAGE)
     if report_only:
         check = False
         try:
@@ -50,7 +57,8 @@ def snyk(ctx, mode: str = "test", target: str = "", threshold: str = "high", ima
     else:
         env = {"SNYK_TOKEN": ctx.secret(token_secret)}
     cmd = {"test": "snyk test", "code": "snyk code test", "container": "snyk container test", "iac": "snyk iac test"}[mode]
-    parts = [f"mkdir -p {shlex.quote(out)} &&", cmd, shlex.quote(target) if target else "",
+    dbg = "-d" if debug else ""
+    parts = [f"mkdir -p {shlex.quote(out)} &&", cmd, dbg, shlex.quote(target) if target else "",
              f"--{'sarif' if sarif else 'json'}-file-output={shlex.quote(report)}", f"--org={shlex.quote(org)}" if org else "", args]
     rc = ctx.sh(" ".join(p for p in parts if p), env=env, check=False, image=image)
     if rc >= 2 and report_only:
@@ -62,7 +70,8 @@ def snyk(ctx, mode: str = "test", target: str = "", threshold: str = "high", ima
     counts = _snyk_eval(ctx, mode, report, sarif, threshold, False)
     if monitor and mode in ("test", "container"):
         mon = f"snyk {'container ' if mode == 'container' else ''}monitor {shlex.quote(target) if target else ''}"
-        ctx.sh(f"{mon} {f'--org={shlex.quote(org)}' if org else ''} {args}".strip(), env=env, check=False, image=image)
+        ctx.sh(" ".join(p for p in (mon.strip(), dbg, f"--org={shlex.quote(org)}" if org else "", args) if p), env=env, check=False,
+               image=image)
     bad = sum(counts[k] for k in _SEV[:_SEV.index(threshold) + 1])
     if bad and check:
         raise StepFailed(f"Snyk {mode}: {bad} findings of severity {threshold} or higher")

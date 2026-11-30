@@ -1,4 +1,5 @@
-# Build agents on demand: a parameterized batch job the provisioner dispatches once per agent
+# Build agents on demand: a parameterized batch job the server dispatches once per agent while runs wait
+# (server setting ondemand.nomad_addr / CONDUIT_ONDEMAND_NOMAD, docs/configuration.md), or a provisioner outside it:
 #   python -m conduit provision --provider nomad --max 4 --opt parallel=1
 # Each instance runs `agent --idle`, ends itself after that long without work, and its batch job completes. Nothing
 # is ever stopped from outside, so no build is killed when there is less to do. Run it next to (or instead of) the
@@ -9,7 +10,8 @@
 # /var/run/docker.sock and work_dir, the latter created by Docker on first use). The agent
 # token goes into this job's own variable (dispatched jobs read the variables of their parent job):
 #   nomad var put nomad/jobs/conduit-agent-ondemand token=<token> [steps_token=<token>]
-# The provisioner's Nomad token: acl/conduit-provision.policy.hcl (list-jobs, read-job, dispatch-job).
+# The dispatcher's Nomad token (server or provisioner): acl/conduit-provision.policy.hcl (list-jobs, read-job,
+# dispatch-job).
 #
 # Run:  nomad job run -var image_tag=… -var server=https://ci.example.com -var work_dir=/srv/conduit-work \
 #         deploy/nomad/conduit-agent-ondemand.nomad.hcl
@@ -34,7 +36,7 @@ variable "work_dir" {
 
 variable "parallel" {
   type    = number
-  default = 1   # must match the provisioner's --opt parallel=
+  default = 1   # must match the server's ondemand.parallel (or the provisioner's --opt parallel=)
 }
 
 variable "idle" {
@@ -86,7 +88,7 @@ job "conduit-agent-ondemand" {
     }
 
     restart {
-      attempts = 0   # a crashed agent is not restarted: the provisioner dispatches a new one if runs still wait
+      attempts = 0   # a crashed agent is not restarted: the server dispatches a new one if runs still wait
       mode     = "fail"
     }
 
@@ -136,6 +138,7 @@ job "conduit-agent-ondemand" {
         CONDUIT_AGENT_NAME             = "${attr.unique.hostname}-${NOMAD_SHORT_ALLOC_ID}"
         CONDUIT_STEPS_NOMAD            = var.steps_nomad
         CONDUIT_STEPS_NOMAD_NAMESPACE  = var.steps_namespace
+        CONDUIT_STEPS_NOMAD_NODE       = "${node.unique.id}"   # step jobs on this node: they share its Docker daemon
         CONDUIT_STEPS_NOMAD_TOKEN_FILE = "${NOMAD_TASK_DIR}/steps.token"
         CONDUIT_TOKEN_FILE             = "${NOMAD_TASK_DIR}/agent.token"
         TMPDIR                         = var.work_dir
