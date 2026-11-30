@@ -146,11 +146,12 @@ def publish(ctx):
             user, pw = ctx.login(ctx.params["registry_secret"])
             ctx.sh(f"printf %s \"$REG_PW\" | docker login {shlex.quote(registry_host(repo))} "
                    f"-u {shlex.quote(user)} --password-stdin", env={**env, "REG_PW": pw})
-        # Publish exactly the image that was deployed and verified: retag it, no rebuild. It reports the commit
-        # (CONDUIT_VERSION) in the UI and /api/health; the registry tag carries the release version.
+        # Publish the image that was deployed and verified, no rebuild: one ENV layer on top so the UI and
+        # /api/health report "<version> (<commit>)" instead of the bare commit. Files stay identical.
         built, dest = f"conduit-ci:{ctx.vars['tag']}", f"{repo}:{version}"
+        df = f'FROM {built}\nENV CONDUIT_VERSION="{version} ({ctx.vars["tag"]})"\n'
         # Only <version>: no "latest", registries with immutable tags refuse to overwrite it.
-        ctx.sh(f"docker tag {shlex.quote(built)} {shlex.quote(dest)}")
+        ctx.sh(f"printf {shlex.quote(df)} | docker build -q -t {shlex.quote(dest)} -")
         ctx.sh(f"docker push {shlex.quote(dest)}", env=env)
         ctx.sh(f"docker rmi {shlex.quote(dest)}", check=False)   # keep the agent's image store small
     ctx.ui.badge("Published", f"{repo}:{version}", tone="ok")
