@@ -586,8 +586,10 @@ class Run:
 
     def container(self, image, memory=None, step=None):
         with self.lock:   # parallel steps with the same image (and memory limit) share one container
-            self.container_users.setdefault((image, memory), set()).add(step)
-            return self._container(image, memory)
+            users = self.container_users.setdefault((image, memory), {})   # ordered: the last user comes last
+            users.pop(step, None)
+            users[step] = True
+            return self._container(image, memory, step)
 
     def release(self, waiting):
         """Stops the containers no step in ``waiting`` (pending or running) can still use, so a run reserves only
@@ -598,11 +600,12 @@ class Run:
         with self.lock:
             keep = {(s.image or self.pipeline.image or "host", s.memory) for s in waiting}
             for key, cid in list(self.containers.items()):
-                if key in keep or self.container_users.get(key, set()) & names:
+                if key in keep or self.container_users.get(key, {}).keys() & names:
                     continue
                 del self.containers[key]
-                self.container_users.pop(key, None)
-                self.reporter.emit("log", step="docker", text=f"stopping {key[0]}: no later step needs it")
+                users = [s for s in self.container_users.pop(key, {}) if s]
+                self.reporter.emit("log", step=users[-1] if users else "docker",   # in the log of its last user
+                                   text=f"stopping {key[0]}: no later step needs it")
                 job = self.container_jobs.pop(cid, None)
                 if job:
                     self.nomad_env.pop(cid, None)
@@ -611,10 +614,10 @@ class Run:
                 else:
                     subprocess.run(["docker", "rm", "-f", cid], capture_output=True)
 
-    def _container(self, image, memory=None):
+    def _container(self, image, memory=None, step=None):
         key = (image, memory)
-        if key not in self.containers:
-            self.reporter.emit("log", step="docker", text=f"starting {image}" + (f", {memory} MB" if memory else "")
+        if key not in self.containers:   # logged in the step that needs it first ("starting <image>": the UI shows it in the header)
+            self.reporter.emit("log", step=step or "docker", text=f"starting {image}" + (f", {memory} MB" if memory else "")
                                + (" (Nomad)" if nomad_steps.enabled() else ""))
             if nomad_steps.enabled():
                 mounts = [{"type": "bind", "source": self.workspace, "target": "/workspace"}]

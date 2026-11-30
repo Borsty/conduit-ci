@@ -116,7 +116,9 @@ def agent(ctx):
         return
     ctx.log(f"Agent: sdk/ {running or '(unknown)'} -> {tree}")
     ctx.deployed("conduit-agent", cluster=ctx.params.get("cluster", "default"), image=f"conduit-ci:{tag}")
-    ctx.sh(f"nomad job run -detach {args} nomad/conduit-agent.nomad.hcl", env=env)
+    match = getattr(getattr(kit, "nomad", None), "_matching_image", None)   # nomad CLI of the cluster's version, as kit.nomad_deploy
+    ctx.sh(f"nomad job run -detach {args} nomad/conduit-agent.nomad.hcl", env=env,
+           image=match(ctx, env) if match else kit.NOMAD_IMAGE)
     ctx.ui.badge("Agent", f"conduit-ci:{tag} rolling out (replaces the agent running this build)", tone="ok")
 
 
