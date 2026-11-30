@@ -288,6 +288,7 @@ from the secrets named on the cluster. Which Nomad ACL policy the token needs: [
 | `kit.terraform(ctx, dir, auth=…, apply_auth=…)` | init → plan → summary → approval → apply of the saved plan, outputs; see [Cloud access & Terraform](cloud-auth.md) |
 | `kit.cloud_auth(ctx, "aws", role_arn=…)` | Environment for AWS via OIDC (no stored keys) |
 | `kit.route`, `kit.gate`, `kit.not_manual` | Release decision matrix |
+| `kit.weekend_gate(ctx, override="weekend_override", days=kit.window.WEEKEND, tz="Europe/Berlin")` | First call in a prod step: fails it Friday to Sunday (in `tz`) unless the build parameter `override` is true (declare it with `p.param("weekend_override", type="bool", default="false")`); an override shows a warning badge. Jenkins: `preventWeekendDeployment` |
 
 Own helpers and new kit modules: see [Extending](extending.md).
 
