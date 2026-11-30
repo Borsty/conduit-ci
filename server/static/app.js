@@ -1019,7 +1019,7 @@ function parseActivity(lines) {   // lines: [{text, cmd}] of one step
     if (cmd) {
       if (/\bdocker (buildx )?build\b/.test(text)) out.push(dk = { t0: at, since: at, kind: 'docker', cmd: text, stages: {}, total: 0, legacy: 0, done: null });
       else if (/(^|[\s/])(mvnw?|mvn)\s/.test(text)) out.push(mv = { t0: at, since: at, kind: 'maven', cmd: text, modules: [], total: 0, goal: '', tests: null, result: null });
-      else if (/\bapidog run\b/.test(text)) out.push(ad = { t0: at, since: at, kind: 'apidog', cmd: text, items: [], folder: '', iter: null, sum: {}, done: false });
+      else if (/\bapidog(-cli(@\S+)?)? run\b/.test(text)) out.push(ad = { t0: at, since: at, kind: 'apidog', cmd: text, items: [], folder: '', iter: null, sum: {}, done: false });
       else if ((m0 = /\bterraform\b(?:\s+-\S+)*\s+(plan|apply|destroy)\b/.exec(text))) out.push(tf = { t0: at, since: at, kind: 'terraform', cmd: text, mode: m0[1], res: {}, plan: null, applied: null, noChanges: false, err: null });
       else if (/\bnomad job (run|plan)\b/.test(text)) out.push(nm = { t0: at, since: at, kind: 'nomad', cmd: text, mode: /job plan/.test(text) ? 'plan' : 'run', phase: 'starting', allocs: 0, groups: {}, status: '', changes: [] });
       continue;
@@ -1039,11 +1039,14 @@ function parseActivity(lines) {   // lines: [{text, cmd}] of one step
       else if ((m = RX.mvnReactor.exec(text))) { const x = mv.modules.find(o => o.name === m[1]); if (x) Object.assign(x, { st: m[2], took: m[3] }); }
       else if ((m = RX.mvnEnd.exec(text))) mv.result = m[1];
     }
+    if (ad && !ad.link && (m = /https:\/\/\S*\/test-report\/\d+/.exec(text))) ad.link = m[0];   // --upload-report, after the export lines
     if (ad && !ad.done) {   // newman-style CLI reporter (apidog-cli 2.x), colours stripped
       const t = text.replace(/\x1b\[[\d;]*m/g, ''), it = ad.items.at(-1);
-      if ((m = RX.adSum.exec(t))) { ad.sum[m[1].toLowerCase()] = { run: +m[2], fail: +m[3] }; ad.inSum = true; }
-      else if (ad.inSum && /^\s*[└+-]/.test(t)) ad.done = true;
+      // one summary table per scenario (a test suite or folder prints several): totals over all of them
+      if ((m = RX.adSum.exec(t))) { const k = m[1].toLowerCase(), s = ad.sum[k] ??= { run: 0, fail: 0 }; s.run += +m[2]; s.fail += +m[3]; ad.inSum = true; }
+      else if (ad.inSum && /^\s*[└+]/.test(t)) { ad.inSum = false; ad.tables = (ad.tables || 0) + 1; mark(ad); }
       else if (ad.inSum || /^\s*┌/.test(t)) ad.inSum = true;
+      else if (/^\s*Export of \w+ (folder )?report/.test(t) && ad.tables) ad.done = true;
       else if ((m = /^\s*Iteration (\d+)\/(\d+)/.exec(t))) ad.iter = [+m[1], +m[2]], mark(ad);
       else if ((m = /^\s*[❏□]\s+(.+)$/.exec(t))) ad.folder = m[1].trim();
       else if ((m = /^\s*[→↳└]\s+(.+)$/.exec(t))) { ad.items.push({ name: m[1].trim(), folder: ad.folder, ok: 0, fail: [] }); mark(ad); }
@@ -1124,13 +1127,14 @@ function actPanel(step, a, running) {
       ${a.modules.length > 1 ? `<table class="acts">${a.modules.map(m => `<tr class="${m.st === 'SUCCESS' ? 'ok' : m.st === 'FAILURE' ? 'err' : m.st ? 'cached' : 'run'}"><td>${m.st === 'SUCCESS' ? '✓' : m.st === 'FAILURE' ? '✗' : m.st ? '–' : m === cur && !a.result ? '…' : '·'}</td><td>${esc(m.name)}</td><td class="sub">${esc(m.took || '')}</td></tr>`).join('')}</table>` : ''}</div>`;
   }
   if (a.kind === 'apidog') {
+    if (!running && a.tables) a.done = true;   // the log ended after the last scenario's table
     const I = a.items, bad = I.filter(i => i.fail.length || i.res === 'errored' || i.code >= 400), asr = I.reduce((s, i) => s + i.ok, 0);
     const req = a.sum['http requests'], as = a.sum.assertions, failed = a.done ? (req?.fail || 0) + (as?.fail || 0) > 0 : bad.length > 0, cur = I.at(-1);
     const tone = failed ? 'err' : a.done ? 'ok' : 'run', it = a.iter;
     const frac = a.done ? 1 : it ? creep((it[0] - 1) / it[1], it[0] / it[1], a.since, 30) : running ? creep(0, .9, a.t0, 60) : 0;
     return `<div class="act"><div class="row"><b>🧪 Apidog</b><span class="sub">${step ? esc(step) : ''}</span><span style="flex:1"></span><span>${a.done ? (failed ? '✗ failures' : '✓ passed') : running ? `${I.length} request${I.length === 1 ? '' : 's'}${it ? ` · iteration ${it[0]}/${it[1]}` : ''}` : 'stopped'}</span></div>
       ${bar(frac, tone + (running && !a.done ? ' live' : ''))}
-      <div class="row" style="gap:6px;margin-top:4px">${a.done && req ? `<span class="st" style="--c:var(--ok)">${req.run - req.fail} requests ok</span>${req.fail ? `<span class="st" style="--c:var(--err)">${req.fail} request${req.fail === 1 ? '' : 's'} failed</span>` : ''}` : `<span class="st" style="--c:var(--ok)">${I.length - bad.length} ok</span>${bad.length ? `<span class="st" style="--c:var(--err)">${bad.length} failed</span>` : ''}`}<span class="st" style="--c:var(--dim)">${as ? `${as.run - as.fail}/${as.run}` : asr} assertions passed</span></div>
+      <div class="row" style="gap:6px;margin-top:4px">${a.done && req ? `<span class="st" style="--c:var(--ok)">${req.run - req.fail} requests ok</span>${req.fail ? `<span class="st" style="--c:var(--err)">${req.fail} request${req.fail === 1 ? '' : 's'} failed</span>` : ''}` : `<span class="st" style="--c:var(--ok)">${I.length - bad.length} ok</span>${bad.length ? `<span class="st" style="--c:var(--err)">${bad.length} failed</span>` : ''}`}<span class="st" style="--c:var(--dim)">${as ? `${as.run - as.fail}/${as.run}` : asr} assertions passed</span>${a.tables > 1 ? `<span class="sub">${a.tables} scenarios</span>` : ''}${a.link ? `<a class="sub" href="${esc(a.link)}" target="_blank" rel="noopener">Apidog report ↗</a>` : ''}</div>
       ${running && !a.done && cur ? `<div class="sub">${cur.folder ? esc(cur.folder) + ' › ' : ''}${esc(cur.name)}${cur.method ? ` · <span class="mono">${esc(cur.method)} ${esc(cur.url.slice(0, 100))}</span>` : ''} · ${ago2(a.since)}</div>` : ''}
       ${I.length ? `<table class="acts">${I.slice(-15).map(i => { const st = i.fail.length || i.res === 'errored' || i.code >= 400 ? 'err' : i.res ? 'ok' : 'run'; return `<tr class="${st}"><td>${st === 'ok' ? '✓' : st === 'err' ? '✗' : '…'}</td><td class="mono">${esc(i.method || '')} <span style="font-family:inherit">${esc(i.name)}</span>${i.fail.map(f => `<div class="sub bad">${esc(f.slice(0, 160))}</div>`).join('')}</td><td class="sub">${esc((i.res || '').split(/[ ,]/)[0])}</td></tr>`; }).join('')}</table>${I.length > 15 ? `<div class="sub">… ${I.length - 15} earlier</div>` : ''}` : ''}</div>`;
   }
