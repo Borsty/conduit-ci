@@ -93,9 +93,9 @@ document.addEventListener('click', async e => {
     if (act === 'scan') { const r = await api(`/jobs/${id}/scan`, { method: 'POST', body: {} }); a.closest('.scrim')?.remove(); toast('Scan queued: an agent reads the pipeline file'); location.hash = `#/runs/${r.id}`; return; }
     if (act === 'trigger' && a.dataset.ref) return buildForm(id, a.dataset.ref);
     if (act === 'trigger') { const j = pipeData?.jobs.find(x => x.id === id); if (j ? j.params?.length || j.pipe_params?.length || j.branches : (await api(`/jobs/${id}/params`)).params.length) return buildForm(id); const r = await api(`/jobs/${id}/trigger`, { method: 'POST' }); location.hash = `#/runs/${r.id}`; }
-    if (act === 'promote') { RUN.promo = await api(`/runs/${id}/promote`); redraw(); }
-    if (act === 'promote-go') { const f = a.closest('.promo'), art = f.querySelector('[name=artifact]').value; const r = await api(`/runs/${id}/promote`, { method: 'POST', body: { job: f.querySelector('[name=job]').value, artifact: art === '' ? null : +art } }); RUN.promo = null; toast('Promoted'); location.hash = `#/runs/${r.id}`; }
-    if (act === 'promote-x') { RUN.promo = null; redraw(); }
+    if (act === 'promote') { RUN.promoOpen = !RUN.promoOpen; drawRun(RUN.run); }
+    if (act === 'promote-go') { const f = a.closest('.promo'), art = f.querySelector('[name=artifact]').value; const r = await api(`/runs/${id}/promote`, { method: 'POST', body: { job: f.querySelector('[name=job]').value, artifact: art === '' ? null : +art } }); RUN.promoOpen = false; toast('Promoted'); location.hash = `#/runs/${r.id}`; }
+    if (act === 'promote-x') { RUN.promoOpen = false; drawRun(RUN.run); }
     if (act === 'rerun') { const r = await api(`/runs/${id}/rerun`, { method: 'POST' }); location.hash = `#/runs/${r.id}`; }
     if (act === 'approve' || act === 'reject') { await api(`/runs/${id}/approvals/${encodeURIComponent(a.dataset.step)}`, { method: 'POST', body: { ok: act === 'approve' } }); toast(act === 'approve' ? 'Approved' : 'Rejected'); if (!es) refreshRun(); }
     if (act === 'newjob') newJob();
@@ -460,14 +460,14 @@ let es = null, drawQ = false;   // live stream of the run view (SSE); polling on
 function stopStream() { if (es) { es.close(); es = null; } }
 function redraw() { if (drawQ) return; drawQ = true; requestAnimationFrame(() => { drawQ = false; if (RUN.run && location.hash === '#/runs/' + RUN.id) drawRun(RUN.run); }); }
 async function viewRun(id) {
-  if (RUN.id !== id) Object.assign(RUN, { id, after: 0, events: [], step: null, run: null, tests: [], trend: null, flaky: [], trendKey: '', times: null, timesFor: '', act: [], actKey: '', open: {}, allOpen: false, promo: null, promoted: [] });
+  if (RUN.id !== id) Object.assign(RUN, { id, after: 0, events: [], step: null, run: null, tests: [], trend: null, flaky: [], trendKey: '', times: null, timesFor: '', act: [], actKey: '', open: {}, allOpen: false, promo: null, promoFor: '', promoOpen: false, promoted: [] });
   shell('#/runs', '<div class="empty">loading …</div>');
   stopStream();
   if (!window.EventSource) return pollRun();
   const src = new EventSource(`api/runs/${id}/stream?after=${RUN.after}`);
   es = src;
   src.addEventListener('events', e => { if (es !== src) return; const evs = JSON.parse(e.data); RUN.events.push(...evs); RUN.after = evs.at(-1).seq; redraw(); });
-  src.addEventListener('run', e => { if (es !== src) return; const d = JSON.parse(e.data); RUN.run = d.run; RUN.appr = d.approvals; RUN.kids = d.kids; RUN.promoted = d.promoted_to || []; RUN.arts = d.artifacts || []; RUN.tests = d.tests || []; loadTrend(d.run); loadTimes(d.run); redraw(); });
+  src.addEventListener('run', e => { if (es !== src) return; const d = JSON.parse(e.data); RUN.run = d.run; RUN.appr = d.approvals; RUN.kids = d.kids; RUN.promoted = d.promoted_to || []; RUN.arts = d.artifacts || []; RUN.tests = d.tests || []; loadTrend(d.run); loadTimes(d.run); loadPromo(d.run); redraw(); });
   src.addEventListener('end', () => { if (es === src) stopStream(); });
   src.onerror = () => {   // dropped connection: the browser reconnects by itself (Last-Event-ID); closed for good (401/503): polling
     if (es === src && src.readyState === EventSource.CLOSED) { stopStream(); pollRun(); }
@@ -478,7 +478,7 @@ async function refreshRun(force = false) {
   const id = RUN.id;
   const [run, evs, appr, kids, arts, tests] = await Promise.all([api(`/runs/${id}`), api(`/runs/${id}/events?after=${RUN.after}`), api(`/runs/${id}/approvals`), api(`/runs?parent=${id}`), api(`/runs/${id}/artifacts`), api(`/runs/${id}/tests`)]);
   if (RUN.id !== id) return;
-  RUN.appr = appr; RUN.kids = kids; RUN.run = run; RUN.arts = arts; RUN.tests = tests; loadTrend(run); loadTimes(run);
+  RUN.appr = appr; RUN.kids = kids; RUN.run = run; RUN.arts = arts; RUN.tests = tests; loadTrend(run); loadTimes(run); loadPromo(run);
   RUN.events.push(...evs); if (evs.length) RUN.after = evs.at(-1).seq;
   const done = ['success', 'failed', 'cancelled'].includes(run.status) && !kids.some(k => !['success', 'failed', 'cancelled'].includes(k.status));
   if (done && !evs.length && !force && document.getElementById('log')) { clearInterval(timer); return; }
@@ -550,10 +550,10 @@ function drawRun(run) {
     <div class="row" style="margin-top:8px"><h1>${esc(theme.title || run.pipeline)} <span class="sub">#${run.number}</span></h1>${st(rst(run))}<span class="sp" style="flex:1"></span>
     ${run.status === 'queued' ? `<button class="btn sm danger" data-act="cancel" data-id="${run.id}">Cancel</button>` : ['starting', 'running'].includes(run.status) ? (run.cancel_req ? '<span class="sub">aborting…</span>' : `<button class="btn sm danger" data-act="cancel" data-id="${run.id}">■ Abort</button>`) : ''}
     ${run.job && ['failed', 'cancelled'].includes(run.status) && (run.steps || []).some(s => s.status === 'success') ? `<button class="btn sm" data-act="rerun" data-id="${run.id}" title="New run of the same commit that skips the steps that passed">↻ From failed step</button>` : ''}
+    ${run.status === 'success' && RUN.promo?.targets.length ? `<button class="btn sm" data-act="promote" data-id="${run.id}" title="Start a pipeline that accepts promotions from this one, with an image this run built">⇪ Promote</button>` : ''}
     ${run.job ? `<button class="btn sm pri" data-act="trigger" data-id="${run.job}">▶ Build</button>` : ''}</div>
     <div class="meta" style="margin-top:8px"><span>⏱ ${runtime}${eta != null ? ` · ETA ~${dur(eta)}` : ''}</span>${RUN.times?.total && !['running', 'starting'].includes(run.status) ? `<span class="sub" title="median of the last ${RUN.times.runs} successful runs">usually ${dur(RUN.times.total)}</span>` : ''}<span>${esc(run.source)}${run.agent ? ' · ' + esc(run.agent) : ''}</span>${m.host ? `<span>🖥 ${esc(m.host)}</span>` : ''}${m.branch ? `<span>⎇ ${esc(m.branch)}</span>` : ''}${m.commit ? `<span class="mono">${esc(m.commit)} ${esc(m.message || '')}</span>` : ''}<span>by ${esc(m.by || '?')}</span><span>${ago(run.created)}</span>${m.route ? `<span>Route: <b>${esc(ROUTE[m.route] || m.route)}</b></span>` : ''}${m.parent ? `<span>↖ <a href="#/runs/${esc(m.parent)}">Release-Run</a></span>` : ''}${m.rerun_of ? `<span>↻ <a href="#/runs/${esc(m.rerun_of)}">re-run of #${esc(m.rerun_number)}</a></span>` : ''}${m.params && Object.keys(m.params).length ? `<span class="mono">${esc(Object.entries(m.params).map(([k, v]) => k + '=' + v).join(' '))}</span>` : ''}</div></div>
-    ${run.job && run.status === 'success' ? `<button class="btn sm" data-act="promote" data-id="${run.id}" title="Start a pipeline that accepts promotions from this one, with an image this run built">⇪ Promote</button>` : ''}
-    ${RUN.promo ? promoCard(run) : ''}
+    ${RUN.promoOpen && RUN.promo?.targets.length ? promoCard(run) : ''}
     ${m.promoted_from ? `<div class="sub" style="margin:6px 0">⇪ promoted from <a href="#/runs/${esc(m.promoted_from.run)}">${esc(m.promoted_from.pipeline)} #${esc(m.promoted_from.number)}</a> by ${esc(m.promoted_from.by)}${m.promoted_from.image ? ` · <span class="mono">${esc(m.promoted_from.image)}</span>` : ''}</div>` : ''}
     ${RUN.promoted?.length ? `<div class="sub" style="margin:6px 0">⇪ promoted to ${RUN.promoted.map(p => `<a href="#/runs/${p.id}">${esc(p.pipeline)} #${p.number}</a> ${st(p.status)}`).join(', ')}</div>` : ''}
     ${(RUN.appr || []).filter(a => a.status === 'approved' && String(a.by || '').startsWith('auto:')).map(a => `<div class="sub" style="margin:6px 0">✓ ${esc(a.step)} auto-approved (${esc(a.by.slice(5).trim())})</div>`).join('')}
@@ -1054,6 +1054,12 @@ function actFor(run) {   // progress panels parsed from each step's log, cached 
   const by = {};
   for (const e of RUN.events) if (e.kind === 'log') (by[e.step] ??= []).push(e);
   RUN.act = Object.entries(by).flatMap(([s, L]) => parseActivity(L).map(a => [s, a]));
+}
+async function loadPromo(run) {   // promotion targets, once the run is green (the button only shows when there are some)
+  if (run.status !== 'success' || !run.job || RUN.promoFor === run.id) return;
+  RUN.promoFor = run.id;
+  const id = RUN.id, p = await api(`/runs/${id}/promote`).catch(() => null);
+  if (RUN.id === id) { RUN.promo = p; redraw(); }
 }
 async function loadTimes(run) {   // once per run view
   if (RUN.timesFor === run.pipeline) return;
