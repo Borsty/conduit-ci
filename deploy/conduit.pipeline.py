@@ -37,10 +37,12 @@ from conduit.pipeline import param_true
 from conduit.runner import git_meta
 
 p = Pipeline("conduit", image="host")
-p.param("registry", label="Publish to registry (empty: don't publish)", help="e.g. docker.io/<user>/conduit-ci")
-p.param("version", label="Version tag for the registry", help="needed when publishing, e.g. 1.2.0")
-p.param("registry_secret", label="Registry login secret (username/password)", help="Docker Hub: username + access token")
-p.param("publish_gate", type="bool", default=True, label="Ask for approval before publishing")
+# An agent with an older SDK (before p.param) still has to run this file once to roll out the new agent.
+_param = getattr(p, "param", lambda *a, **k: None)
+_param("registry", label="Publish to registry (empty: don't publish)", help="e.g. docker.io/<user>/conduit-ci")
+_param("version", label="Version tag for the registry", help="needed when publishing, e.g. 1.2.0")
+_param("registry_secret", label="Registry login secret (username/password)", help="Docker Hub: username + access token")
+_param("publish_gate", type="bool", default=True, label="Ask for approval before publishing")
 
 
 def host(ctx) -> str:
