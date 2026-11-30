@@ -336,11 +336,11 @@ td.nw { white-space: nowrap; }
 .steplist { display: flex; flex-direction: column; gap: 8px; }
 .sblock { border: 1px solid var(--line); border-radius: var(--r); background: var(--card, #12151b); overflow: hidden; }
 .sblock.failed { border-color: color-mix(in srgb, var(--err) 50%, var(--line)); }
-.shead { display: flex; align-items: center; gap: 10px; padding: 9px 14px; cursor: pointer; user-select: none; min-width: 0; }
-.shead:hover { background: #151922; }
+.shead { display: flex; align-items: center; gap: 10px; padding: 9px 14px; min-width: 0; }
+
 .shead .car { color: var(--dim); width: 10px; }
 .shead .desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.sblock.open .shead { border-bottom: 1px solid var(--line); }
+
 .sblock > :not(.shead):not(.log) { margin: 10px 14px; }
 .sblock .log { border: 0; border-radius: 0; max-height: 50vh; }
 /* pipeline script page */
@@ -360,3 +360,8 @@ td.nw { white-space: nowrap; }
 .bld .frow > button { flex: none; }
 .ref .pt td:first-child { width: 1%; white-space: nowrap; }
 @media (max-width: 1100px) { .bld { grid-template-columns: 1fr; } }
+.sfoot { padding: 0 10px 6px; }
+.sblock > .sfoot { margin: 0; }
+.logbtn { display: inline-flex; align-items: center; gap: 5px; background: none; border: 0; color: var(--dim); cursor: pointer; font-size: 12px; padding: 3px 4px; border-radius: 6px; }
+.logbtn:hover, .logbtn.on { color: var(--ink); background: #151922; }
+.sblock.open .sfoot { border-bottom: 1px solid var(--line); }
