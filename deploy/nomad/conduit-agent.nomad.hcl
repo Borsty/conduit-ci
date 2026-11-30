@@ -55,7 +55,7 @@ variable "mounts" {
   description = "How the Docker socket and work_dir get into the agent: host_volume or bind"
   validation {
     condition     = contains(["host_volume", "bind"], var.mounts)
-    error_message = "mounts must be host_volume or bind."
+    error_message = "The mounts variable must be host_volume or bind."
   }
 }
 
