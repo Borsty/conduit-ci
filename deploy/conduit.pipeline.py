@@ -102,7 +102,10 @@ def agent(ctx):
     vars_ = {"image_tag": tag, "sdk_tree": tree, "server": ctx.server, "work_dir": work_dir}
     if ctx.params.get("agent_steps_nomad"):
         vars_["steps_nomad"] = ctx.params["agent_steps_nomad"]
-    c = ctx.cluster(ctx.params.get("cluster", "default"))   # configured on the Deployments page
+    if hasattr(ctx, "cluster"):
+        c = ctx.cluster(ctx.params.get("cluster", "default"))   # configured on the Deployments page
+    else:   # agent whose SDK predates ctx.cluster: this very step is what updates it
+        c = {"addr_secret": "NOMAD_ADDR", "token_secret": "NOMAD_TOKEN"}
     env = {"NOMAD_ADDR": ctx.secret(c["addr_secret"])}
     if c["token_secret"]:
         env["NOMAD_TOKEN"] = ctx.secret(c["token_secret"])
