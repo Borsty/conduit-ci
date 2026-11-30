@@ -146,14 +146,14 @@ def publish(ctx):
             user, pw = ctx.login(ctx.params["registry_secret"])
             ctx.sh(f"printf %s \"$REG_PW\" | docker login {shlex.quote(registry_host(repo))} "
                    f"-u {shlex.quote(user)} --password-stdin", env={**env, "REG_PW": pw})
-        # Rebuild with VERSION=<version> so the UI and /api/health show the release, not the commit. Same sources as
-        # the verified build; every layer up to ARG VERSION comes from the cache, only the last metadata layer differs.
-        src = f"{repo}:{version}"
-        ctx.docker_build(src, context="..", build_args={"VERSION": version})
-        ctx.sh(f"docker tag {shlex.quote(src)} {shlex.quote(f'{repo}:latest')}")
+        # Publish exactly the image that was deployed and verified: retag it, no rebuild. It reports the commit
+        # (CONDUIT_VERSION) in the UI and /api/health; the registry tag carries the release version.
+        built = f"conduit-ci:{ctx.vars['tag']}"
+        for t in (version, "latest"):
+            ctx.sh(f"docker tag {shlex.quote(built)} {shlex.quote(f'{repo}:{t}')}")
         for t in (version, "latest"):
             ctx.sh(f"docker push {shlex.quote(f'{repo}:{t}')}", env=env)
-        ctx.sh(f"docker rmi {shlex.quote(src)} {shlex.quote(f'{repo}:latest')}", check=False)   # keep the agent's image store small
+        ctx.sh(f"docker rmi {shlex.quote(f'{repo}:{version}')} {shlex.quote(f'{repo}:latest')}", check=False)   # keep the agent's image store small
     ctx.ui.badge("Published", f"{repo}:{version}, latest", tone="ok")
 
 
