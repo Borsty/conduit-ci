@@ -6,7 +6,7 @@
 #   * Nomad client host volumes (no Docker bind mounts needed):
 #       host_volume "docker-sock"  { path = "/var/run/docker.sock" }              # root on the host!
 #       host_volume "conduit-work" { path = "/srv/conduit-work" }                 # workspaces, see below
-#   * Image conduit-agent:<image_tag> (sdk/Dockerfile) on the client or in image_registry.
+#   * Image conduit-ci:<image_tag> (Dockerfile in the repo root) on the client or in image_registry.
 #   * Optional: step containers as Nomad jobs (-var steps_nomad=http://127.0.0.1:4646): Docker driver with
 #     volumes { enabled = true }, namespace "ci" and a token with acl/conduit-steps.policy.hcl stored as key
 #     steps_token next to token in nomad/jobs/conduit-agent.
@@ -29,6 +29,12 @@ variable "image_registry" {
 variable "image_tag" {
   type    = string
   default = "latest"
+}
+
+variable "sdk_tree" {
+  type        = string
+  default     = ""
+  description = "Git tree hash of sdk/ in the image; the self-deploy skips the agent rollout while it is unchanged"
 }
 
 variable "server" {
@@ -64,6 +70,10 @@ variable "args" {
 }
 
 job "conduit-agent" {
+  meta {
+    sdk_tree = var.sdk_tree
+  }
+
   datacenters = ["*"]
   type        = "service"
 
@@ -113,9 +123,9 @@ job "conduit-agent" {
       }
 
       config {
-        image        = "${var.image_registry}conduit-agent:${var.image_tag}"
+        image        = "${var.image_registry}conduit-ci:${var.image_tag}"
         network_mode = "host"
-        args         = concat(["--server", var.server, "--parallel", "${var.parallel}"], var.args)
+        args         = concat(["agent", "--server", var.server, "--parallel", "${var.parallel}"], var.args)
       }
 
       template {

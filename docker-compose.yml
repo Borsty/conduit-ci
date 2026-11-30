@@ -5,8 +5,8 @@
 # The server creates the master key and agent token on first start (volume "keys", back it up!).
 services:
   server:
-    build: ./server
-    image: conduit-server
+    build: .
+    image: conduit-ci
     ports: ["${CONDUIT_PORT:-8000}:8000"]
     environment:
       CONDUIT_MASTER_KEY_FILE: /keys/master.key
@@ -18,9 +18,8 @@ services:
     restart: unless-stopped
 
   agent:
-    build: ./sdk
-    image: conduit-agent
-    command: ["--server", "http://server:8000", "--parallel", "${CONDUIT_PARALLEL:-2}"]
+    image: conduit-ci            # same image as the server, built above
+    command: ["agent", "--server", "http://server:8000", "--parallel", "${CONDUIT_PARALLEL:-2}"]
     environment:
       CONDUIT_TOKEN_FILE: /keys/agent.token
       CONDUIT_ALLOW_HTTP: "1"   # internal Compose network, server and agent on one host

@@ -106,10 +106,11 @@ agents on demand (Docker containers, EC2 Spot instances or your own provider) th
 
 | Directory | Contents |
 |---|---|
-| `server/` | `server.py` (CLI), package `conduit_server/` (store, vault, accounts, runs, views, web router, `api/` routes per area, MCP, OIDC), web UI (`static/`), Dockerfile |
+| `server/` | `server.py` (CLI), package `conduit_server/` (store, vault, accounts, runs, views, web router, `api/` routes per area, MCP, OIDC), web UI (`static/`) |
 | `sdk/conduit/` | Python SDK and CLI (standard library only): DSL, runner, agent, agent provisioner (`provision/`), kit |
 | `deploy/` | Example config (`conduit.example.yaml`), Nomad ACL policies (`nomad/acl/`), Nomad jobs (`nomad/conduit.nomad.hcl` server + agent, `nomad/conduit-server.nomad.hcl` server only) and Conduit's own self-deploy pipeline (`conduit.pipeline.py`) |
 | `examples/` | Example pipelines: basics, Spring Boot, Nomad demo, a two-service shop with a release pipeline |
+| `Dockerfile` | One image `conduit-ci` for server and agent; the command picks the role (`serve`, `agent …`), see [Deployment](docs/deployment.md) |
 
 ## Security notes
 

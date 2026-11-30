@@ -100,9 +100,9 @@ job "conduit-agent-ondemand" {
       }
 
       config {
-        image        = "${var.image_registry}conduit-agent:${var.image_tag}"
+        image        = "${var.image_registry}conduit-ci:${var.image_tag}"
         network_mode = "host"
-        args         = ["--server", var.server, "--parallel", "${var.parallel}", "--idle", "${var.idle}"]
+        args         = ["agent", "--server", var.server, "--parallel", "${var.parallel}", "--idle", "${var.idle}"]
       }
 
       template {

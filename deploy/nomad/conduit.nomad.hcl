@@ -3,7 +3,7 @@
 # Prerequisites (see docs/deployment.md#nomad):
 #   * Nomad client with the Docker driver and bind mounts allowed:
 #       plugin "docker" { config { volumes { enabled = true } } }
-#   * Images conduit-server and conduit-agent in a registry the client can pull from (or built locally on the client).
+#   * Image conduit-ci (Dockerfile in the repo root, server and agent) in a registry the client can pull from (or built locally on the client).
 #   * Host directories on the client (created by you, owned by root):
 #       /srv/conduit/data   database           /srv/conduit/keys   master key + agent token (back this up!)
 #       /var/lib/conduit-work  agent workspaces (same path inside and outside the container)
@@ -16,7 +16,7 @@
 variable "image_registry" {
   type        = string
   default     = ""                       # e.g. "registry.example.com/" (trailing slash); empty = local images
-  description = "Registry prefix for the conduit-server and conduit-agent images"
+  description = "Registry prefix for the conduit-ci image"
 }
 
 variable "image_tag" {
@@ -73,7 +73,7 @@ job "conduit" {
       driver = "docker"
 
       config {
-        image   = "${var.image_registry}conduit-server:${var.image_tag}"
+        image   = "${var.image_registry}conduit-ci:${var.image_tag}"
         ports   = ["http"]
         volumes = [
           "/srv/conduit/data:/data",
@@ -131,9 +131,9 @@ job "conduit" {
       }
 
       config {
-        image        = "${var.image_registry}conduit-agent:${var.image_tag}"
+        image        = "${var.image_registry}conduit-ci:${var.image_tag}"
         network_mode = "host"                 # reach the server on 127.0.0.1:8000
-        args         = ["--server", "http://127.0.0.1:8000", "--parallel", "2"]
+        args         = ["agent", "--server", "http://127.0.0.1:8000", "--parallel", "2"]
         volumes = [
           "/var/run/docker.sock:/var/run/docker.sock",   # steps run as sibling containers: root on the host!
           "/var/lib/conduit-work:/var/lib/conduit-work",        # same path inside/outside, see docs/deployment.md

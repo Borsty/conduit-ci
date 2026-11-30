@@ -1,0 +1,10 @@
+*
+!Dockerfile
+!server/requirements.txt
+!server/server.py
+!server/conduit_server
+!server/static
+!server/conduit.docker.yaml
+!sdk/conduit
+!deploy/entrypoint.sh
+**/__pycache__

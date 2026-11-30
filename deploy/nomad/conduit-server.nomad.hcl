@@ -4,7 +4,7 @@
 # Prerequisites:
 #   * Nomad client config:   host_volume "conduit" { path = "/srv/conduit" }
 #     with /srv/conduit/data (database) and /srv/conduit/keys/master.key (back both up!), owned by 99:100.
-#   * Image conduit-server:<image_tag> on the client (or a registry via image_registry).
+#   * Image conduit-ci:<image_tag> (Dockerfile in the repo root) on the client (or a registry via image_registry).
 #   * A Traefik with the Nomad provider (exposedByDefault=false) in front, e.g. behind an edge Traefik.
 #
 # Instance settings (retention, OIDC, …) without changing this file: every CONDUIT_* key of the Nomad Variable
@@ -115,7 +115,7 @@ job "conduit" {
       }
 
       config {
-        image           = "${var.image_registry}conduit-server:${var.image_tag}"
+        image           = "${var.image_registry}conduit-ci:${var.image_tag}"
         ports           = ["http"]
         force_pull      = false
         readonly_rootfs = true

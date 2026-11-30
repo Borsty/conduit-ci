@@ -6,12 +6,16 @@ Conduit has two parts:
 - one or more **agents** (the SDK in `agent` mode). They need Docker and network access to your repositories,
   registries and deploy targets.
 
-All variants below use the same two images:
+All variants below use one image for server and agent, built from the repository root:
+`docker build -t conduit-ci .` (Python 3.13 alpine, server, UI, SDK, docker-cli, git, default config
+`/etc/conduit/conduit.yaml`). The command picks the role:
 
-| Image | Build | Contents |
-|---|---|---|
-| `conduit-server` | `docker build -t conduit-server server/` | Python 3.13 alpine, server, UI, default config `/etc/conduit/conduit.yaml` |
-| `conduit-agent` | `docker build -t conduit-agent sdk/` | Python 3.13 alpine, docker-cli, git, SDK; entrypoint `python -m conduit agent` |
+| Command | Role |
+|---|---|
+| *(none)* or `serve` | Server |
+| `agent --server URL …` | Build agent (needs the Docker socket, see below) |
+| `adduser`, `token`, `setsecret`, `config`, … | Any other `server.py` command |
+| `sh`, `python`, an absolute path | Run as given |
 
 ## How agents run steps (read this once)
 
@@ -67,7 +71,7 @@ docker run -d --name conduit --restart unless-stopped \
   -p 8000:8000 \
   -v /srv/conduit/data:/data \
   -v /srv/conduit/keys/master.key:/run/conduit/master.key:ro \
-  conduit-server
+  conduit-ci
 docker exec -i conduit python server.py adduser admin
 docker exec conduit python server.py token agent-1      # prints the token once
 ```
@@ -79,7 +83,7 @@ docker run -d --name conduit-agent --restart unless-stopped \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v /var/lib/conduit-work:/var/lib/conduit-work -e TMPDIR=/var/lib/conduit-work \
   -e CONDUIT_TOKEN=<token> \
-  conduit-agent --server https://ci.example.com --parallel 3
+  conduit-ci agent --server https://ci.example.com --parallel 3
 ```
 
 Add `--nomad` to the agent arguments if it should report the live status of your Nomad clusters
@@ -107,8 +111,7 @@ plugin "docker" {
 
 ```sh
 sudo mkdir -p /srv/conduit/data /srv/conduit/keys /var/lib/conduit-work
-docker build -t registry.example.com/conduit-server:1.0 server/ && docker push registry.example.com/conduit-server:1.0
-docker build -t registry.example.com/conduit-agent:1.0  sdk/    && docker push registry.example.com/conduit-agent:1.0
+docker build -t registry.example.com/conduit-ci:1.0 . && docker push registry.example.com/conduit-ci:1.0
 
 nomad var put nomad/jobs/conduit oidc_client_secret=…     # optional, only with SSO
 nomad job run \
@@ -162,7 +165,7 @@ nomad job run -var image_tag=1.0 -var server=https://ci.example.com -var work_di
 
 The token is rendered to the task's `local/` directory, not `secrets/`: when Nomad itself runs in a container,
 `secrets/` is a tmpfs the host's Docker daemon cannot see, and the agent would start without a token. The image is
-`sdk/Dockerfile`; `--nomad` (on by default, `-var 'args=[]'` turns it off) reports the clusters' state.
+`conduit-ci` with the command `agent …`; `--nomad` (on by default, `-var 'args=[]'` turns it off) reports the clusters' state.
 
 #### Step containers as Nomad jobs (optional)
 
@@ -196,14 +199,15 @@ restarts, no rescheduling). At start the agent purges `ci-*` jobs its host left 
 [`deploy/conduit.pipeline.py`](../deploy/conduit.pipeline.py) lets Conduit deploy itself. Create a job with the
 repository's https URL, branch `main`, file `deploy/conduit.pipeline.py` and **Watch branch** on. The server then checks
 the branch every `CONDUIT_POLL_INTERVAL` seconds (default 120, smart-HTTP ref lookup, no git binary or webhook needed)
-and queues a run for each new commit. The run builds `conduit-server:<commit>` on an agent that shares the Docker
+and queues a run for each new commit. The run builds `conduit-ci:<commit>` on an agent that shares the Docker
 daemon with the Nomad client, rolls it out as above and fails unless the public `/api/health` reports the new version.
 It needs the secrets `NOMAD_ADDR` and `NOMAD_TOKEN` (see below); `host` defaults to the server the agent talks to.
 
 With the build parameter `agent_work_dir` (path of the agent's conduit-work host volume; optional `agent_steps_nomad`)
-the last step also updates the permanent agent: it builds `conduit-agent:sdk-<tree hash of sdk/>` and runs
+the last step also updates the permanent agent to the same `conduit-ci:<commit>` image: it runs
 `deploy/nomad/conduit-agent.nomad.hcl` with `-detach`, because the agent running the step is the one being replaced.
-Commits that don't touch `sdk/` leave the agent alone (the plan shows no change). On Nomad's stop signal an agent
+Commits that don't touch `sdk/` leave the agent alone: the job's meta `sdk_tree` holds the git tree hash of `sdk/`
+it was rolled out with, and the step skips the rollout while it matches. On Nomad's stop signal an agent
 takes no new runs and exits once its current runs are reported (Nomad kills it after `kill_timeout`, 30 s).
 
 **Publishing to a registry** (step *Publish image*) only runs when a run has the parameter `registry`, so start it by

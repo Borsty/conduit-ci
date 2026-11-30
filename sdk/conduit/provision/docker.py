@@ -1,6 +1,6 @@
 """Docker provider: agents as containers on this host (testing, or a single big build machine).
 
-Options: ``image`` (default ``conduit-agent``, built from ``sdk/Dockerfile``), ``token_env`` (name of the
+Options: ``image`` (default ``conduit-ci``, the Dockerfile in the repo root), ``token_env`` (name of the
 environment variable holding the agent token here, default ``CONDUIT_TOKEN``), ``network``, ``work_dir`` (default
 ``/var/lib/conduit-work``, mounted at the same path so step containers' bind mounts resolve on the host, as in
 docker-compose.yml), ``volume`` (one extra ``-v`` mount, e.g. local repos). The host's Docker socket is mounted: the agent is root on this host, as every agent is.
@@ -35,6 +35,6 @@ class DockerProvider(Provider):
             cmd += ["-v", o["volume"]]
         if o.get("network"):
             cmd += ["--network", o["network"]]
-        cmd += [o.get("image", "conduit-agent"), *self.agent_command()[1:]]
+        cmd += [o.get("image", "conduit-ci"), *self.agent_command()[3:]]   # the image's entrypoint: "agent …"
         return [subprocess.run(cmd, capture_output=True, text=True, check=True, env=env).stdout.strip()[:12]
                 for _ in range(count)]
