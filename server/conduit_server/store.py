@@ -52,7 +52,7 @@ CREATE INDEX IF NOT EXISTS tests_pipeline ON tests(pipeline, number);
 MIGRATIONS = [
     ("workspaces", "approvers", "TEXT"),      # JSON list: user names, role:<r>, group:<g>; empty = any non-viewer
     ("workspaces", "auto_approve", "INTEGER"),  # 1/0; NULL = allowed unless the workspace has approvers
-    ("jobs", "promote_from", "TEXT"),         # JSON list of pipeline globs; set = the job only starts by promotion
+    ("jobs", "promote_from", "TEXT"),         # unused (promotion removed 2026-11-30); kept so existing DBs migrate unchanged
     ("users", "groups", "TEXT"),              # JSON list of SSO groups/roles (last login)
     ("jobs", "params", "TEXT"),   # build parameter definitions (params.py), JSON list
     ("jobs", "pipe_params", "TEXT"),   # definitions declared in the pipeline file, as the agent last reported them

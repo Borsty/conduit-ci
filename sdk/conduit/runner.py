@@ -232,7 +232,6 @@ class Context:
         self.number = run.number          # build number on the server (None locally)
         self.branch = run.branch          # branch the run builds (None on a detached checkout)
         self.sha = run.git.get("sha")     # commit of the checkout
-        self.promotion = run.promotion   # provenance when this run was started by Promote (else None)
 
     def log(self, text):
         for line in str(text).splitlines() or [""]:
@@ -538,14 +537,13 @@ class Run:
                  only: list[str] | None = None, no_docker=False, quiet=False, meta: dict | None = None,
                  params: dict | None = None, attempt: int | None = None, skip: list[str] | None = None,
                  rerun_number: int | None = None, vars: dict | None = None, number: int | None = None,
-                 ref: str | None = None, promotion: dict | None = None):
+                 ref: str | None = None):
         self.pipeline, self.workspace = pipeline, os.path.abspath(workspace)
         self.git = git_meta(self.workspace)
         self.number, self.branch = number, ref or self.git.get("branch")
         self.client, self.no_docker, self.only = client, no_docker, only
         self.vars, self.containers, self.services = dict(vars or {}), {}, {}
         self.skip, self.rerun_number = set(skip or ()), rerun_number   # re-run: steps that passed in run #rerun_number
-        self.promotion = promotion or None   # promoted run: {run, pipeline, number, image, digest, by, sha}
         self.nomad_env: dict[str, list[str]] = {}   # container -> NOMAD_* variables Nomad injected
         self.procs: set = set()   # host processes of running steps (own process group, paused with SIGSTOP)
         self.server_run = server_run

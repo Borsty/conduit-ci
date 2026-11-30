@@ -163,8 +163,7 @@ Cycles and unknown dependencies are reported before anything runs.
 | `ctx.test_report(*globs, label="", fail=True, upload=False)` | Read JUnit XML reports (Surefire/Failsafe `"**/surefire-reports/TEST-*.xml"`, pytest `--junitxml`, Apidog `apidog run … -r junit`, anything JUnit-shaped) and attach them to the run: counts, a per-pipeline trend and the failing cases in the run view (up to 200 cases per report). Fails the step if a test failed or errored, unless `fail=False`; `upload=True` also keeps the XML files as artifacts. Run the test command with `check=False` so the report is read even when it exits non-zero. |
 | `ctx.deployed(job, cluster="default", image=None, ...)` | Record a deployment (done by `kit.nomad_deploy`). |
 | `ctx.trigger(*jobs, params=None, wait=True, timeout=3600)` | Start other pipelines on the server, wait for all, return `{job: status}`. |
-| `ctx.approve(message, timeout=86400, auto=False)` | Wait for a human to approve in the UI; returns the approver, raises on rejection. `auto` (bool, reason or `callable(ctx)`): approve automatically when truthy, if the workspace allows it (see [Promotion and approvals](#promotion-and-approvals)). Local runs need `CONDUIT_APPROVE=1` or a truthy `auto`. |
-| `ctx.promotion` | Provenance when the run was started by *Promote*: `{run, pipeline, number, image, digest, by, sha}`, else `None`. |
+| `ctx.approve(message, timeout=86400, auto=False)` | Wait for a human to approve in the UI; returns the approver, raises on rejection. `auto` (bool, reason or `callable(ctx)`): approve automatically when truthy, if the workspace allows it (see [Approvals](#approvals)). Local runs need `CONDUIT_APPROVE=1` or a truthy `auto`. |
 
 ## UI widgets
 
@@ -223,17 +222,11 @@ def prod(ctx):
 *manual*, *button*, *dark* or *cd*, depending on the maturity `stage` (1–4). A change without fields stays manual.
 See `examples/shop/` for a complete two-service setup.
 
-## Promotion and approvals
+## Approvals
 
-Test and production often live in different workspaces (separate secrets and Nomad clusters). Instead of letting the
-test pipeline trigger the prod one, the prod job **accepts promotions**:
-
-1. In the prod job's editor set *Accept promotions from* to the source pipeline(s), e.g. `app-test` or `app-*`.
-   From then on the job only starts by promotion: Build, watching the branch, webhooks and `ctx.trigger` are refused.
-2. On a green run of the source pipeline press **⇪ Promote**, pick the target and one of the images that run built.
-3. The server checks the provenance (source run green, image is an artifact of that run, target accepts the source)
-   and starts the target with `params` `image` and `image_digest`, plus `ctx.promotion`. Both runs link to each other;
-   the promotion is written to the audit log.
+Workspaces stay separated: a pipeline only uses the secrets and Nomad clusters of its own workspace, and there is no
+way to carry a run from one workspace into another. A production pipeline lives in the production workspace and
+gates its deployment with `ctx.approve`:
 
 ```python
 p = Pipeline("app-prod", image="host")

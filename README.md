@@ -40,7 +40,7 @@ python -m conduit run            # runs locally, in Docker, exactly like the age
   build monitor for wall screens, a Home page (24 h / 7 d numbers, runs per day, failing pipelines) with per-user favourites (star pipelines and folders), a switchable Jenkins-like layout (job table with status ball and weather, multibranch branches, stage view), deployments page with live Nomad status.
 - **Secrets**: typed (private key, token, username/password, config file such as Maven `settings.xml`, text), AES-256-GCM encrypted at rest, master key kept apart from the database, masked in every log,
   write-only in the UI.
-- **Release flows**: trigger other pipelines (`ctx.trigger`), human approvals (`ctx.approve`, approvers and auto-approval per workspace), promotion of a green run's image to a guarded prod pipeline, a decision matrix
+- **Release flows**: trigger other pipelines (`ctx.trigger`), human approvals (`ctx.approve`, approvers and auto-approval per workspace), a decision matrix
   that routes a change to manual / button / dark / continuous deployment.
 - **Login**: local users (scrypt) and optional **OIDC single sign-on** (Keycloak or any OIDC provider).
 - **Built-in MCP server** so AI assistants can list runs, read logs and trigger pipelines.

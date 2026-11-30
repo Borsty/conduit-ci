@@ -113,19 +113,6 @@ def decide_approval(req, rid, step):
     audit.log(req.name, "approval." + ("approved" if ok else "rejected"), f"{rid}/{step}", "")
 
 
-@route("GET", RUN + "/promote")
-def promote_targets(req, rid):
-    return runs.promotable(rid)
-
-
-@route("POST", RUN + "/promote", by="user")   # humans only: promotion is the entry point to guarded pipelines
-def promote(req, rid):
-    b = req.body()
-    new = runs.promote(rid, str(b.get("job") or ""), b.get("artifact"), req.name)
-    audit.log(req.name, "run.promote", f"{rid} -> {new}", f"job={b.get('job')} artifact={b.get('artifact')}")
-    return created({"id": new})
-
-
 @route("POST", RUN + "/rerun", by="user")
 def rerun(req, rid):
     return created({"id": runs.rerun(rid, req.name)})

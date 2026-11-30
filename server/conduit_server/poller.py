@@ -68,7 +68,7 @@ def _queue(j, branch, sha, how):
 
 
 def poll_once():
-    for j in rows("SELECT id, name, repo, ref, branches, workspace, polled_sha, git_secret FROM jobs WHERE poll=1 AND COALESCE(promote_from,'') IN ('','[]')"):
+    for j in rows("SELECT id, name, repo, ref, branches, workspace, polled_sha, git_secret FROM jobs WHERE poll=1"):
         try:
             heads = remote_heads(j["repo"], token=git_token(j))
         except Exception as e:   # network trouble: try again next round
