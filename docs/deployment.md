@@ -216,7 +216,7 @@ hand (▶ with parameters) and don't set `registry` as a job default:
 | Parameter | |
 |---|---|
 | `registry` | Repository, e.g. `sebastianjandt/conduit-ci` (Docker Hub) or `ghcr.io/owner/conduit-ci` |
-| `version` | Required, e.g. `1.2.0`; the verified image is retagged (no rebuild) and pushed as `<version>` and `latest`; the UI and `/api/health` of that image show the commit |
+| `version` | Required, e.g. `1.2.0`; the verified image is retagged (no rebuild) and pushed as `<version>` only (no `latest`: it breaks with immutable tags); the UI and `/api/health` of that image show the commit |
 | `registry_secret` | Optional *Username / password* secret for `docker login` (Docker Hub: username + access token) |
 | `publish_gate` | `false` skips the approval that is asked for before the push |
 

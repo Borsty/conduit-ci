@@ -19,7 +19,7 @@ set (path of the conduit-work host volume); ``agent_steps_nomad`` (Nomad address
 Publish: only when the parameter ``registry`` is set (e.g. ``docker.io/sebastianjandt/conduit-ci``), so start it by
 hand with "Build" (the parameters are declared below with ``p.param`` and show up in the Build form); leave its
 default empty, or every push would publish. After verify, it waits
-for a manual approval (``publish_gate=false`` skips it), then pushes the image (server and agent) as ``<version>`` and ``latest``.
+for a manual approval (``publish_gate=false`` skips it), then pushes the image (server and agent) as ``<version>``.
 ``version`` is required. ``registry_secret`` (optional) names a username/password secret for ``docker login``
 (Docker Hub: username + access token); the login lives in a temporary Docker config, not on the agent.
 """
@@ -134,12 +134,12 @@ def registry_host(repo: str) -> str:
 
 @p.step(needs=[verify], when="registry")
 def publish(ctx):
-    """Push the image to a registry as <version> and latest (manual gate)."""
+    """Push the image to a registry as <version> (manual gate)."""
     repo, version = ctx.params["registry"].strip(), (ctx.params.get("version") or "").strip()
     if not version or not all(c.isalnum() or c in "._-" for c in version) or len(version) > 128:
         raise StepFailed("parameter version missing or invalid (letters, digits, . _ -)")
     if param_true(ctx.params.get("publish_gate", "true")):
-        ctx.approve(f"Publish commit {ctx.vars['tag']} as {repo}:{version} and :latest?")
+        ctx.approve(f"Publish commit {ctx.vars['tag']} as {repo}:{version}?")
     with tempfile.TemporaryDirectory(prefix="conduit-docker-") as cfg:
         env = {"DOCKER_CONFIG": cfg}
         if ctx.params.get("registry_secret"):
@@ -148,13 +148,12 @@ def publish(ctx):
                    f"-u {shlex.quote(user)} --password-stdin", env={**env, "REG_PW": pw})
         # Publish exactly the image that was deployed and verified: retag it, no rebuild. It reports the commit
         # (CONDUIT_VERSION) in the UI and /api/health; the registry tag carries the release version.
-        built = f"conduit-ci:{ctx.vars['tag']}"
-        for t in (version, "latest"):
-            ctx.sh(f"docker tag {shlex.quote(built)} {shlex.quote(f'{repo}:{t}')}")
-        for t in (version, "latest"):
-            ctx.sh(f"docker push {shlex.quote(f'{repo}:{t}')}", env=env)
-        ctx.sh(f"docker rmi {shlex.quote(f'{repo}:{version}')} {shlex.quote(f'{repo}:latest')}", check=False)   # keep the agent's image store small
-    ctx.ui.badge("Published", f"{repo}:{version}, latest", tone="ok")
+        built, dest = f"conduit-ci:{ctx.vars['tag']}", f"{repo}:{version}"
+        # Only <version>: no "latest", registries with immutable tags refuse to overwrite it.
+        ctx.sh(f"docker tag {shlex.quote(built)} {shlex.quote(dest)}")
+        ctx.sh(f"docker push {shlex.quote(dest)}", env=env)
+        ctx.sh(f"docker rmi {shlex.quote(dest)}", check=False)   # keep the agent's image store small
+    ctx.ui.badge("Published", f"{repo}:{version}", tone="ok")
 
 
 # Titles in the flow graph. Set as attributes, not @p.step(title=...), so agents with an older SDK still run this file.
