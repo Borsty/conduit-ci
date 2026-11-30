@@ -228,6 +228,18 @@ def git_auth_env(client, job, auth_dir) -> dict | None:
     return env
 
 
+def _git(args, job=None, **kw):
+    """git with its error output in the exception, so a failed clone/fetch shows the reason in the run, not only
+    on the agent's console."""
+    r = subprocess.run(["git", *args], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, **kw)
+    if r.returncode:
+        err = r.stderr.strip() or f"exit code {r.returncode}"
+        if job and "Host key verification failed" in err and not job.get("git_secret"):
+            err += ("\nThe repository is cloned over SSH, but the job has no Git credentials: set an SSH private key"
+                    " secret (e.g. a read-only access key of the repository) in the job's settings.")
+        raise RuntimeError(f"git {args[0]} failed:\n{err}")
+
+
 def run_job(client, job, no_docker):
     print(f"[conduit] Run {job['run']}: {job['repo']}@{job['ref']} {job['file']}")
     tmp = tempfile.mkdtemp(prefix="conduit-")
@@ -246,12 +258,12 @@ def run_job(client, job, no_docker):
             shutil.copytree(job["repo"], tmp, dirs_exist_ok=True, ignore=shutil.ignore_patterns("node_modules", ".venv"))
         else:
             env = git_auth_env(client, job, tmp + "-auth")
-            subprocess.run(["git", "clone", "-q", "--depth", "1", "--branch", job["ref"], job["repo"], tmp], check=True, env=env)
+            _git(["clone", "-q", "--depth", "1", "--branch", job["ref"], job["repo"], tmp], job, env=env)
             if job.get("sha"):   # re-run: the commit of the original run, even if the branch moved on
                 head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=tmp, capture_output=True, text=True).stdout.strip()
                 if head != job["sha"]:
-                    subprocess.run(["git", "fetch", "-q", "--depth", "1", "origin", job["sha"]], cwd=tmp, check=True, env=env)
-                    subprocess.run(["git", "checkout", "-q", "FETCH_HEAD"], cwd=tmp, check=True)
+                    _git(["fetch", "-q", "--depth", "1", "origin", job["sha"]], job, cwd=tmp, env=env)
+                    _git(["checkout", "-q", "FETCH_HEAD"], cwd=tmp)
         pl = load_pipeline(os.path.join(tmp, job["file"]))
         client.post(ev, {"events": [], "steps": pl.describe(), "meta": git_meta(tmp), "params": pl.params})
         beat.set()
@@ -262,10 +274,11 @@ def run_job(client, job, no_docker):
             return
         Run(pl, os.path.dirname(os.path.join(tmp, job["file"])), client, server_run=job["run"], no_docker=no_docker,
             params=job.get("params"), attempt=job.get("attempt"), skip=job.get("skip"),
-            rerun_number=job.get("rerun_number"), vars=job.get("vars")).execute()
+            rerun_number=job.get("rerun_number"), vars=job.get("vars"), number=job.get("number"), ref=job["ref"]).execute()
     except Exception as e:
+        lines = str(e).splitlines() or [type(e).__name__]
         client.post(ev, {"events": [
-            {"t": time.time(), "kind": "log", "step": "agent", "text": f"✗ {e}"},
+            *({"t": time.time(), "kind": "log", "step": "agent", "text": ("✗ " if i == 0 else "  ") + ln} for i, ln in enumerate(lines)),
             {"t": time.time(), "kind": "run_end", "status": "failed", "duration": 0}]})
     finally:
         beat.set()

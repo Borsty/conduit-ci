@@ -75,6 +75,7 @@ Defaults are small templates, filled by the server when the run is created (UI, 
 |---|---|
 | `{next}` / `{last}` | number of the new / previous build |
 | `{date}` / `{datetime}` | `2026-11-29` / `20261129-1731` (UTC) |
+| `{year}` / `{yy}` / `{week}` | `2026` / `26` / ISO week with two digits, `01` … `53` (UTC); e.g. `1.{yy}{week}.{next}` → `1.2649.17` |
 | `{branch}` (or `{ref}`) | branch the run builds |
 | `{branch~REGEX}` | `true` if the whole branch name matches REGEX, else `false` (REGEX without braces), e.g. checkbox "publish" with default `{branch~main\|release/.*}` |
 | `{prev:NAME}` | value of parameter NAME in the latest build that had it |
@@ -151,8 +152,10 @@ Cycles and unknown dependencies are reported before anything runs.
 | `ctx.server` | URL of the server the run reports to (`None` locally). |
 | `ctx.local` | `True` when the run does not report to a server. |
 | `ctx.workspace` | Path of the checkout on the agent. |
+| `ctx.number` / `ctx.branch` / `ctx.sha` | Build number on the server (`None` for local runs), branch the run builds, commit of the checkout. |
 | `ctx.service(...)` | Start a helper container, see below. |
-| `ctx.docker_build(tag, context=".", dockerfile=None, build_args=None)` | `docker build` on the agent; records an artifact. Returns the tag. |
+| `ctx.docker_build(tag, context=".", dockerfile=None, build_args=None, tags=(), env=None)` | `docker build` on the agent; records an artifact. `tags`: more tags of the same image; `env`: for the docker CLI (e.g. from `kit.ecr_login`). Returns the tag. |
+| `ctx.docker_push(*tags, env=None)` | `docker push` of each tag on the agent. |
 | `ctx.artifact(name, type="image", digest=None)` | Record a build artifact for the Deployments page. |
 | `ctx.upload(*globs, required=True)` | Keep workspace files with the run (e.g. `"dist/*.tar.gz"`), stored under their relative path and downloadable in the run view. No match fails the step unless `required=False`. Returns the names. |
 | `ctx.download(name, run=None, dest=None)` | Fetch an artifact of this run (or of run `run`) into the workspace; returns the path. |
@@ -219,8 +222,9 @@ See `examples/shop/` for a complete two-service setup.
 
 ## Deployments and Nomad
 
-`kit.nomad_deploy(ctx, jobfile, vars=None, cluster="default", addr_secret="NOMAD_ADDR", token_secret="NOMAD_TOKEN")`
-runs `nomad job plan` and `nomad job run` in a container and records the deployment. The **Deployments** page shows
+`kit.nomad_deploy(ctx, jobfile, vars=None, cluster="default", addr_secret="NOMAD_ADDR", token_secret="NOMAD_TOKEN", image_ref=None)`
+runs `nomad job plan` and `nomad job run` in a container and records the deployment (image: `image_ref`, else
+`vars["image"]`; use `image_ref` when the job file has no `image` variable). The **Deployments** page shows
 built images, deployments, and per cluster the live job status, rollout and allocations. The live data comes from an
 agent started with `--nomad` (the server itself does not talk to Nomad); the cluster's address and token are read
 from the secrets named on the cluster. Which Nomad ACL policy the token needs: [Deployment](deployment.md#nomad-with-acls).
@@ -231,7 +235,9 @@ from the secrets named on the cluster. Which Nomad ACL policy the token needs: [
 |---|---|
 | `kit.maven(ctx, goals="verify", args="")`, `kit.gradle(ctx, tasks="build")` | Build with caches; JUnit results as widgets |
 | `kit.junit(ctx, pattern)` | Parse JUnit XML into badge + table |
-| `kit.snyk(ctx, mode, threshold="high")` | Snyk `test` / `code` / `container` / `iac`, secret `SNYK_TOKEN`; fails at `threshold` |
+| `kit.snyk(ctx, mode, threshold="high", report_only=False)` | Snyk `test` / `code` / `container` / `iac`, secret `SNYK_TOKEN`; fails at `threshold`. `report_only=True`: never fails the step, CLI errors (token, network, no project) only as a red badge |
+| `kit.ecr_login(ctx, registry, auth=None)` | `docker login` to ECR; `auth` from `kit.cloud_auth` (`"aws-keys"` or `"aws"` with `image=kit.AWS_CLI_IMAGE`). Returns `{"DOCKER_CONFIG": …}` for `docker_build`/`docker_push` |
+| `kit.fill_placeholders(ctx, src, secret, pattern=kit.placeholders.JENKINS)` | Fills `{{PROPERTY_X}}` in `src` from a properties secret into `.conduit-secrets/…` (missing keys fail the step); returns that path, e.g. for `kit.nomad_deploy` |
 | `kit.apidog(ctx, suite=…/scenario=…/folder=…/case=…/collection=…, environment=…, base_url=…, env_vars=…)` | Apidog CLI run: token secret `APIDOG_ACCESS_TOKEN`, project/branch, target host and variables (also from secrets), JUnit report and live panel; see [API tests with Apidog](apidog.md) |
 | `kit.nomad_deploy(...)` | See above |
 | `kit.terraform(ctx, dir, auth=…, apply_auth=…)` | init → plan → summary → approval → apply of the saved plan, outputs; see [Cloud access & Terraform](cloud-auth.md) |

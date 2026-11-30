@@ -523,6 +523,12 @@ function drawRun(run) {
       ${panels}
       ${open ? `<div class="log slog" data-s="${esc(x.name)}">${logHtml(L) || '<div class="l"><span></span><span></span><span class="ev">no output yet</span></div>'}</div>` : ''}</div>`;
   }).join('');
+  // Lines of the agent/server outside any step (clone failed, pipeline.py did not load, agent lost): otherwise invisible.
+  const known = new Set(run.steps.map(s => s.name));
+  const other = RUN.events.filter(e => e.kind === 'log' && !known.has(e.step));
+  const otherLog = other.length ? `<div class="sblock ${other.some(e => e.text.startsWith('✗')) ? 'failed' : 'running'} open" id="sb-agent">
+      <div class="shead"><b>Agent</b><span class="sub desc">outside the pipeline's steps</span><span class="sp" style="flex:1"></span><span class="sub">${other.length} lines</span></div>
+      <div class="log slog" data-s="agent">${logHtml(other)}</div></div>` : '';
   const widgets = RUN.events.filter(e => e.kind === 'ui' && e.widget.type !== 'theme' && (!RUN.step || e.widget.step === RUN.step)).map(e => widget(e.widget)).join('');
   const m = run.meta;
   main.innerHTML = `<div class="runhead"><div class="row"><a href="${esc(BACK[0])}" class="sub">← ${BACK[1]}</a></div>
@@ -534,8 +540,8 @@ function drawRun(run) {
     ${(RUN.appr || []).filter(a => a.status === 'pending').map(a => `<div class="card approval"><b>⏸ ${esc(a.step)}</b> awaits approval: ${esc(a.message)} <span class="sp" style="flex:1"></span><button class="btn sm pri" data-act="approve" data-id="${run.id}" data-step="${esc(a.step)}">✓ Approve</button> <button class="btn sm danger" data-act="reject" data-id="${run.id}" data-step="${esc(a.step)}">Reject</button></div>`).join('')}
     ${RUN.kids?.length ? `<div class="card" style="margin-bottom:16px"><h2>Triggered pipelines</h2><table class="runs"><tbody>${RUN.kids.map(k => `<tr class="click" data-go="#/runs/${k.id}"><td>${st(rst(k))}</td><td><b>${esc(k.pipeline)}</b> #${k.number}</td><td class="mono">${esc(Object.entries(k.meta.params || {}).map(([a, b]) => a + '=' + b).join(' '))}</td><td>${k.finished && k.started ? dur(k.finished - k.started) : '–'}</td></tr>`).join('')}</tbody></table></div>` : ''}
     ${testCard()}
-    <div class="card" style="margin-bottom:16px"><h2>Flow</h2><div class="graph">${graph || '<span class="sub">Steps appear once an agent picks up the run …</span>'}</div></div>
-    <div class="split"><div class="steplist">${stepList || '<div class="sub">Steps appear once an agent picks up the run …</div>'}</div>
+    <div class="card" style="margin-bottom:16px"><h2>Flow</h2><div class="graph">${graph || `<span class="sub">${['failed', 'cancelled'].includes(run.status) ? 'No steps: the run ended before the pipeline was loaded (see Agent below).' : 'Steps appear once an agent picks up the run …'}</span>`}</div></div>
+    <div class="split"><div class="steplist">${otherLog}${stepList || (otherLog ? '' : '<div class="sub">Steps appear once an agent picks up the run …</div>')}</div>
       <div class="widgets${widgets || artCard(run) ? '' : ' none'}"><h2>Results</h2>${widgets || '<div class="sub">The pipeline can show badges, metrics, links, tables and text here with <code>ctx.ui.*</code>.</div>'}${artCard(run)}</div></div>`;
   for (const el of document.querySelectorAll('.slog[data-s]')) { const v = scroll[el.dataset.s]; el.scrollTop = v == null ? el.scrollHeight : v; }
 }

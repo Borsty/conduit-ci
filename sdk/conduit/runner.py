@@ -220,6 +220,9 @@ class Context:
         self.local = run.server_run is None
         self.server = run.client.server if run.client else None   # URL of the server this run reports to
         self.params = dict(run.params)   # parameters of the run (e.g. from ctx.trigger of a release pipeline)
+        self.number = run.number          # build number on the server (None locally)
+        self.branch = run.branch          # branch the run builds (None on a detached checkout)
+        self.sha = run.git.get("sha")     # commit of the checkout
 
     def log(self, text):
         for line in str(text).splitlines() or [""]:
@@ -370,22 +373,38 @@ class Context:
             self.run.procs.discard(p)
 
     # ---------- Docker helpers (run on the agent/machine, not in the step container) ----------
-    def docker_build(self, tag: str, context: str = ".", dockerfile: str | None = None, build_args: dict | None = None) -> str:
-        """Builds an image from the workspace (e.g. the Spring Boot module), to start it as a service afterwards."""
+    def docker_build(self, tag: str, context: str = ".", dockerfile: str | None = None, build_args: dict | None = None,
+                     tags: list[str] | tuple = (), env: dict | None = None) -> str:
+        """Builds an image from the workspace (e.g. the Spring Boot module), to start it as a service afterwards.
+        ``tags``: further tags of the same image (e.g. the branch); ``env``: for the docker CLI, e.g. the
+        ``DOCKER_CONFIG`` of ``kit.ecr_login`` when the base image is in a private registry."""
         if self.run.no_docker:
             raise StepFailed("docker_build needs Docker (run without --no-docker)")
         argv = ["docker", "build", "-t", tag, "--label", "conduit.build=" + self.run.tag]   # not conduit.run: containers inherit image labels, deployed ones must not look like step containers
+        for t in tags:
+            argv += ["-t", t]
         if dockerfile:
             argv += ["-f", os.path.join(self.workspace, dockerfile)]
         for k, v in (build_args or {}).items():
             argv += ["--build-arg", f"{k}={v}"]
         argv.append(os.path.join(self.workspace, context))
         self.reporter.emit("log", step=self.step, text="$ " + " ".join(argv), cmd=True)
-        if self._stream(argv):
+        if self._stream(argv, {**os.environ, **(env or {})}):
             raise StepFailed(f"docker build {tag} failed")
         r = subprocess.run(["docker", "image", "inspect", "-f", "{{.Id}}", tag], capture_output=True, text=True)
         self.artifact(tag, digest=r.stdout.strip() if r.returncode == 0 else None)
         return tag
+
+    def docker_push(self, *tags: str, env: dict | None = None) -> list[str]:
+        """``docker push`` of each tag on the agent; ``env`` e.g. the ``DOCKER_CONFIG`` of ``kit.ecr_login``.
+        Returns the tags. Records nothing: ``docker_build`` already recorded the artifact."""
+        if self.run.no_docker:
+            raise StepFailed("docker_push needs Docker (run without --no-docker)")
+        for t in tags:
+            self.reporter.emit("log", step=self.step, text=f"$ docker push {t}", cmd=True)
+            if self._stream(["docker", "push", t], {**os.environ, **(env or {})}):
+                raise StepFailed(f"docker push {t} failed")
+        return list(tags)
 
     def artifact(self, name: str, type: str = "image", digest: str | None = None):
         """Reports a build result (image, file …) for the "Deployments" page. docker_build does this itself."""
@@ -500,8 +519,11 @@ class Run:
     def __init__(self, pipeline: Pipeline, workspace: str, client: Client | None = None, server_run: str | None = None,
                  only: list[str] | None = None, no_docker=False, quiet=False, meta: dict | None = None,
                  params: dict | None = None, attempt: int | None = None, skip: list[str] | None = None,
-                 rerun_number: int | None = None, vars: dict | None = None):
+                 rerun_number: int | None = None, vars: dict | None = None, number: int | None = None,
+                 ref: str | None = None):
         self.pipeline, self.workspace = pipeline, os.path.abspath(workspace)
+        self.git = git_meta(self.workspace)
+        self.number, self.branch = number, ref or self.git.get("branch")
         self.client, self.no_docker, self.only = client, no_docker, only
         self.vars, self.containers, self.services = dict(vars or {}), {}, {}
         self.skip, self.rerun_number = set(skip or ()), rerun_number   # re-run: steps that passed in run #rerun_number
@@ -509,8 +531,8 @@ class Run:
         self.procs: set = set()   # host processes of running steps (own process group, paused with SIGSTOP)
         self.server_run = server_run
         if client and not server_run:
-            self.server_run = client.post("/api/runs", {"pipeline": pipeline.name, "steps": pipeline.describe(),
-                                                        "meta": meta or {}})["id"]
+            made = client.post("/api/runs", {"pipeline": pipeline.name, "steps": pipeline.describe(), "meta": meta or {}})
+            self.server_run, self.number = made["id"], self.number or made.get("number")
         self.reporter = Reporter(client, self.server_run, quiet, attempt)
         self.reporter.on_offline, self.reporter.on_online = self.pause, self.resume
         self.secrets = Secrets(client, self.server_run)

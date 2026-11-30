@@ -5,12 +5,13 @@ A definition: ``{"name", "type": text|textarea|choice|number|bool, "label", "def
 
   {next}          number the new run gets          {last}        number of the previous run (0 if none)
   {date}          2026-11-29 (UTC)                 {datetime}    20261129-1731 (UTC)
+  {year} / {yy}   2026 / 26 (UTC)                  {week}        ISO week, two digits: 01 … 53 (UTC)
   {branch}        branch the run builds ({ref})    {prev:NAME}   value of parameter NAME in the previous run
   {branch~REGEX}  "true" if the whole branch name matches REGEX, else "false" (REGEX without braces)
   {inc:NAME}      that value with its last number + 1 (R-41 → R-42; no number: value + "1"; none yet: "")
   {inc:NAME|R-1}  ... with a fallback if there is no previous value
 
-``{{`` and ``}}`` are literal braces. Example "revision" default: ``1.4.{next}`` or ``{inc:revision|R-1}``.
+``{{`` and ``}}`` are literal braces. Example "revision" default: ``1.4.{next}``, ``{inc:revision|R-1}`` or ``1.{yy}{week}.{next}`` (1.2649.17).
 A ``bool`` parameter is "true" or "false" (given 1/0, yes/no, on/off are accepted), e.g. default
 ``{branch~main|release/.*}`` for "publish" only on main and release branches.
 Values given when triggering win over defaults; parameters without a definition pass through unchanged.
@@ -86,12 +87,14 @@ def render(tpl: str, ctx: dict) -> str:
             return time.strftime("%Y-%m-%d", time.gmtime())
         if key == "datetime":
             return time.strftime("%Y%m%d-%H%M", time.gmtime())
+        if key in ("year", "yy", "week"):
+            return time.strftime({"year": "%Y", "yy": "%y", "week": "%V"}[key], time.gmtime())
         if key in ("prev", "inc") and arg:
             prev = ctx["prev"].get(arg)
             if prev in (None, ""):
                 return fb or ""
             return prev if key == "prev" else _inc(prev)
-        raise ValueError(f"unknown placeholder {m.group(0)} (next, last, date, datetime, branch, branch~REGEX, prev:NAME, inc:NAME)")
+        raise ValueError(f"unknown placeholder {m.group(0)} (next, last, date, datetime, year, yy, week, branch, branch~REGEX, prev:NAME, inc:NAME)")
     rest = PH.sub("", tpl)
     if "{" in rest or "}" in rest:
         raise ValueError(f"unbalanced brace in {tpl!r} (use {{{{ and }}}} for literal braces)")
