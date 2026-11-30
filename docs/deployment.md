@@ -143,6 +143,23 @@ The rollout uses a canary: the new version starts next to the old one and gets n
 until `/api/health` passes. A canary that stays unhealthy is stopped after `progress_deadline` (3 min) and the job
 reverts to the last good version (`auto_revert`); `nomad job run` then exits non-zero.
 
+**Agent sidecar:** `-var agent_work_dir=<path>` adds a build agent as a second task (`poststart` sidecar) to the
+server's allocation. Its token needs no setup, because the server creates it on first start in `keys/agent.token`, and
+the agent mounts the `conduit` volume read-only. The Docker socket and the workspace path come in as with the
+`conduit-agent` job: host volumes `docker-sock` and `conduit-work`, or `-var agent_mounts=bind`.
+`-var agent_steps_nomad=…` makes the step containers Nomad jobs; their token goes in key `steps_token` of
+`nomad/jobs/conduit`.
+
+```sh
+nomad job run -var host=ci.example.com -var image_tag=1.0 \
+  -var agent_work_dir=/srv/conduit-work -var agent_mounts=bind deploy/nomad/conduit-server.nomad.hcl
+```
+
+The agent lives and dies with the server allocation: every server update or restart stops it, and a run still going
+after `kill_timeout` (capped by the client's `max_kill_timeout`, 30 s by default) is lost. The self-update pipeline
+does not pass the `agent_*` variables, so its rollout drops the sidecar. For long builds or self-update, use the agent
+as its own job instead.
+
 ### Agent as its own job
 
 [`deploy/nomad/conduit-agent.nomad.hcl`](../deploy/nomad/conduit-agent.nomad.hcl) runs the build agent as a separate

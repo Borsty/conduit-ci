@@ -1,5 +1,6 @@
-# Conduit server alone on Nomad, data in a Nomad host volume (no Docker bind mounts needed), reached through a
-# Traefik with the Nomad provider. Agents run elsewhere (python -m conduit agent, or conduit-agent.nomad.hcl).
+# Conduit server on Nomad, data in a Nomad host volume (no Docker bind mounts needed), reached through a
+# Traefik with the Nomad provider. Agents run elsewhere (python -m conduit agent, or conduit-agent.nomad.hcl), or
+# as a sidecar in this job: -var agent_work_dir=… (see "Agent sidecar" below).
 #
 # Prerequisites:
 #   * Nomad client config:   host_volume "conduit" { path = "/srv/conduit" }
@@ -12,8 +13,24 @@
 #   nomad var put -force nomad/jobs/conduit CONDUIT_KEEP_RUNS=50 CONDUIT_KEEP_DAYS=90 CONDUIT_ARCHIVE=file:///conduit/archive
 # Changing the variable restarts the server.
 #
+# Agent sidecar (optional, -var agent_work_dir=<path>): a build agent as a second task of the server's allocation.
+# Nothing to set up for its token: the server creates one on first start in keys/agent.token of the conduit host
+# volume, and the agent mounts that volume read-only. The agent reaches the server through its public URL.
+#   * Docker socket and workspaces as in conduit-agent.nomad.hcl: host volumes "docker-sock" and "conduit-work"
+#     (agent_mounts=host_volume) or Docker bind mounts (agent_mounts=bind, client needs docker.volumes.enabled);
+#     agent_work_dir is the same path inside the agent and on the host.
+#   * Step containers as Nomad jobs (agent_steps_nomad=<Nomad address>): the token goes into this job's Variable,
+#     key steps_token: nomad var put -in=json nomad/jobs/conduit (keep the CONDUIT_* keys in it; steps_token is
+#     not CONDUIT_*, so the server never sees it).
+#   * The agent shares the allocation's life: a server update or restart stops it, and Nomad kills it after
+#     kill_timeout (capped by the client's max_kill_timeout, 30 s by default), so long runs are lost then
+#     ("agent lost"). For long builds, run conduit-agent.nomad.hcl as its own job instead.
+#   * Self-update: deploy/conduit.pipeline.py does not pass the agent_* variables, so its rollout drops the
+#     sidecar. Use the sidecar only where this job is deployed by hand.
+#
 # Self-update: deploy/conduit.pipeline.py builds and rolls out this job from Git.
 # Run:  nomad job run -var host=ci.example.com -var image_tag=… deploy/nomad/conduit-server.nomad.hcl
+#       sidecar: … -var agent_work_dir=/srv/conduit-work [-var agent_mounts=bind] [-var agent_steps_nomad=https://…]
 
 variable "image_registry" {
   type    = string
@@ -36,6 +53,43 @@ variable "trusted_proxies" {
   description = "Reverse proxies in front of the server (see docs/configuration.md)"
 }
 
+variable "agent_work_dir" {
+  type        = string
+  default     = "" # empty: no agent sidecar
+  description = "Agent sidecar: workspace path, the same inside the agent and on the host; empty = no sidecar"
+}
+
+variable "agent_mounts" {
+  type        = string
+  default     = "host_volume" # "bind": Docker bind mounts instead (client needs docker.volumes.enabled)
+  description = "Agent sidecar: how the Docker socket and agent_work_dir get into it: host_volume or bind"
+  validation {
+    condition     = contains(["host_volume", "bind"], var.agent_mounts)
+    error_message = "The agent_mounts variable must be host_volume or bind."
+  }
+}
+
+variable "agent_parallel" {
+  type    = number
+  default = 2
+}
+
+variable "agent_steps_nomad" {
+  type        = string
+  default     = "" # e.g. "https://nomad.example:4646": step containers become Nomad jobs; "" = docker run
+  description = "Agent sidecar: Nomad address for step jobs (token: key steps_token in nomad/jobs/conduit)"
+}
+
+variable "agent_steps_namespace" {
+  type    = string
+  default = "ci"
+}
+
+locals {
+  sidecar     = var.agent_work_dir != ""
+  agent_token = "/conduit/keys/agent.token" # created by the server on first start (agent_token_file)
+}
+
 job "conduit" {
   datacenters = ["*"]
   type        = "service"
@@ -47,6 +101,16 @@ job "conduit" {
       type      = "host"
       source    = "conduit"
       read_only = false
+    }
+
+    dynamic "volume" {
+      for_each = local.sidecar && var.agent_mounts == "host_volume" ? { docker-sock = "docker-sock", work = "conduit-work" } : {}
+      labels   = [volume.key]
+      content {
+        type      = "host"
+        source    = volume.value
+        read_only = false
+      }
     }
 
     network {
@@ -138,15 +202,74 @@ job "conduit" {
       }
 
       env {
-        CONDUIT_PUBLIC_URL      = "https://${var.host}"
-        CONDUIT_DATA            = "/conduit/data"
-        CONDUIT_MASTER_KEY_FILE = "/conduit/keys/master.key"
-        CONDUIT_TRUSTED_PROXIES = "${var.trusted_proxies}"
+        CONDUIT_PUBLIC_URL       = "https://${var.host}"
+        CONDUIT_DATA             = "/conduit/data"
+        CONDUIT_MASTER_KEY_FILE  = "/conduit/keys/master.key"
+        CONDUIT_TRUSTED_PROXIES  = "${var.trusted_proxies}"
+        CONDUIT_AGENT_TOKEN_FILE = local.sidecar ? local.agent_token : "" # empty: no token created
       }
 
       resources {
         cpu    = 200
         memory = 256
+      }
+    }
+
+    # Agent sidecar (see the top of this file): starts after the server, stops with it
+    dynamic "task" {
+      for_each = local.sidecar ? ["agent"] : []
+      labels   = [task.value]
+      content {
+        driver       = "docker"
+        kill_timeout = "5m" # finish the current run on a stop; the client's max_kill_timeout caps it
+
+        lifecycle {
+          hook    = "poststart" # the server creates the agent token on start
+          sidecar = true
+        }
+
+        volume_mount {
+          volume      = "conduit"
+          destination = "/conduit"
+          read_only   = true # only for keys/agent.token (the agent is root on the host via the socket anyway)
+        }
+
+        dynamic "volume_mount" {
+          for_each = var.agent_mounts == "host_volume" ? { docker-sock = "/var/run/docker.sock", work = var.agent_work_dir } : {}
+          content {
+            volume      = volume_mount.key
+            destination = volume_mount.value
+          }
+        }
+
+        config {
+          image        = "${var.image_registry}conduit-ci:${var.image_tag}"
+          network_mode = "host"
+          volumes      = var.agent_mounts == "bind" ? ["/var/run/docker.sock:/var/run/docker.sock", "${var.agent_work_dir}:${var.agent_work_dir}"] : []
+          args         = ["agent", "--server", "https://${var.host}", "--parallel", "${var.agent_parallel}", "--nomad"]
+        }
+
+        template {
+          destination = "local/steps.token" # not secrets/: that tmpfs is invisible to Docker when Nomad runs in a container
+          perms       = "0400"
+          data        = <<-EOT
+            {{- with nomadVar "nomad/jobs/conduit" }}{{ with .steps_token }}{{ . }}{{ end }}{{ end }}
+          EOT
+        }
+
+        env {
+          CONDUIT_TOKEN_FILE             = local.agent_token
+          CONDUIT_STEPS_NOMAD            = var.agent_steps_nomad
+          CONDUIT_STEPS_NOMAD_NAMESPACE  = var.agent_steps_namespace
+          CONDUIT_STEPS_NOMAD_NODE       = "${node.unique.id}" # step jobs on this node: they share its Docker daemon
+          CONDUIT_STEPS_NOMAD_TOKEN_FILE = "${NOMAD_TASK_DIR}/steps.token"
+          TMPDIR                         = var.agent_work_dir
+        }
+
+        resources {
+          cpu    = 500
+          memory = 512
+        }
       }
     }
   }
