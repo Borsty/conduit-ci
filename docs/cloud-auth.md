@@ -138,7 +138,7 @@ It returns `{"changes": {"create", "update", "replace", "destroy", ...}, "applie
 are left out. Exit code 0 of `plan -detailed-exitcode` means "no changes": nothing is applied and nobody is asked.
 The plan file is applied as it was approved and is deleted afterwards, because a plan can contain secrets in clear
 text. It is never uploaded. The run view shows a live panel per `terraform plan`/`apply`, see
-[Pipelines](pipelines.md#progress-panels-console-toggle-and-eta).
+[Pipelines](pipelines.md#progress-panels-step-logs-and-eta).
 
 Keep the Terraform state in a remote backend (S3 with a lock table, etc.): the workspace is gone after the run.
 

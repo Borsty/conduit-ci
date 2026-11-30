@@ -250,7 +250,7 @@ Everything else runs normally, including steps that were skipped because of the 
 outside the workspace and the uploads (a pushed image, a started service, files it never uploaded) is not restored:
 a later step that needs a file from an earlier one should `ctx.upload` it.
 
-## Progress panels, console toggle and ETA
+## Progress panels, step logs and ETA
 
 The run view reads the step logs and shows a progress panel for each `docker build` (BuildKit steps with
 done/cached/error and their times, or `Step n/m` of the legacy builder), each Maven build (module n/m of the

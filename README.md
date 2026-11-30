@@ -50,7 +50,7 @@ python -m conduit run            # runs locally, in Docker, exactly like the age
   in the run view.
 - **Test reports**: JUnit, Surefire and Apidog results via `ctx.test_report`, failing cases, a trend per pipeline and
   flaky-test detection. Log search over recent runs.
-  Live progress panels for docker build, Maven, Nomad deploys, Apidog CLI test runs and Terraform plan/apply (raw console toggleable), ETA from recent step times.
+  Live progress panels for docker build, Maven, Nomad deploys, Apidog CLI test runs and Terraform plan/apply, each step with its own collapsible log, ETA from recent step times.
 - **Build parameters** per job: text, multi-line, dropdown, number and checkbox fields with scripted defaults (`R-{next}`, `{inc:revision}`, `{date}`, `{branch}`, `{branch~main|release/.*}`), validated on the server.
 - **Multibranch jobs**: a branch regex per job; new branches are discovered by the poller and webhooks, each built on its own, branch chosen when triggering.
 - **Re-run from the failed step**: same commit and parameters, passed steps skipped, their uploads and `ctx.vars`
