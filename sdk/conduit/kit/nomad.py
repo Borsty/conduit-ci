@@ -10,15 +10,21 @@ from .images import NOMAD_IMAGE
 
 def nomad_deploy(ctx, jobfile: str, vars: dict | None = None, cluster: str = "default", image: str = NOMAD_IMAGE,
                  plan_only: bool = False, job: str | None = None, namespace: str | None = None,
-                 image_ref: str | None = None):
+                 image_ref: str | None = None, fill: str | None = None, fill_secret: str | None = None):
     """``nomad job plan`` + ``nomad job run`` with ``-var`` on a configured cluster.
 
     ``cluster``: a Nomad cluster configured on the Deployments page in the run's workspace; its address and token
     secrets are set there, not in the pipeline. An unknown cluster fails the step.
+    ``fill``: placeholder regex (group 1 = key, e.g. ``kit.placeholders.JENKINS`` for ``{{PROPERTY_X}}``); the job
+    file is first filled from the cluster's properties (plus the properties secret ``fill_secret``), see
+    ``kit.fill_placeholders``. Off by default: Nomad's own ``template`` blocks use ``{{ }}`` too.
     ``job``: Nomad job ID, default: from ``job "…"`` in the file. The deployed image (Deployments page) is
     ``image_ref``, else ``vars["image"]``: use ``image_ref`` when the job file has no ``image`` variable
     (``image`` is the image of the nomad CLI)."""
     c = ctx.cluster(cluster)
+    if fill:
+        from .placeholders import fill_placeholders
+        jobfile = fill_placeholders(ctx, jobfile, secret=fill_secret, pattern=fill, cluster=cluster)
     env = {"NOMAD_ADDR": ctx.secret(c["addr_secret"])}
     if c["token_secret"]:   # "": cluster without ACLs (Nomad would reject any non-UUID token)
         env["NOMAD_TOKEN"] = ctx.secret(c["token_secret"])

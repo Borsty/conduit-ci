@@ -1,5 +1,6 @@
-"""Fill placeholders in a workspace file from a properties secret (e.g. a Nomad job file whose ``{{PROPERTY_X}}``
-an old Jenkins library replaced from a config file). The result may carry secrets, so it goes to ``.conduit-secrets``."""
+"""Fill placeholders in a workspace file from the properties of a configured cluster and/or a properties secret (e.g. a
+Nomad job file whose ``{{PROPERTY_X}}`` an old Jenkins library replaced from a config file). The result may carry
+secrets, so it goes to ``.conduit-secrets``."""
 from __future__ import annotations
 
 import os
@@ -29,17 +30,28 @@ def properties(text: str) -> dict[str, str]:
     return out
 
 
-def fill_placeholders(ctx, src: str, secret: str, pattern: str = JENKINS, dest: str | None = None,
-                      ignore_case: bool = True, mask: str = SECRET_KEYS) -> str:
+PLAIN = r"\{\{\s*([A-Za-z_][\w.-]*)\s*\}\}"   # {{key}}: clashes with Nomad template blocks, use only without them
+
+
+def fill_placeholders(ctx, src: str, secret: str | None = None, pattern: str = JENKINS, dest: str | None = None,
+                      ignore_case: bool = True, mask: str = SECRET_KEYS, cluster: str | None = None) -> str:
     """Reads ``src`` (relative to the workspace), replaces each match of ``pattern`` (group 1 = key) with that key's value
-    from the properties secret ``secret`` (type *Config file*), and writes ``.conduit-secrets/<dest or basename>``.
+    and writes ``.conduit-secrets/<dest or basename>``. Values come from the properties of the configured ``cluster``
+    (Deployments page, not secret) and from the properties secret ``secret`` (type *Config file*); with both, the
+    secret wins on equal keys. At least one of the two is needed.
     Returns that relative path (usable in ``ctx.sh`` and e.g. ``kit.nomad_deploy``). A key the secret lacks fails
     the step, naming every missing key. ``ignore_case``: ``{{PROPERTY_NOMADURL}}`` matches ``nomadUrl``.
     ``mask``: regex on the key; those values are masked in all logs (the others, e.g. URLs, stay readable)."""
-    props = properties(ctx.secret(secret))
-    for k, v in props.items():
-        if v and mask and re.search(mask, k):
-            ctx.reporter.masks.append(v)
+    if not secret and not cluster:
+        raise StepFailed("fill_placeholders: give cluster= and/or secret=")
+    props = dict(ctx.cluster(cluster).get("props") or {}) if cluster else {}
+    if secret:
+        sec = properties(ctx.secret(secret))
+        for k, v in sec.items():
+            if v and mask and re.search(mask, k):
+                ctx.reporter.masks.append(v)
+        props.update(sec)
+    source = " + ".join(x for x in (cluster and f"cluster {cluster}", secret and f"secret {secret}") if x)
     look = {k.upper(): v for k, v in props.items()} if ignore_case else props
     try:
         with open(os.path.join(ctx.workspace, src), encoding="utf-8") as f:
@@ -58,6 +70,6 @@ def fill_placeholders(ctx, src: str, secret: str, pattern: str = JENKINS, dest: 
         return look[k]
     text = rx.sub(one, text)
     if missing:
-        raise StepFailed(f"fill_placeholders: secret {secret} has no value for {', '.join(sorted(missing))}")
-    ctx.log(f"{src}: {len(used)} placeholders filled from {secret}")
+        raise StepFailed(f"fill_placeholders: {source} has no value for {', '.join(sorted(missing))}")
+    ctx.log(f"{src}: {len(used)} placeholders filled from {source}")
     return ctx.write_secret_file(dest or os.path.basename(src), text)

@@ -65,6 +65,7 @@ MIGRATIONS = [
     ("jobs", "workspace", "TEXT DEFAULT 'default'"),
     ("runs", "workspace", "TEXT DEFAULT 'default'"),
     ("clusters", "workspace", "TEXT DEFAULT 'default'"),
+    ("clusters", "props", "TEXT DEFAULT '{}'"),   # non-secret key=value of the deploy target (placeholders, -var)
     ("users", "role", "TEXT DEFAULT 'admin'"),
     ("users", "sso", "INTEGER DEFAULT 0"),
     ("users", "last_login", "REAL"),

@@ -92,6 +92,7 @@ def deployments(ws=None) -> dict:
         for d in db().execute("SELECT * FROM deployments WHERE cluster=? ORDER BY t DESC LIMIT 200", (c["name"],)):
             latest.setdefault(f'{d["namespace"]}/{d["job"]}', dict(d))
         clusters.append({"name": c["name"], "addr_secret": c["addr_secret"], "token_secret": c["token_secret"],
+                         "props": json.loads(c["props"] or "{}"),
                          "reported": c["reported"], "reporter": c["reporter"], "workspace": c["workspace"],
                          "status": json.loads(c["status"]) if c["status"] else None, "deploys": list(latest.values())})
     return {"now": time.time(), "artifacts": artifacts, "clusters": clusters}

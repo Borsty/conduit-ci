@@ -161,7 +161,7 @@ Cycles and unknown dependencies are reported before anything runs.
 | `ctx.upload(*globs, required=True)` | Keep workspace files with the run (e.g. `"dist/*.tar.gz"`), stored under their relative path and downloadable in the run view. No match fails the step unless `required=False`. Returns the names. |
 | `ctx.download(name, run=None, dest=None)` | Fetch an artifact of this run (or of run `run`) into the workspace; returns the path. |
 | `ctx.test_report(*globs, label="", fail=True, upload=False)` | Read JUnit XML reports (Surefire/Failsafe `"**/surefire-reports/TEST-*.xml"`, pytest `--junitxml`, Apidog `apidog run … -r junit`, anything JUnit-shaped) and attach them to the run: counts, a per-pipeline trend and the failing cases in the run view (up to 200 cases per report). Fails the step if a test failed or errored, unless `fail=False`; `upload=True` also keeps the XML files as artifacts. Run the test command with `check=False` so the report is read even when it exits non-zero. |
-| `ctx.cluster(name)` | The configured Nomad cluster `name` of the run's workspace (`addr_secret`, `token_secret`); used by `kit.nomad_deploy`. |
+| `ctx.cluster(name)` | The configured Nomad cluster `name` of the run's workspace: `addr_secret`, `token_secret`, `props` (its properties, a dict); used by `kit.nomad_deploy`. |
 | `ctx.deployed(job, cluster="default", image=None, namespace="default")` | Record a deployment (done by `kit.nomad_deploy`). |
 | `ctx.trigger(*jobs, params=None, wait=True, timeout=3600)` | Start other pipelines on the server, wait for all, return `{job: status}`. |
 | `ctx.approve(message, timeout=86400, auto=False)` | Wait for a human to approve in the UI; returns the approver, raises on rejection. `auto` (bool, reason or `callable(ctx)`): approve automatically when truthy, if the workspace allows it (see [Approvals](#approvals)). Local runs need `CONDUIT_APPROVE=1` or a truthy `auto`. |
@@ -243,12 +243,27 @@ Who may approve, and whether `auto` is honoured, is set per workspace (`approver
 
 ## Deployments and Nomad
 
-`kit.nomad_deploy(ctx, jobfile, vars=None, cluster="default", namespace=None, job=None, image_ref=None)`
+`kit.nomad_deploy(ctx, jobfile, vars=None, cluster="default", namespace=None, job=None, image_ref=None, fill=None, fill_secret=None)`
 runs `nomad job plan` and `nomad job run` in a container on a **configured cluster** and records the deployment.
 Clusters are set up on the **Deployments** page (*+ Cluster*: name, secret holding the address, secret holding the
 token) in the workspace of the pipeline; the pipeline only names the cluster, never secrets. A cluster that is not
 configured in the run's workspace fails the step; the token needs the rights to submit jobs. The deployed image is
-`image_ref`, else `vars["image"]` (use `image_ref` when the job file has no `image` variable). The **Deployments** page shows
+`image_ref`, else `vars["image"]` (use `image_ref` when the job file has no `image` variable).
+
+A cluster can carry **properties** (key=value, not secret, e.g. `datacenter`, `domain`, `count`) so the same job
+file fits test and prod. Use them in the pipeline (`ctx.cluster("prod")["props"]["domain"]`, e.g. as `vars=`), or let
+the job file be preprocessed: with `fill=` (a placeholder regex) `kit.nomad_deploy` first fills the file from the
+cluster's properties, plus a properties secret `fill_secret=` for values that are secret (it wins on equal keys):
+
+```python
+kit.nomad_deploy(ctx, "deploy/app.nomad.hcl", cluster="prod", fill=kit.placeholders.PLAIN)   # {{domain}}, {{count}}
+kit.nomad_deploy(ctx, "deploy/app.nomad.hcl", cluster="prod", fill=kit.placeholders.JENKINS,  # {{PROPERTY_DOMAIN}}
+                 fill_secret="APP_PROD_PROPS")
+```
+
+`fill` is off by default because Nomad's own `template` blocks use `{{ }}` too. `PLAIN` only fills a bare `{{name}}`
+(`{{ env "X" }}` or `{{ .Name }}` stay), but a bare `{{name}}` in a template without such a property fails the step;
+then use `JENKINS` or your own regex. Every placeholder needs a value. The filled file goes to `.conduit-secrets/`. The **Deployments** page shows
 built images, deployments, and per cluster the live job status, rollout and allocations. The live data comes from an
 agent started with `--nomad` (the server itself does not talk to Nomad); the cluster's address and token are read
 from the secrets named on the cluster. Which Nomad ACL policy the token needs: [Deployment](deployment.md#nomad-with-acls).
@@ -261,7 +276,7 @@ from the secrets named on the cluster. Which Nomad ACL policy the token needs: [
 | `kit.junit(ctx, pattern, label)` | JUnit XML into the Tests card (via `ctx.test_report`, never fails the step) plus a count widget (and a pass-rate bar when tests failed); clicking the widget opens the list of all cases |
 | `kit.snyk(ctx, mode, threshold="high", report_only=False, debug=False)` | Snyk `test` / `code` / `container` / `iac`, secret `SNYK_TOKEN`; fails at `threshold`. `report_only=True`: findings never fail the step; a scan that could not run (token, network, no project) marks it yellow (`allowed_failure`), the run goes on. `debug=True`: `snyk -d`, shows the output of the build tool Snyk runs (e.g. for `Child process failed`) |
 | `kit.ecr_login(ctx, registry, auth=None)` | `docker login` to ECR; `auth` from `kit.cloud_auth` (`"aws-keys"` or `"aws"` with `image=kit.AWS_CLI_IMAGE`). Returns `{"DOCKER_CONFIG": …}` for `docker_build`/`docker_push` |
-| `kit.fill_placeholders(ctx, src, secret, pattern=kit.placeholders.JENKINS)` | Fills `{{PROPERTY_X}}` in `src` from a properties secret into `.conduit-secrets/…` (missing keys fail the step); returns that path, e.g. for `kit.nomad_deploy` |
+| `kit.fill_placeholders(ctx, src, secret=None, pattern=kit.placeholders.JENKINS, cluster=None)` | Fills `{{PROPERTY_X}}` (or `kit.placeholders.PLAIN`: `{{key}}`) in `src` from the properties of a configured `cluster` and/or a properties secret (secret wins; missing keys fail the step) into `.conduit-secrets/…`; returns that path, e.g. for `kit.nomad_deploy` |
 | `kit.apidog(ctx, suite=…/scenario=…/folder=…/case=…/collection=…, environment=…, base_url=…, env_vars=…)` | Apidog CLI run: token secret `APIDOG_ACCESS_TOKEN`, project/branch, target host and variables (also from secrets), JUnit report and live panel; see [API tests with Apidog](apidog.md) |
 | `kit.nomad_deploy(...)` | See above |
 | `kit.terraform(ctx, dir, auth=…, apply_auth=…)` | init → plan → summary → approval → apply of the saved plan, outputs; see [Cloud access & Terraform](cloud-auth.md) |

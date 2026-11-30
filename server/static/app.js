@@ -788,8 +788,8 @@ function clusterCard(c, now) {
   const jobs = s?.jobs || [];
   const head = `<div class="row" style="gap:10px;flex-wrap:wrap"><h2 style="margin:0">⬡ ${esc(c.name)}</h2>${!WS && c.workspace ? `<span class="tag">${esc(c.workspace)}</span>` : ''}
     ${!c.reported ? '<span class="st pending">no report yet</span>' : !s.ok ? `<span class="st failed">query failed</span>` : stale ? `<span class="st allowed_failure">stale</span>` : '<span class="st running">live</span>'}
-    <span class="sub">${c.reported ? `as of ${ago(c.reported)} · ${esc(c.reporter)}` : ''} · Secrets <code>${esc(c.addr_secret)}</code>${c.token_secret ? ` / <code>${esc(c.token_secret)}</code>` : ' · no ACL token'}</span><span class="sp"></span>
-    <button class="btn sm ghost" data-act="editcluster" data-c="${esc(JSON.stringify({ name: c.name, addr_secret: c.addr_secret, token_secret: c.token_secret, workspace: c.workspace }))}">Edit</button>
+    <span class="sub">${c.reported ? `as of ${ago(c.reported)} · ${esc(c.reporter)}` : ''} · Secrets <code>${esc(c.addr_secret)}</code>${c.token_secret ? ` / <code>${esc(c.token_secret)}</code>` : ' · no ACL token'}${Object.keys(c.props || {}).length ? ` · ${Object.keys(c.props).length} properties` : ''}</span><span class="sp"></span>
+    <button class="btn sm ghost" data-act="editcluster" data-c="${esc(JSON.stringify({ name: c.name, addr_secret: c.addr_secret, token_secret: c.token_secret, workspace: c.workspace, props: c.props }))}">Edit</button>
     <button class="btn sm ghost danger" data-act="delcluster" data-id="${esc(c.name)}">Remove</button></div>`;
   const hint = !c.reported ? `<p class="sub">An agent running <code>python -m conduit agent --nomad</code> reports the state (it needs network access to Nomad and reads both secrets).</p>`
     : s && !s.ok ? `<p class="err" style="margin:8px 0 0">${esc(s.error)}</p>` : '';
@@ -819,7 +819,8 @@ function editCluster(c) {
   drawer(`<h1>${c ? 'Edit cluster' : 'New Nomad cluster'}</h1><label>Name (as in <code>cluster=</code> in the pipeline)</label><input name="name" required pattern="[A-Za-z0-9_.\-]+" value="${esc(c?.name || '')}" ${c ? 'readonly' : ''}>
     <p class="sub">Workspace: <b>${esc(wsTitle(c?.workspace || WS || 'default'))}</b> (${c ? 'fixed' : 'switch in the menu'}; secrets are looked up there first)</p><input type="hidden" name="workspace" value="${esc(c?.workspace || WS || 'default')}">
     <label>Secret holding the address (e.g. https://nomad.example:4646)</label><input name="addr_secret" required pattern="[A-Za-z0-9_]+" value="${esc(c?.addr_secret || 'NOMAD_ADDR')}">
-    <label>Secret holding the ACL token (deploys need submit-job; empty = Nomad without ACLs)</label><input name="token_secret" pattern="[A-Za-z0-9_]*" value="${esc(c ? c.token_secret : 'NOMAD_TOKEN')}">`,
+    <label>Secret holding the ACL token (deploys need submit-job; empty = Nomad without ACLs)</label><input name="token_secret" pattern="[A-Za-z0-9_]*" value="${esc(c ? c.token_secret : 'NOMAD_TOKEN')}">
+    <label>Properties (key=value per line; not secret: shown here and in logs). Pipelines read them with <code>ctx.cluster(name)["props"]</code>; <code>kit.nomad_deploy(…, fill=…)</code> fills placeholders in the job file from them</label><textarea name="props" rows="6" class="mono" placeholder="datacenter=dc1&#10;domain=app.example.com&#10;count=2">${esc(Object.entries(c?.props || {}).map(([k, v]) => `${k}=${v}`).join('\n'))}</textarea>`,
     async d => { await api(`/clusters/${encodeURIComponent(d.name)}`, { method: 'PUT', body: d }); toast('saved'); route(); });
 }
 
