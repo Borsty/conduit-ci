@@ -206,6 +206,18 @@ the last step also updates the permanent agent: it builds `conduit-agent:sdk-<tr
 Commits that don't touch `sdk/` leave the agent alone (the plan shows no change). On Nomad's stop signal an agent
 takes no new runs and exits once its current runs are reported (Nomad kills it after `kill_timeout`, 30 s).
 
+**Publishing to a registry** (step *Publish image*) only runs when a run has the parameter `registry`, so start it by
+hand (▶ with parameters) and don't set `registry` as a job default:
+
+| Parameter | |
+|---|---|
+| `registry` | Repository, e.g. `sebastianjandt/conduit-ci` (Docker Hub) or `ghcr.io/owner/conduit-ci` |
+| `version` | Required, e.g. `1.2.0`; the image is pushed as `<version>` and `latest` |
+| `registry_secret` | Optional *Username / password* secret for `docker login` (Docker Hub: username + access token) |
+| `publish_gate` | `false` skips the approval that is asked for before the push |
+
+The login goes into a temporary Docker config that is deleted after the step, so it never stays on the agent.
+
 ### Nomad with ACLs
 
 Conduit never needs a management token. Create a policy and a token per purpose

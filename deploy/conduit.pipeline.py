@@ -14,15 +14,23 @@ change nothing) and rolls out the Nomad job ``conduit-agent`` with ``-detach``: 
 one being replaced, so it cannot wait for the rollout. On Nomad's stop signal the old agent takes no new runs and
 exits once this run is reported; the new one starts right after. Only runs when the parameter ``agent_work_dir`` is
 set (path of the conduit-work host volume); ``agent_steps_nomad`` (Nomad address for step containers) is optional.
+
+Publish: only when the parameter ``registry`` is set (e.g. ``docker.io/sebastianjandt/conduit-ci``), so start it by
+hand with "Run with parameters"; don't make it a job default, or every push would publish. After verify, it waits
+for a manual approval (``publish_gate=false`` skips it), then pushes the server image as ``<version>`` and ``latest``.
+``version`` is required. ``registry_secret`` (optional) names a username/password secret for ``docker login``
+(Docker Hub: username + access token); the login lives in a temporary Docker config, not on the agent.
 """
 import json
 import shlex
 import subprocess
 from urllib.parse import urlparse
+import tempfile
 import time
 import urllib.request
 
 from conduit import Pipeline, StepFailed, kit
+from conduit.pipeline import param_true
 from conduit.runner import git_meta
 
 p = Pipeline("conduit", image="host")
@@ -101,6 +109,33 @@ def agent(ctx):
     ctx.ui.badge("Agent", f"conduit-agent:{tag} rolling out (replaces the agent running this build)", tone="ok")
 
 
+def registry_host(repo: str) -> str:
+    first = repo.split("/")[0]
+    return first if "/" in repo and ("." in first or ":" in first or first == "localhost") else "docker.io"
+
+
+@p.step(needs=[verify], when="registry")
+def publish(ctx):
+    """Push the server image to a registry as <version> and latest (manual gate)."""
+    repo, version = ctx.params["registry"].strip(), (ctx.params.get("version") or "").strip()
+    if not version or not all(c.isalnum() or c in "._-" for c in version) or len(version) > 128:
+        raise StepFailed("parameter version missing or invalid (letters, digits, . _ -)")
+    if param_true(ctx.params.get("publish_gate", "true")):
+        ctx.approve(f"Publish conduit-server:{ctx.vars['tag']} as {repo}:{version} and :latest?")
+    with tempfile.TemporaryDirectory(prefix="conduit-docker-") as cfg:
+        env = {"DOCKER_CONFIG": cfg}
+        if ctx.params.get("registry_secret"):
+            user, pw = ctx.login(ctx.params["registry_secret"])
+            ctx.sh(f"printf %s \"$REG_PW\" | docker login {shlex.quote(registry_host(repo))} "
+                   f"-u {shlex.quote(user)} --password-stdin", env={**env, "REG_PW": pw})
+        src = f"conduit-server:{ctx.vars['tag']}"
+        for t in (version, "latest"):
+            ctx.sh(f"docker tag {src} {shlex.quote(f'{repo}:{t}')} && docker push {shlex.quote(f'{repo}:{t}')}", env=env)
+            ctx.sh(f"docker rmi {shlex.quote(f'{repo}:{t}')}", env=env, check=False)   # drop the extra tag, keep src
+    ctx.ui.badge("Published", f"{repo}:{version}, latest", tone="ok")
+
+
 # Titles in the flow graph. Set as attributes, not @p.step(title=...), so agents with an older SDK still run this file.
-for _n, _t in {"build": "Server image", "deploy": "Deploy server", "verify": "Verify live", "agent": "Agent update"}.items():
+for _n, _t in {"build": "Server image", "deploy": "Deploy server", "verify": "Verify live", "agent": "Agent update",
+           "publish": "Publish image"}.items():
     p.steps[_n].title = _t
