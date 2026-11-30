@@ -47,5 +47,4 @@ def ecr_login(ctx, registry: str, auth: dict | None = None, region: str | None =
                        capture_output=True, env={**os.environ, **env})
     if r.returncode:
         raise StepFailed(f"docker login {registry}: {r.stderr.strip() or r.stdout.strip()}")
-    ctx.ui.badge("Registry", registry.split(".")[0] + " · ECR " + region, tone="info")
     return env
