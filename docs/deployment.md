@@ -143,6 +143,10 @@ The rollout uses a canary: the new version starts next to the old one and gets n
 until `/api/health` passes. A canary that stays unhealthy is stopped after `progress_deadline` (3 min) and the job
 reverts to the last good version (`auto_revert`); `nomad job run` then exits non-zero.
 
+Behind Fabio (or another router that reads Consul) instead of Traefik: `-var service_provider=consul` registers the
+service in Consul, and `-var 'route_tags=["urlprefix-ci.example.com/"]'` adds the routing tags (a canary gets them
+only once promoted).
+
 **Agent sidecar:** `-var agent_work_dir=<path>` adds a build agent as a second task (`poststart` sidecar) to the
 server's allocation. Its token needs no setup, because the server creates it on first start in `keys/agent.token`, and
 the agent mounts the `conduit` volume read-only. The Docker socket and the workspace path come in as with the

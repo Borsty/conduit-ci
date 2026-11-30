@@ -7,6 +7,8 @@
 #     with /srv/conduit/data (database) and /srv/conduit/keys/master.key (back both up!), owned by 99:100.
 #   * Image conduit-ci:<image_tag> (Dockerfile in the repo root) on the client (or a registry via image_registry).
 #   * A Traefik with the Nomad provider (exposedByDefault=false) in front, e.g. behind an edge Traefik.
+#     Fabio (or another router reading Consul) instead: -var service_provider=consul
+#     -var 'route_tags=["urlprefix-ci.example.com/"]'
 #
 # Instance settings (retention, OIDC, …) without changing this file: every CONDUIT_* key of the Nomad Variable
 # nomad/jobs/conduit becomes an environment variable of the server, e.g.
@@ -51,6 +53,22 @@ variable "trusted_proxies" {
   type        = number
   default     = 2 # edge Traefik + Traefik on the Nomad node
   description = "Reverse proxies in front of the server (see docs/configuration.md)"
+}
+
+variable "service_provider" {
+  type        = string
+  default     = "nomad" # "consul": e.g. for Fabio, which routes Consul services by urlprefix- tags
+  description = "Catalog the service conduit is registered in: nomad or consul"
+  validation {
+    condition     = contains(["nomad", "consul"], var.service_provider)
+    error_message = "The service_provider variable must be nomad or consul."
+  }
+}
+
+variable "route_tags" {
+  type        = list(string)
+  default     = [] # e.g. ["urlprefix-ci.example.com/"] for Fabio
+  description = "Extra service tags for a router other than Traefik; a canary gets them only once promoted"
 }
 
 variable "agent_work_dir" {
@@ -121,10 +139,10 @@ job "conduit" {
     shutdown_delay = "5s"
 
     service {
-      provider = "nomad"
+      provider = var.service_provider
       name     = "conduit"
       port     = "http"
-      tags = [
+      tags = concat([
         "traefik.enable=true",
         "traefik.http.routers.conduit.rule=Host(`${var.host}`)",
         # old links used the path prefix /CICD; send them to the root (always https: TLS ends before this Traefik)
@@ -137,7 +155,7 @@ job "conduit" {
         "traefik.http.services.conduit.loadbalancer.healthcheck.path=/api/health",
         "traefik.http.services.conduit.loadbalancer.healthcheck.interval=5s",
         "traefik.http.services.conduit.loadbalancer.healthcheck.timeout=3s",
-      ]
+      ], var.route_tags)
       # no traefik.enable: a canary gets traffic only once it is healthy and promoted
       canary_tags = ["canary"]
 
