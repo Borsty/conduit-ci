@@ -4,7 +4,7 @@ const $app = document.getElementById('app');
 const API = 'api';
 let me = null, ROLE = null, timer = null;
 let VER = '';
-let WS = localStorage.getItem('conduit.ws') || '', WSLIST = [];   // '' = all workspaces
+let WS = localStorage.getItem('conduit.ws') || '', WSLIST = [];   // one workspace is always picked once loadWs() ran
 const wsq = (pre = '?') => WS ? `${pre}ws=${encodeURIComponent(WS)}` : '';
 const wsTitle = n => { const w = WSLIST.find(x => x.name === n); return w ? w.title || w.name : n; };
 const ROUTE = { manual: 'Manual', button: 'Button', dark: 'Dark deployment', cd: 'CD', manuell: 'Manual', knopfdruck: 'Button' };   // old German keys of earlier runs
@@ -66,8 +66,8 @@ function shell(active, inner) {
   document.body.dataset.role = ROLE || '';
   const ic = d => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
   $app.innerHTML = `<div class="shell"><aside class="side"><div class="brand"><img src="favicon.svg" alt=""><span class="bt">Conduit CI</span></div>
-    <div class="wsdd"><button class="wssel" data-act="wsmenu" aria-haspopup="listbox" aria-label="Workspace"><span>${esc(WS ? (WSLIST.find(w => w.name === WS)?.title || WS) : 'All workspaces')}</span><b>▾</b></button>
-    <div class="wsmenu" role="listbox" hidden>${[['', 'All workspaces'], ...WSLIST.map(w => [w.name, w.title || w.name])].map(([n, t]) => `<button role="option" class="${n === WS ? 'on' : ''}" data-act="pickws" data-id="${esc(n)}">${esc(t)}</button>`).join('')}</div></div>
+    <div class="wsdd"><button class="wssel" data-act="wsmenu" aria-haspopup="listbox" aria-label="Workspace"><span>${esc(WSLIST.find(w => w.name === WS)?.title || WS)}</span><b>▾</b></button>
+    <div class="wsmenu" role="listbox" hidden>${WSLIST.map(w => [w.name, w.title || w.name]).map(([n, t]) => `<button role="option" class="${n === WS ? 'on' : ''}" data-act="pickws" data-id="${esc(n)}">${esc(t)}</button>`).join('')}</div></div>
     <nav class="nav">${nav.map(([h, t, d]) => `<a href="${h}" class="${active === h ? 'on' : ''}${h === '#/docs' ? ' nophone' : ''}">${ic(d)}<span class="l">${t}</span><span class="s">${SHORT[h] || t}</span></a>`).join('')}<a href="monitor.html${WS ? '#ws=' + encodeURIComponent(WS) : ''}" target="_blank" rel="noopener">${ic('M3 5h18v12H3zM8 21h8M12 17v4M7 13l3-3 2 2 4-4')}<span class="l">Build-Monitor ↗</span><span class="s">Monitor</span></a></nav>
     <div id="activity" class="actbox">${actHtml()}</div>
     <div class="ver" title="Conduit version">Conduit ${esc(VER)}</div><div class="foot"><span title="Role ${esc(ROLE)}">${esc(me)} <span class="sub">· ${esc(ROLE)}</span></span>${me.startsWith('sso:') ? '' : '<button class="btn sm ghost" data-act="mypw">Password</button>'}<button class="btn sm ghost" data-act="logout">Sign out</button></div></aside>
@@ -386,7 +386,7 @@ function hookShow(id, r) {
 
 // ---------- Runs ----------
 // ---------- Workspaces ----------
-async function loadWs() { WSLIST = await api('/workspaces'); if (WS && !WSLIST.some(w => w.name === WS)) { WS = ''; localStorage.setItem('conduit.ws', ''); } }
+async function loadWs() { WSLIST = await api('/workspaces'); if (!WSLIST.some(w => w.name === WS)) { WS = WSLIST.some(w => w.name === 'default') ? 'default' : (WSLIST[0]?.name || ''); localStorage.setItem('conduit.ws', WS); } }
 // ---------- Runs ----------
 async function viewRuns() {
   shell('#/runs', '<div class="head"><h1>Runs</h1></div><div class="empty">loading …</div>');
@@ -590,8 +590,14 @@ async function viewSecrets() {
   const shown = rows.filter(r => SECRET_FILTER == null || (r.type || '') === SECRET_FILTER);
   document.getElementById('main').innerHTML = `<div class="head"><h1>Secrets</h1><span class="sub">Values are never readable here; only runners with a token fetch them: <code>ctx.secret("NAME")</code></span><span class="sp"></span><button class="btn pri" data-act="newsecret">+ Secret</button></div>
     <div class="tags" style="margin:0 0 10px">${[[null, 'All', rows.length], ...Object.entries(SECRET_TYPES).map(([t, l]) => [t, l, counts[t]])].filter(x => x[2] || x[0] == null).map(([t, l, n]) => `<button class="tag ${SECRET_FILTER === t ? 'on' : ''}" data-act="secfilter" data-id="${t ?? '*'}">${esc(l)} <span class="sub">${n}</span></button>`).join(' ')}</div>
-    <div class="card" style="padding:4px 8px">${shown.length ? `<table><thead><tr><th>Name</th><th>Type</th><th>Scope</th><th>Changed</th><th class="wide">by</th><th></th></tr></thead><tbody>${shown.map(r => `<tr><td class="mono">${esc(r.short)}</td><td class="sub">${esc({ key: 'Key', token: 'Token', login: 'Login', file: 'File', '': 'Text' }[r.type || ''] || r.type)}</td><td>${r.ws ? `<span class="tag on">${esc(r.ws)}</span>` : '<span class="sub">global</span>'}${shadowed(r) ? ' <span class="sub">(overridden in the workspace)</span>' : ''}</td><td>${ago(r.updated)}</td><td class="wide">${esc(r.updated_by)}</td>
+    <div class="card" style="padding:4px 8px">${shown.length ? `<table><thead><tr><th>Name</th><th>Type</th><th>Scope</th><th>Changed</th><th class="wide">by</th><th>Last used</th><th class="wide">Used by</th><th></th></tr></thead><tbody>${shown.map(r => `<tr><td class="mono">${esc(r.short)}</td><td class="sub">${esc({ key: 'Key', token: 'Token', login: 'Login', file: 'File', '': 'Text' }[r.type || ''] || r.type)}</td><td>${r.ws ? `<span class="tag on">${esc(r.ws)}</span>` : '<span class="sub">all workspaces</span>'}${shadowed(r) ? ' <span class="sub">(overridden in the workspace)</span>' : ''}</td><td>${ago(r.updated)}</td><td class="wide">${esc(r.updated_by)}</td><td>${r.last_used ? ago(r.last_used) : '<span class="sub">never</span>'}</td><td class="wide">${usedBy(r.uses)}</td>
       <td style="text-align:right"><button class="btn sm ghost" data-act="editsecret" data-id="${esc(r.name)}" data-type="${esc(r.type || '')}">Replace</button> <button class="btn sm ghost danger" data-act="delsecret" data-id="${esc(r.name)}">Delete</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">No secrets yet.</div>'}</div>`;
+}
+// pipelines that read a secret, newest first; the name links to the run of the last read
+function usedBy(uses) {
+  if (!uses?.length) return '';
+  const one = u => `${u.run ? `<a href="#/runs/${encodeURIComponent(u.run)}">${esc(u.pipeline)}</a>` : esc(u.pipeline)} <span class="sub" title="${u.n} reads, last ${esc(new Date(u.last * 1000).toLocaleString())}">${ago(u.last)}</span>`;
+  return uses.slice(0, 3).map(one).join('<br>') + (uses.length > 3 ? `<br><span class="sub" title="${esc(uses.slice(3).map(u => u.pipeline).join(', '))}">+${uses.length - 3} more</span>` : '');
 }
 function editSecret(name, type) {
   const [ws, short] = name?.includes('/') ? name.split('/') : ['', name || ''];
@@ -602,7 +608,7 @@ function editSecret(name, type) {
     : t === 'token' ? `<label>Token</label><input name="value" type="password" required autocomplete="new-password">`
     : `<label>Value</label><textarea name="value" rows="4" required autocomplete="off"></textarea>`;
   const el = drawer(`<h1>${name ? 'Replace secret' : 'New secret'}</h1><label>Name (A-Z, 0-9, _)</label><input name="name" required pattern="[A-Za-z0-9_]+" value="${esc(short)}" ${name ? 'readonly' : ''}>
-    <label>Scope (a workspace secret wins over the global one)</label><select name="ws" ${name ? 'disabled' : ''}><option value="">global</option>${WSLIST.map(w => `<option value="${esc(w.name)}" ${w.name === (name ? ws : WS) ? 'selected' : ''}>${esc(w.title || w.name)}</option>`).join('')}</select>
+    <label>Scope (a secret of one workspace wins over one for all workspaces)</label><select name="ws" ${name ? 'disabled' : ''}><option value="">All workspaces</option>${WSLIST.map(w => `<option value="${esc(w.name)}" ${w.name === (name ? ws : WS) ? 'selected' : ''}>${esc(w.title || w.name)}</option>`).join('')}</select>
     <label>Type</label><select name="type" id="sec-type">${Object.entries(SECRET_TYPES).map(([t, l]) => `<option value="${t}" ${t === kind ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
     <div id="sec-fields">${fields(kind)}</div>`, async d => {
     const sc = name ? ws : d.ws;

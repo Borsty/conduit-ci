@@ -159,7 +159,8 @@ Requests with a foreign `Origin` header are rejected.
     with a breadcrumb. A multibranch job opens its branches table (same columns, ▶ prefills the branch); a branch or a
     single-branch job opens the **stage view**: the last 20 builds × the pipeline's steps, each cell coloured by status
     with its duration, plus average stage times. Links: `#/jk`, `#/jk/f/<folder>`, `#/jk/j/<job id>[/<branch>]`.
-- **Workspace picker**: in the sidebar (top bar on phones); *All workspaces* shows everything.
+- **Workspace picker**: in the sidebar (top bar on phones); one workspace is always selected (`default` at first). The overview of all workspaces is `#/ws`.
+- **Secrets page**: scope *All workspaces* or one workspace (that one wins); per secret the last use and the pipelines that read it (link to the run of the last read; reads without a run show the token name).
 
 
 `<base>/monitor.html` is a full-screen wall display of all pipelines marked with 📺 on their card: failed ones blink,

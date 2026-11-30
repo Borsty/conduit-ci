@@ -77,12 +77,12 @@ def secret_value(name: str, ws: str | None) -> str:
     return secret(name, ws)[0]
 
 
-def secret(name: str, ws: str | None) -> tuple[str, str]:
-    """(value, type) of the workspace secret before the global one."""
+def secret(name: str, ws: str | None) -> tuple[str, str, str]:
+    """(value, type, stored key) of the workspace secret before the global one."""
     for key in ([f"{ws}/{name}"] if ws else []) + [name]:
         r = db().execute("SELECT value, type FROM secrets WHERE name=?", (key,)).fetchone()
         if r:
-            return decrypt(key, r["value"]), r["type"] or ""
+            return decrypt(key, r["value"]), r["type"] or "", key
     raise KeyError(name)
 
 

@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, job TEXT, pipeline TEXT, s
 CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, run TEXT, t REAL, kind TEXT, step TEXT, data TEXT);
 CREATE INDEX IF NOT EXISTS events_run ON events(run, seq);
 CREATE TABLE IF NOT EXISTS secrets (name TEXT PRIMARY KEY, value TEXT, updated REAL, updated_by TEXT);
+CREATE TABLE IF NOT EXISTS secret_uses (secret TEXT, pipeline TEXT, last REAL, run TEXT, n INTEGER, PRIMARY KEY (secret, pipeline));
 CREATE TABLE IF NOT EXISTS monitor (pipeline TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS favs (user TEXT, kind TEXT, key TEXT, created REAL, PRIMARY KEY (user, kind, key));
 CREATE TABLE IF NOT EXISTS job_branches (job TEXT, branch TEXT, sha TEXT, PRIMARY KEY (job, branch));
