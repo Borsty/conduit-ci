@@ -166,6 +166,10 @@ def _sync_workspaces(c):
     for name, title in want.items():
         c.execute("INSERT INTO workspaces VALUES (?,?,?) ON CONFLICT(name) DO UPDATE SET title=excluded.title",
                   (name, title, time.time()))
+    if "default" not in want and (c.execute("SELECT 1 FROM jobs WHERE workspace='default'").fetchone()
+                                  or c.execute("SELECT 1 FROM clusters WHERE workspace='default'").fetchone()):
+        print("WARNING: workspace 'default' is not in the config but still has pipelines or clusters; shown until "
+              "they are moved", file=sys.stderr)
     for (name,) in c.execute("SELECT name FROM workspaces").fetchall():
         if name in want or name == "default":
             continue
@@ -192,6 +196,20 @@ def init_db():
                       "AND pipeline NOT IN (SELECT DISTINCT pipeline FROM runs)").rowcount
         if n:
             print(f"[conduit] build monitor: removed {n} entr{'y' if n == 1 else 'ies'} of deleted pipelines", flush=True)
+
+
+def default_hidden() -> bool:
+    """``default`` is hidden when the config lists workspaces without it and it holds no pipelines or clusters."""
+    names = {p.strip().partition("=")[0].strip() for p in os.environ.get("CONDUIT_WORKSPACES", "").split(",")} - {""}
+    return bool(names) and "default" not in names and not (
+        one("SELECT 1 FROM jobs WHERE workspace='default'") or one("SELECT 1 FROM clusters WHERE workspace='default'"))
+
+
+def visible_workspaces():
+    """Workspaces for lists and the switcher, ``default`` first unless hidden."""
+    hide = default_hidden()
+    return [w for w in db().execute("SELECT * FROM workspaces ORDER BY name='default' DESC, name")
+            if not (hide and w["name"] == "default")]
 
 
 def run_row(r) -> dict:

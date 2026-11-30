@@ -139,13 +139,17 @@ here, not in the UI: users only pick one in the menu, and a new pipeline lands i
 
 ```yaml
 workspaces:
-  default: Standard      # name (a-z, 0-9, _-) → title; `default` always exists
+  default: Standard      # name (a-z, 0-9, _-) → title; leave `default` out to hide it
   shop: Webshop
 ```
 
 Env: `CONDUIT_WORKSPACES="default=Standard,shop=Webshop"`. Not set = the workspaces in the database stay as they are.
 At startup listed workspaces are created or retitled; unlisted ones are removed when empty and kept (with a warning in
 the log) while they still have pipelines, clusters or secrets.
+
+Leaving `default` out hides it from the menu, the overview and the MCP server, and new pipelines without a workspace
+go to the first listed one. It stays visible (with a warning) while it still holds pipelines or clusters: move them
+first (pipeline editor). Global secrets are not part of any workspace and keep working.
 
 ### `security`
 

@@ -4,14 +4,14 @@ from __future__ import annotations
 import re
 
 from .settings import NAME_RE
-from .store import one
+from .store import default_hidden, one, visible_workspaces
 
 MAX_STEPS = 100
 
 
 def clean_ws(v) -> str:
-    """Workspace must exist; empty means default."""
-    w = str(v or "default").strip()
+    """Workspace must exist; empty means default (or the first configured one when default is hidden)."""
+    w = str(v or "").strip() or (visible_workspaces()[0]["name"] if default_hidden() else "default")
     if not one("SELECT 1 FROM workspaces WHERE name=?", (w,)):
         raise ValueError(f"workspace {w!r} does not exist")
     return w

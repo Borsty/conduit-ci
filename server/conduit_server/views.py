@@ -5,7 +5,7 @@ import json
 import time
 
 from .runs import ws_of_pipeline
-from .store import db, one, rows, run_row
+from .store import db, one, rows, run_row, visible_workspaces
 
 ACTIVE = "('queued','starting','running')"
 
@@ -17,7 +17,7 @@ def _last_run(job_id: str):
 def workspaces() -> list[dict]:
     """Each workspace with its pipelines (and their last run) and counters."""
     out = []
-    for w in db().execute("SELECT * FROM workspaces ORDER BY name='default' DESC, name"):
+    for w in visible_workspaces():
         name = w["name"]
         jobs = []
         for j in db().execute("SELECT id, name, tags FROM jobs WHERE workspace=? ORDER BY name", (name,)):

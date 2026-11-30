@@ -15,7 +15,7 @@ from .accounts import scope_allows
 from .inputs import clean_params, clean_ws
 from .runs import cancel, new_run
 from .settings import BASE
-from .store import db, run_row
+from .store import db, run_row, visible_workspaces
 from .web import Reply
 
 MAX_MESSAGE = 1_000_000
@@ -154,7 +154,7 @@ class Mcp:
     # ---------- Tools ----------
     def t_list_workspaces(self, a, who):
         out = []
-        for w in db().execute("SELECT * FROM workspaces ORDER BY name='default' DESC, name"):
+        for w in visible_workspaces():
             jobs = []
             for j in db().execute("SELECT id, name FROM jobs WHERE workspace=? ORDER BY name", (w["name"],)):
                 last = db().execute("SELECT status FROM runs WHERE job=? ORDER BY created DESC LIMIT 1", (j["id"],)).fetchone()
