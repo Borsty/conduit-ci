@@ -6,6 +6,8 @@
 #   * Nomad client host volumes (no Docker bind mounts needed):
 #       host_volume "docker-sock"  { path = "/var/run/docker.sock" }              # root on the host!
 #       host_volume "conduit-work" { path = "/srv/conduit-work" }                 # workspaces, see below
+#     or, on clients without them but with docker.volumes.enabled, -var mounts=bind (Docker bind mounts of
+#     /var/run/docker.sock and work_dir, the latter created by Docker on first use)
 #   * Image conduit-ci:<image_tag> (Dockerfile in the repo root) on the client or in image_registry.
 #   * Optional: step containers as Nomad jobs (-var steps_nomad=http://127.0.0.1:4646): Docker driver with
 #     volumes { enabled = true }, namespace "ci" and a token with acl/conduit-steps.policy.hcl stored as key
@@ -47,6 +49,16 @@ variable "work_dir" {
   description = "Path of the conduit-work host volume on the client (mounted at the same path)"
 }
 
+variable "mounts" {
+  type        = string
+  default     = "host_volume"   # "bind": Docker bind mounts instead (client needs docker.volumes.enabled)
+  description = "How the Docker socket and work_dir get into the agent: host_volume or bind"
+  validation {
+    condition     = contains(["host_volume", "bind"], var.mounts)
+    error_message = "mounts must be host_volume or bind."
+  }
+}
+
 variable "parallel" {
   type    = number
   default = 2
@@ -80,16 +92,14 @@ job "conduit-agent" {
   group "agent" {
     count = 1
 
-    volume "docker-sock" {
-      type      = "host"
-      source    = "docker-sock"
-      read_only = false
-    }
-
-    volume "work" {
-      type      = "host"
-      source    = "conduit-work"
-      read_only = false
+    dynamic "volume" {
+      for_each = var.mounts == "host_volume" ? { docker-sock = "docker-sock", work = "conduit-work" } : {}
+      labels   = [volume.key]
+      content {
+        type      = "host"
+        source    = volume.value
+        read_only = false
+      }
     }
 
     network {
@@ -112,19 +122,18 @@ job "conduit-agent" {
       driver       = "docker"
       kill_timeout = "30s"
 
-      volume_mount {
-        volume      = "docker-sock"
-        destination = "/var/run/docker.sock"
-      }
-
-      volume_mount {
-        volume      = "work"
-        destination = var.work_dir
+      dynamic "volume_mount" {
+        for_each = var.mounts == "host_volume" ? { docker-sock = "/var/run/docker.sock", work = var.work_dir } : {}
+        content {
+          volume      = volume_mount.key
+          destination = volume_mount.value
+        }
       }
 
       config {
         image        = "${var.image_registry}conduit-ci:${var.image_tag}"
         network_mode = "host"
+        volumes      = var.mounts == "bind" ? ["/var/run/docker.sock:/var/run/docker.sock", "${var.work_dir}:${var.work_dir}"] : []
         args         = concat(["agent", "--server", var.server, "--parallel", "${var.parallel}"], var.args)
       }
 
