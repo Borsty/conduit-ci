@@ -260,7 +260,7 @@ from the secrets named on the cluster. Which Nomad ACL policy the token needs: [
 | Function | |
 |---|---|
 | `kit.maven(ctx, goals="verify", args="")`, `kit.gradle(ctx, tasks="build")` | Build with caches; JUnit results in the Tests card (every case) and as widgets |
-| `kit.junit(ctx, pattern, label)` | JUnit XML into the Tests card (via `ctx.test_report`, never fails the step) plus a pass-rate widget; clicking the widget opens the list of all cases |
+| `kit.junit(ctx, pattern, label)` | JUnit XML into the Tests card (via `ctx.test_report`, never fails the step) plus a count widget (and a pass-rate bar when tests failed); clicking the widget opens the list of all cases |
 | `kit.snyk(ctx, mode, threshold="high", report_only=False, debug=False)` | Snyk `test` / `code` / `container` / `iac`, secret `SNYK_TOKEN`; fails at `threshold`. `report_only=True`: findings never fail the step; a scan that could not run (token, network, no project) marks it yellow (`allowed_failure`), the run goes on. `debug=True`: `snyk -d`, shows the output of the build tool Snyk runs (e.g. for `Child process failed`) |
 | `kit.ecr_login(ctx, registry, auth=None)` | `docker login` to ECR; `auth` from `kit.cloud_auth` (`"aws-keys"` or `"aws"` with `image=kit.AWS_CLI_IMAGE`). Returns `{"DOCKER_CONFIG": …}` for `docker_build`/`docker_push` |
 | `kit.fill_placeholders(ctx, src, secret, pattern=kit.placeholders.JENKINS)` | Fills `{{PROPERTY_X}}` in `src` from a properties secret into `.conduit-secrets/…` (missing keys fail the step); returns that path, e.g. for `kit.nomad_deploy` |
