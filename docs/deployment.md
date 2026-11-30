@@ -211,7 +211,7 @@ nomad var put -force nomad/jobs/conduit-agent token=<agent token> steps_token=<S
 | `CONDUIT_STEPS_NOMAD_NODE` | empty (`${node.unique.id}` in the job files) | Nomad node ID of the agent; step and service jobs are constrained to it, since the agent reaches their containers through its own Docker daemon. Without it, a cluster with several clients can place a step elsewhere and the step fails after 10 minutes |
 | `CONDUIT_STEPS_NOMAD_TOKEN` / `_TOKEN_FILE` | | token with `conduit-steps.policy.hcl` |
 | `CONDUIT_STEPS_CPU` / `CONDUIT_STEPS_MEMORY` | 1000 MHz / 4096 MB | reservation per container (Maven, Snyk, …); memory is a hard limit (a step's `memory=` overrides it) |
-| `CONDUIT_STEPS_SIZES` | `amazon/aws-cli=250/512,hashicorp/nomad=250/512,node:22-alpine=500/2048` | smaller defaults per image (MHz/MB): a repository (any tag) or `repository:tag`, also behind a registry prefix; setting it replaces the whole list. `node:22-alpine` is `kit.NODE_IMAGE`, the Apidog CLI |
+| `CONDUIT_STEPS_SIZES` | `amazon/aws-cli=250/512,hashicorp/nomad=250/512,node:22-alpine=1000/2048,maven=2000/4096,snyk/snyk:maven-3-jdk-21=2000/4096` | defaults per image (MHz/MB): a repository (any tag) or `repository:tag`, also behind a registry prefix; setting it replaces the whole list. `node:22-alpine` is `kit.NODE_IMAGE`, the Apidog CLI; `maven` and `snyk/snyk:maven-3-jdk-21` are `kit.MAVEN_IMAGE` and `kit.SNYK_MAVEN_IMAGE` |
 
 The environment of a service (it can hold secrets) is stored in a Nomad Variable of its job and rendered with
 `env = true`; it is not in the job spec and is deleted with the job. A container that dies fails the step (no

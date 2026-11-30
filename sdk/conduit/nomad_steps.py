@@ -26,9 +26,10 @@ CPU = int(os.environ.get("CONDUIT_STEPS_CPU", 1000))         # MHz, what Nomad r
 MEMORY = int(os.environ.get("CONDUIT_STEPS_MEMORY", 4096))   # MB, hard limit of the container
 # Smaller defaults per image, so light steps fit next to the builds (the rest: CPU / MEMORY). An entry is a
 # repository (any tag) or repository:tag, matched with any registry prefix (a mirror's ".../amazon/aws-cli:2.x" too).
-# CONDUIT_STEPS_SIZES replaces the table: "amazon/aws-cli=250/512,node:22-alpine=500/2048" (MHz/MB).
+# CONDUIT_STEPS_SIZES replaces the table: "amazon/aws-cli=250/512,maven=2000/4096" (MHz/MB).
 SIZES = {"amazon/aws-cli": (250, 512), "hashicorp/nomad": (250, 512),   # CLIs: a few API calls
-         "node:22-alpine": (500, 2048)}                                  # kit.NODE_IMAGE: the Apidog CLI
+         "node:22-alpine": (1000, 2048),                                 # kit.NODE_IMAGE: the Apidog CLI
+         "maven": (2000, 4096), "snyk/snyk:maven-3-jdk-21": (2000, 4096)}  # Maven builds, Snyk's mvn dependency:tree
 if os.environ.get("CONDUIT_STEPS_SIZES"):
     SIZES = {k.strip(): tuple(int(x) for x in v.split("/")) for k, v in
              (e.split("=") for e in os.environ["CONDUIT_STEPS_SIZES"].split(",") if e.strip())}
