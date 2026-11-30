@@ -364,4 +364,4 @@ td.nw { white-space: nowrap; }
 .sblock > .sfoot { margin: 0; }
 .logbtn { display: inline-flex; align-items: center; gap: 5px; background: none; border: 0; color: var(--dim); cursor: pointer; font-size: 12px; padding: 3px 4px; border-radius: 6px; }
 .logbtn:hover, .logbtn.on { color: var(--ink); background: #151922; }
-.sblock.open .sfoot { border-bottom: 1px solid var(--line); }
+.sblock .shead .logbtn { margin: -3px -6px -3px 0; padding: 4px 6px; }
