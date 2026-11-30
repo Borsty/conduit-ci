@@ -444,12 +444,12 @@ async function searchLogs() {
   box.innerHTML = `<div class="card" style="padding:4px 8px;margin-bottom:16px"><h2 style="padding:10px 8px 0">${hits.length}${hits.length === 100 ? '+' : ''} log line${hits.length === 1 ? '' : 's'} with “${esc(LOGQ)}”</h2>${hits.length ? `<table class="runs"><tbody>${hits.map(h => `<tr class="click" data-go="#/runs/${h.run}"><td>${st(h.status)}</td><td><b>${esc(h.pipeline)}</b> #${h.number}</td><td class="sub">${esc(h.step || '')}</td><td class="mono" style="white-space:pre-wrap;word-break:break-all">${mark(h.text)}</td><td class="sub">${ago(h.t)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nothing found.</div>'}</div>`;
 }
 
-const RUN = { id: null, after: 0, events: [], step: null, run: null };
+const RUN = { id: null, after: 0, events: [], step: null, run: null, open: {} };
 let es = null, drawQ = false;   // live stream of the run view (SSE); polling only as a fallback
 function stopStream() { if (es) { es.close(); es = null; } }
 function redraw() { if (drawQ) return; drawQ = true; requestAnimationFrame(() => { drawQ = false; if (RUN.run && location.hash === '#/runs/' + RUN.id) drawRun(RUN.run); }); }
 async function viewRun(id) {
-  if (RUN.id !== id) Object.assign(RUN, { id, after: 0, events: [], step: null, run: null, tests: [], trend: null, flaky: [], trendKey: '', times: null, timesFor: '', act: [], actKey: '' });
+  if (RUN.id !== id) Object.assign(RUN, { id, after: 0, events: [], step: null, run: null, tests: [], trend: null, flaky: [], trendKey: '', times: null, timesFor: '', act: [], actKey: '', open: {} });
   shell('#/runs', '<div class="empty">loading …</div>');
   stopStream();
   if (!window.EventSource) return pollRun();
@@ -486,8 +486,8 @@ function drawRun(run) {
   const theme = RUN.events.filter(e => e.kind === 'ui' && e.widget.type === 'theme').map(e => e.widget).reduce((a, w) => ({ ...a, ...Object.fromEntries(Object.entries(w).filter(([, v]) => v)) }), {});
   const main = document.getElementById('main');
   if (theme.accent && CSS.supports('color', theme.accent)) main.style.setProperty('--acc', theme.accent); else main.style.removeProperty('--acc');
-  const logEl = document.getElementById('log');
-  const stick = !logEl || logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 30;
+  const scroll = {};   // per step log: keep following the end, or keep the reader's position
+  for (const el of document.querySelectorAll('.slog[data-s]')) scroll[el.dataset.s] = el.scrollTop + el.clientHeight >= el.scrollHeight - 30 ? null : el.scrollTop;
   const now = Date.now() / 1000, runtime = run.started ? dur((run.finished || now) - run.started) : '–', eta = runEta(run, now);
   const nodeTime = s => {
     const [el, med] = stepEta(s, now);
@@ -497,20 +497,23 @@ function drawRun(run) {
   const nodeBar = s => { const [el, med] = stepEta(s, now); return el != null && med ? ` style="width:${Math.min(97, 100 * el / med).toFixed(1)}%"` : ''; };
   const graph = levels(run.steps).map(col => `<div class="col">${col.map(s => `<div class="node ${esc(s.status)} ${RUN.step === s.name ? 'sel' : ''}" data-step="${esc(s.name)}">
       <div class="n"><span title="${esc(s.name)}">${esc(s.title || s.name)}</span>${st(s.status || 'pending')}</div>${s.description ? `<div class="desc" title="${esc(s.description)}">${esc(s.description)}</div>` : ''}${s.when ? `<div class="cond" title="runs only ${esc(s.when)}">⎇ ${esc(s.when)}</div>` : ''}<div class="img" title="${esc(s.image)}${s.after?.length ? ' · after: ' + esc(s.after.join(', ')) : ''}">${esc(s.image || '')} · ${nodeTime(s)}</div><div class="bar"${nodeBar(s)}></div></div>`).join('')}</div>`).join('');
-  const logs = RUN.events.filter(e => (e.kind === 'log' || e.kind === 'step_end') && (!RUN.step || e.step === RUN.step));
-  let ln = 0, prev = null;
-  const byName = Object.fromEntries(run.steps.map(x => [x.name, x])), t0 = run.started || run.created;
+  const byStep = {};
+  for (const e of RUN.events) if (e.kind === 'log' || e.kind === 'step_end') (byStep[e.step] ??= []).push(e);
+  const t0 = run.started || run.created;
   const ts = e => e.t ? `<span class="ts" title="+${dur(Math.max(0, e.t - t0))} after start">${new Date(e.t * 1000).toLocaleTimeString([], { hour12: false })}</span>` : '<span class="ts"></span>';
-  const lines = logs.map(e => {
-    let sep = '';
-    if (!RUN.step && e.step !== prev) {   // section header whenever the output switches to another step (parallel steps interleave)
-      const x = byName[e.step] || {};
-      sep = `<div class="lsec" data-step="${esc(e.step)}"><b>${esc(x.title || e.step)}</b>${x.title ? ` <span class="sub">${esc(e.step)}</span>` : ''}${x.description ? ` <span class="sub">· ${esc(x.description)}</span>` : ''}</div>`;
-      prev = e.step;
-    }
-    if (e.kind === 'step_end') return sep + `<div class="l">${ts(e)}<span class="ln"></span><span class="ev">■ ${esc(ST[e.status] || e.status)}${e.duration ? ` in ${dur(e.duration)}` : ''}${e.reason ? ` (${esc(e.reason)})` : ''}</span></div>`;
+  const logHtml = L => { let ln = 0; return L.map(e => {
+    if (e.kind === 'step_end') return `<div class="l">${ts(e)}<span class="ln"></span><span class="ev">■ ${esc(ST[e.status] || e.status)}${e.duration ? ` in ${dur(e.duration)}` : ''}${e.reason ? ` (${esc(e.reason)})` : ''}</span></div>`;
     const cls = e.cmd ? 'cmd' : e.text.startsWith('✗') ? 'bad' : '';
-    return sep + `<div class="l">${ts(e)}<span class="ln">${++ln}</span><span class="${cls}">${esc(e.text)}</span></div>`;
+    return `<div class="l">${ts(e)}<span class="ln">${++ln}</span><span class="${cls}">${esc(e.text)}</span></div>`;
+  }).join(''); };
+  actFor(run);
+  const isOpen = x => RUN.open[x.name] ?? (['running', 'failed', 'waiting'].includes(x.status) || run.steps.length === 1);
+  const stepList = run.steps.map(x => {
+    const L = byStep[x.name] || [], n = L.filter(e => e.kind === 'log').length, open = isOpen(x);
+    const panels = open ? RUN.act.filter(([n]) => n === x.name).map(([, a]) => actPanel('', a, x.status === 'running')).join('') : '';
+    return `<div class="sblock ${esc(x.status || 'pending')}${open ? ' open' : ''}" id="sb-${esc(x.name)}">
+      <div class="shead" data-act="stoggle" data-s="${esc(x.name)}"><span class="car">${open ? '▾' : '▸'}</span>${st(x.status || 'pending')}<b title="${esc(x.name)}">${esc(x.title || x.name)}</b>${x.title ? `<span class="sub mono">${esc(x.name)}</span>` : ''}${x.description ? `<span class="sub desc">${esc(x.description)}</span>` : ''}<span class="sp" style="flex:1"></span><span class="sub">${n ? n + ' lines · ' : ''}${nodeTime(x)}</span></div>
+      ${open ? `${panels}<div class="log slog" data-s="${esc(x.name)}">${logHtml(L) || '<div class="l"><span></span><span></span><span class="ev">no output yet</span></div>'}</div>` : ''}</div>`;
   }).join('');
   const widgets = RUN.events.filter(e => e.kind === 'ui' && e.widget.type !== 'theme' && (!RUN.step || e.widget.step === RUN.step)).map(e => widget(e.widget)).join('');
   const m = run.meta;
@@ -524,13 +527,19 @@ function drawRun(run) {
     ${RUN.kids?.length ? `<div class="card" style="margin-bottom:16px"><h2>Triggered pipelines</h2><table class="runs"><tbody>${RUN.kids.map(k => `<tr class="click" data-go="#/runs/${k.id}"><td>${st(k.status)}</td><td><b>${esc(k.pipeline)}</b> #${k.number}</td><td class="mono">${esc(Object.entries(k.meta.params || {}).map(([a, b]) => a + '=' + b).join(' '))}</td><td>${k.finished && k.started ? dur(k.finished - k.started) : '–'}</td></tr>`).join('')}</tbody></table></div>` : ''}
     ${testCard()}
     <div class="card" style="margin-bottom:16px"><h2>Flow</h2><div class="graph">${graph || '<span class="sub">Steps appear once an agent picks up the run …</span>'}</div></div>
-    <div class="split"><div><div class="tabs"><button data-step="" class="${RUN.step ? '' : 'on'}">All steps</button>${run.steps.map(s => `<button data-step="${esc(s.name)}" class="${RUN.step === s.name ? 'on' : ''}" title="${esc(s.name + (s.description ? ' · ' + s.description : ''))}">${esc(s.title || s.name)}</button>`).join('')}<button class="tgl ${CONSOLE ? 'on' : ''}" data-act="console" title="Show or hide the raw log">▤ Console</button></div>
-      ${activityHtml(run)}${CONSOLE ? `<div class="log" id="log">${lines || '<div class="l"><span></span><span></span><span class="ev">no output yet</span></div>'}</div>` : RUN.act.length ? '' : '<div class="empty">Console hidden. Docker builds, Maven and Nomad deploys show up here as progress panels.</div>'}</div>
+    <div class="split"><div class="steplist">${stepList || '<div class="sub">Steps appear once an agent picks up the run …</div>'}</div>
       <div class="widgets${widgets || artCard(run) ? '' : ' none'}"><h2>Results</h2>${widgets || '<div class="sub">The pipeline can show badges, metrics, links, tables and text here with <code>ctx.ui.*</code>.</div>'}${artCard(run)}</div></div>`;
-  const nl = document.getElementById('log');
-  if (nl) nl.scrollTop = stick || !logEl ? nl.scrollHeight : logEl.scrollTop;
+  for (const el of document.querySelectorAll('.slog[data-s]')) { const v = scroll[el.dataset.s]; el.scrollTop = v == null ? el.scrollHeight : v; }
 }
-document.addEventListener('click', e => { const s = e.target.closest('[data-step]'); if (s && !s.closest('[data-act]') && RUN.id && location.hash.startsWith('#/runs/')) { RUN.step = s.dataset.step === RUN.step ? null : (s.dataset.step || null); if (RUN.run) drawRun(RUN.run); else refreshRun(true); } });
+document.addEventListener('click', e => {   // a node in the flow graph opens its step block and scrolls to it
+  const s = e.target.closest('.node[data-step]'); if (!s || !RUN.run || !location.hash.startsWith('#/runs/')) return;
+  RUN.open[s.dataset.step] = true; drawRun(RUN.run); document.getElementById('sb-' + s.dataset.step)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+document.addEventListener('click', e => {
+  const h = e.target.closest('[data-act="stoggle"]'); if (!h || !RUN.run) return; e.stopPropagation();
+  const x = RUN.run.steps.find(y => y.name === h.dataset.s); if (!x) return;
+  const was = h.closest('.sblock').classList.contains('open'); RUN.open[x.name] = !was; drawRun(RUN.run);
+}, true);
 
 async function loadTrend(run) {   // once per run view, and again when the run's test count changes
   const key = run.pipeline + ':' + (RUN.tests || []).length + ':' + run.status;
@@ -1016,22 +1025,12 @@ function nomadFrac(a, want, ok, running) {   // milestones: start .05, evaluatin
   const M = { starting: [0, .2], evaluating: [.2, .4], deploying: want ? [.4 + .6 * ok / want, .4 + .6 * Math.min(want, ok + 1) / want] : [.4, 1] }[a.phase] || [0, 0];
   return running && !a.status ? creep(M[0], M[1], a.since, a.phase === 'deploying' ? 40 : 15) : M[0];
 }
-function activityHtml(run) {
-  const key = RUN.events.length + ':' + RUN.step;
-  if (RUN.actKey !== key) {
-    RUN.actKey = key;
-    const by = {};
-    for (const e of RUN.events) if (e.kind === 'log' && (!RUN.step || e.step === RUN.step)) (by[e.step] ??= []).push(e);
-    RUN.act = Object.entries(by).flatMap(([s, L]) => parseActivity(L).map(a => [s, a]));
-  }
-  const status = Object.fromEntries((run.steps || []).map(s => [s.name, s.status]));
-  const byName = Object.fromEntries((run.steps || []).map(s => [s.name, s]));
-  let prev = null;   // all steps: a header per step (title + name), the panels below it; one step: panels only
-  return RUN.act.map(([s, a]) => {
-    const x = byName[s] || {}, head = !RUN.step && s !== prev ? `<div class="actsec" data-step="${esc(s)}"><b>${esc(x.title || s)}</b>${x.title ? ` <span class="sub mono">${esc(s)}</span>` : ''}</div>` : '';
-    prev = s;
-    return head + actPanel('', a, status[s] === 'running');
-  }).join('');
+function actFor(run) {   // progress panels parsed from each step's log, cached until new events arrive
+  if (RUN.actKey === RUN.events.length) return;
+  RUN.actKey = RUN.events.length;
+  const by = {};
+  for (const e of RUN.events) if (e.kind === 'log') (by[e.step] ??= []).push(e);
+  RUN.act = Object.entries(by).flatMap(([s, L]) => parseActivity(L).map(a => [s, a]));
 }
 async function loadTimes(run) {   // once per run view
   if (RUN.timesFor === run.pipeline) return;
@@ -1054,8 +1053,6 @@ function runEta(run, now) {   // steps of one level run in parallel: sum over le
   return rest;
 }
 setInterval(() => { if (RUN.run && ['running', 'starting'].includes(RUN.run.status)) redraw(); }, 1000);   // live timers and ETA
-let CONSOLE = localStorage.getItem('conduit.console') !== '0';
-document.addEventListener('click', e => { const b = e.target.closest('[data-act="console"]'); if (!b) return; e.stopPropagation(); CONSOLE = !CONSOLE; localStorage.setItem('conduit.console', CONSOLE ? '1' : '0'); if (RUN.run) drawRun(RUN.run); }, true);
 
 // Searchable dropdown for every <input list=…>: the native datalist shows nothing on most mobile browsers.
 // The datalist stays the source of options (filled later is fine); the list opens below the input, filtered as you type.

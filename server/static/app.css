@@ -296,7 +296,6 @@ table.acts td { padding: 1px 6px 1px 0; vertical-align: top; }
 table.acts td.mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 0; width: 100%; }
 table.acts tr.cached { opacity: .6; } table.acts tr.err td { color: var(--err); }
 .node .eta { font-size: 11px; color: var(--dim); }
-.tabs .tgl { margin-left: auto; }
 .pbar i { position: relative; }
 .pbar i.live { transition: width 1s linear; background-image: linear-gradient(90deg, transparent, rgba(255,255,255,.25), transparent); background-size: 200% 100%; animation: pbar 1.6s linear infinite; }
 @keyframes pbar { from { background-position: 100% 0 } to { background-position: -100% 0 } }
@@ -334,3 +333,13 @@ td.nw { white-space: nowrap; }
 .stv .bh { white-space: nowrap; padding: 4px 10px 4px 0; } .stv .bh a { color: inherit; text-decoration: none; font-weight: 600; display: flex; gap: 6px; align-items: center; } .stv .bh .sub { display: block; font-size: 11px; }
 .stc { text-align: center; padding: 8px 6px; border-radius: 3px; background: color-mix(in srgb, var(--c) 28%, transparent); border-left: 3px solid var(--c); }
 .stc a { color: inherit; text-decoration: none; display: block; } .stc.none { background: none; border: 0; }
+.steplist { display: flex; flex-direction: column; gap: 8px; }
+.sblock { border: 1px solid var(--line); border-radius: var(--r); background: var(--card, #12151b); overflow: hidden; }
+.sblock.failed { border-color: color-mix(in srgb, var(--err) 50%, var(--line)); }
+.shead { display: flex; align-items: center; gap: 10px; padding: 9px 14px; cursor: pointer; user-select: none; min-width: 0; }
+.shead:hover { background: #151922; }
+.shead .car { color: var(--dim); width: 10px; }
+.shead .desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.sblock.open .shead { border-bottom: 1px solid var(--line); }
+.sblock > :not(.shead):not(.log) { margin: 10px 14px; }
+.sblock .log { border: 0; border-radius: 0; max-height: 50vh; }

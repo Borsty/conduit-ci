@@ -260,8 +260,8 @@ requests and assertions passed/failed, current folder and request, failed checks
 summary table at the end; keep the default `cli` reporter) and each `terraform plan`/`apply`/`destroy` (resources
 to create/update/destroy/replace, the plan counts, then per resource running/done with its time, `Apply complete!`
 and the first error; `kit.terraform` runs with `-no-color`). Nothing to configure: `ctx.sh`, `docker_build`,
-`kit.maven` and `kit.nomad_deploy` all produce output it recognises. **▤ Console** hides or shows the raw log (kept
-per browser).
+`kit.maven` and `kit.nomad_deploy` all produce output it recognises. Each step is a block in the run view: click it to show its progress panels and
+its own log below it (running and failed steps open by themselves; a node in the flow graph opens its block).
 
 Running steps show their elapsed time against the median of the pipeline's last 10 successful runs
 (`GET /api/pipelines/<name>/steptimes?limit=10`), with a warning once a step takes 20 % longer than usual; the run
