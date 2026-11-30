@@ -23,6 +23,8 @@ def nomad_deploy(ctx, jobfile: str, vars: dict | None = None, addr_secret: str =
         env["NOMAD_TOKEN"] = ctx.secret(token_secret)
     if namespace:
         env["NOMAD_NAMESPACE"] = namespace
+    if env["NOMAD_ADDR"].startswith("https") and (ca := _ca_bundle(ctx)):
+        env["SSL_CERT_FILE"] = ca   # hashicorp/nomad has no CA certificates: even a public (e.g. ACM) cert fails
     var_args = " ".join(f"-var {shlex.quote(f'{k}={v}')}" for k, v in (vars or {}).items())
     job_id = job or _nomad_job_id(os.path.join(ctx.workspace, jobfile))
     job = shlex.quote(jobfile)
@@ -40,6 +42,17 @@ def nomad_deploy(ctx, jobfile: str, vars: dict | None = None, addr_secret: str =
     ctx.ui.badge("Nomad", os.path.basename(jobfile) + " deployed", tone="ok")
     if env["NOMAD_ADDR"].startswith("http"):
         ctx.ui.link("Nomad UI", env["NOMAD_ADDR"].rstrip("/") + "/ui/jobs")
+
+
+def _ca_bundle(ctx) -> str | None:
+    """The agent's CA bundle copied into the workspace (the step container sees it there); None if it has none."""
+    import ssl
+    for path in (os.environ.get("SSL_CERT_FILE"), ssl.get_default_verify_paths().openssl_cafile,
+                 "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt"):
+        if path and os.path.isfile(path):
+            with open(path, encoding="utf-8") as f:
+                return ctx.write_secret_file("ca-certificates.crt", f.read())
+    return None
 
 
 def _nomad_job_id(path: str) -> str | None:
