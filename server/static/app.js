@@ -350,14 +350,16 @@ async function buildForm(id, ref) {
     if (p.type === 'bool') return `<input type="hidden" name="${n}" value="false"><label class="check"><input type="checkbox" name="${n}" value="true"${p.value === 'true' ? ' checked' : ''}> ${esc(p.label || p.name)} <span class="sub mono">${esc(p.name)}</span></label>${p.help ? `<p class="sub">${esc(p.help)}</p>` : ''}`;
     const inp = p.type === 'choice' ? `<select name="${n}"${req}>${p.choices.map(c => `<option${c === p.value ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>`
       : p.type === 'textarea' ? `<textarea name="${n}" rows="4"${req}>${v}</textarea>`
-      : `<input name="${n}"${p.type === 'number' ? ` type="number" step="any"${p.min != null ? ` min="${p.min}"` : ''}${p.max != null ? ` max="${p.max}"` : ''}` : ''} value="${v}"${req}>`;
+      : `<input name="${n}"${/secret$/i.test(p.name) ? ' list="dl-psec" placeholder="pick a secret …"' : ''}${p.type === 'number' ? ` type="number" step="any"${p.min != null ? ` min="${p.min}"` : ''}${p.max != null ? ` max="${p.max}"` : ''}` : ''} value="${v}"${req}>`;
     return `<label>${esc(p.label || p.name)}${p.required ? ' *' : ''} <span class="sub mono">${esc(p.name)}</span></label>${inp}${p.help ? `<p class="sub">${esc(p.help)}</p>` : ''}`;
   };
   drawer(`<h1>Build ${esc(j?.name || '')} #${next}</h1><div class="scanbar"><span class="sub">Values reach the pipeline as <code>ctx.params</code>.<br>Parameters missing or outdated?</span><button class="btn sm scan" type="button" data-act="scan" data-id="${id}">↻ Scan pipeline file</button></div>
-    ${j?.branches ? `<label>Branch <span class="sub">(defaults below follow it)</span></label><input name="ref" id="bref" list="dl-br" value="${esc(ref)}" required><datalist id="dl-br">${(j.known_branches || []).map(b => `<option value="${esc(b)}">`).join('')}</datalist>` : ''}${params.map(field).join('')}`, async d => {
+    ${j?.branches ? `<label>Branch <span class="sub">(defaults below follow it)</span></label><input name="ref" id="bref" list="dl-br" value="${esc(ref)}" required><datalist id="dl-br">${(j.known_branches || []).map(b => `<option value="${esc(b)}">`).join('')}</datalist>` : ''}${params.map(field).join('')}<datalist id="dl-psec"></datalist>`, async d => {
     const body = Object.fromEntries(Object.entries(d).filter(([k]) => k.startsWith('v_')).map(([k, v]) => [k.slice(2), v]));
     const r = await api(`/jobs/${id}/trigger`, { method: 'POST', body: { params: body, ...(d.ref ? { ref: d.ref } : {}) } }); location.hash = `#/runs/${r.id}`;
   }).querySelector('[type=submit]').textContent = 'Build';
+  // parameters named …secret get the stored secret names (login secrets first; values never reach the UI)
+  if (params.some(p => /secret$/i.test(p.name))) api('/secrets').then(l => { const d = document.getElementById('dl-psec'); if (d) d.innerHTML = [...new Set(l.sort((a, b) => (b.type === 'login') - (a.type === 'login')).map(x => x.name.split('/').pop()))].map(n => `<option value="${esc(n)}">`).join(''); }).catch(() => {});
   if (j?.branches) api(`/jobs/${id}/branches`).then(r => { const d = document.getElementById('dl-br'); if (d) d.innerHTML = r.branches.map(b => `<option value="${esc(b)}">`).join(''); }).catch(() => {});
   document.getElementById('bref')?.addEventListener('change', e => { if (e.target.value && e.target.value !== ref) { e.target.closest('.scrim').remove(); buildForm(id, e.target.value).catch(err => toast(err.message)); } });
 }
