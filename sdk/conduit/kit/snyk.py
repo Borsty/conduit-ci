@@ -20,6 +20,8 @@ def snyk(ctx, mode: str = "test", target: str = "", threshold: str = "high", ima
     """Snyk scan with the results shown as widgets. Token from the secret ``SNYK_TOKEN`` (Snyk → Account → Auth Token or a service account).
 
     ``mode``: ``test`` (dependencies, image matching the build: SNYK_MAVEN_IMAGE/…), ``code`` (SAST),
+    ``image``: default the step's image if it is a Snyk image (``snyk/snyk:maven-…`` etc.), else ``snyk/snyk:alpine``,
+    which has no build tool: ``snyk test`` on a Maven project there fails with ``spawn mvn ENOENT`` / exit code -2.
     ``container`` (``target`` = image, e.g. from ``ctx.docker_build``), ``iac`` (Terraform, Kubernetes, CloudFormation; Nomad HCL is not supported).
     ``threshold``: the step fails from this severity up (critical/high/medium/low), ``check=False`` only reports.
     ``monitor=True``: also runs ``snyk monitor`` (snapshot in the Snyk UI, test/container only).
@@ -42,7 +44,9 @@ def snyk(ctx, mode: str = "test", target: str = "", threshold: str = "high", ima
     if use_fake(ctx, fake, token_secret):
         _fake_snyk_report(ctx, mode, os.path.join(ctx.workspace, report))
         return _snyk_eval(ctx, mode, report, sarif, threshold, check, " (FAKE)")
-    image = image or SNYK_IMAGE
+    # The step's own image if it is a Snyk one (e.g. @p.step(image=SNYK_MAVEN_IMAGE): mvn for snyk test), else alpine
+    step_image = ctx.step_obj.image or ""
+    image = image or (step_image if "snyk" in step_image else SNYK_IMAGE)
     if report_only:
         check = False
         try:
