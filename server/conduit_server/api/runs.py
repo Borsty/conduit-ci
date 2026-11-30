@@ -139,7 +139,8 @@ def list_artifacts(req, rid):
 def download_artifact(req, rid, aid):
     a = artifacts.find(rid, int(aid))
     path, temp = artifacts.local_path(a)
-    return File(path, a["name"], temp=temp)
+    view = req.q.get("view") == "1" and a["name"].lower().endswith((".html", ".htm"))
+    return File(path, a["name"], temp=temp, view=view)
 
 
 @route("GET", RUN + "/tests")

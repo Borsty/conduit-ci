@@ -58,6 +58,7 @@ class File:
     name: str
     ctype: str = "application/octet-stream"
     temp: bool = False   # delete after sending (downloaded from S3)
+    view: bool = False   # an HTML report shown in the browser instead of downloaded, sandboxed (VIEW_HEADERS)
 
 
 @dataclass
@@ -196,6 +197,21 @@ SECURITY_HEADERS = (
 )
 
 
+# An HTML artifact (test report, coverage) shown in the browser. It comes from a pipeline, so it is sandboxed: an
+# opaque origin (no allow-same-origin), so its scripts cannot read the UI or call the API with the viewer's session
+# (the cookie is SameSite=Strict and HttpOnly as well), no forms, no fetch. Inline and https: scripts, styles and
+# fonts stay allowed, since report generators bundle or link them.
+VIEW_HEADERS = (
+    ("Content-Security-Policy", "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; default-src 'none'; "
+                                "script-src 'unsafe-inline' 'unsafe-eval' https: data: blob:; style-src 'unsafe-inline' https: data:; "
+                                "img-src https: data: blob:; font-src https: data:; connect-src 'none'; form-action 'none'; "
+                                "frame-ancestors 'none'; base-uri 'none'"),
+    ("X-Content-Type-Options", "nosniff"),
+    ("Referrer-Policy", "no-referrer"),
+    ("Cross-Origin-Opener-Policy", "same-origin"),
+)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "conduit"
     sys_version = ""
@@ -286,8 +302,10 @@ class Handler(BaseHTTPRequestHandler):
         size = os.path.getsize(f.path)
         safe = re.sub(r'[^A-Za-z0-9._-]', "_", f.name.rsplit("/", 1)[-1])[:100] or "file"
         self.send_response(200)
-        for k, v in (("Content-Type", f.ctype), ("Content-Length", str(size)), ("Cache-Control", "no-store"),
-                     ("Content-Disposition", f'attachment; filename="{safe}"'), *SECURITY_HEADERS):
+        head = (("Content-Type", "text/html; charset=utf-8"), ("Content-Disposition", f'inline; filename="{safe}"'),
+                *VIEW_HEADERS) if f.view else (("Content-Type", f.ctype), ("Content-Disposition", f'attachment; filename="{safe}"'),
+                                               *SECURITY_HEADERS)
+        for k, v in (("Content-Length", str(size)), ("Cache-Control", "no-store"), *head):
             self.send_header(k, v)
         self.end_headers()
         if self.command == "HEAD":

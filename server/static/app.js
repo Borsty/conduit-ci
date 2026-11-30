@@ -670,7 +670,7 @@ function fsize(n) { return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixe
 function artCard(run) {
   const a = (RUN.arts || []).filter(x => !RUN.step || x.step === RUN.step);
   if (!a.length) return '';
-  return `<h2 style="margin-top:16px">Artifacts</h2><table class="arts"><tbody>${a.map(x => `<tr><td class="mono"><a href="api/runs/${run.id}/artifacts/${x.id}" download>${esc(x.name)}</a>${x.copied ? ` <span class="sub" title="taken over from run ${esc(x.copied)}">↺</span>` : ''}</td><td class="sub">${esc(x.step)}</td><td class="sub mono">${fsize(x.size || 0)}</td></tr>`).join('')}</tbody></table>`;
+  return `<h2 style="margin-top:16px">Artifacts</h2><table class="arts"><tbody>${a.map(x => `<tr><td class="mono">${/\.html?$/i.test(x.name) ? `<a href="api/runs/${run.id}/artifacts/${x.id}?view=1" target="_blank" rel="noopener" title="open in a new tab">${esc(x.name)} ↗</a> <a class="sub" href="api/runs/${run.id}/artifacts/${x.id}" download title="download">⤓</a>` : `<a href="api/runs/${run.id}/artifacts/${x.id}" download>${esc(x.name)}</a>`}${x.copied ? ` <span class="sub" title="taken over from run ${esc(x.copied)}">↺</span>` : ''}</td><td class="sub">${esc(x.step)}</td><td class="sub mono">${fsize(x.size || 0)}</td></tr>`).join('')}</tbody></table>`;
 }
 function md(t) { // deliberately small: escape, then **bold**, `code`, lines
   return esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>').split(/\n{2,}/).map(p => `<p>${p.replace(/\n/g, '<br>')}</p>`).join('');
