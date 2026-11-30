@@ -521,7 +521,7 @@ function drawRun(run) {
   }).join('');
   const widgets = RUN.events.filter(e => e.kind === 'ui' && e.widget.type !== 'theme' && (!RUN.step || e.widget.step === RUN.step)).map(e => widget(e.widget)).join('');
   const m = run.meta;
-  main.innerHTML = `<div class="runhead"><div class="row"><a href="#/runs" class="sub">← Runs</a></div>
+  main.innerHTML = `<div class="runhead"><div class="row"><a href="${esc(BACK[0])}" class="sub">← ${BACK[1]}</a></div>
     <div class="row" style="margin-top:8px"><h1>${esc(theme.title || run.pipeline)} <span class="sub">#${run.number}</span></h1>${st(run.status)}<span class="sp" style="flex:1"></span>
     ${run.status === 'queued' ? `<button class="btn sm danger" data-act="cancel" data-id="${run.id}">Cancel</button>` : ['starting', 'running'].includes(run.status) ? (run.cancel_req ? '<span class="sub">aborting…</span>' : `<button class="btn sm danger" data-act="cancel" data-id="${run.id}">■ Abort</button>`) : ''}
     ${run.job && ['failed', 'cancelled'].includes(run.status) && (run.steps || []).some(s => s.status === 'success') ? `<button class="btn sm" data-act="rerun" data-id="${run.id}" title="New run of the same commit that skips the steps that passed">↻ From failed step</button>` : ''}
@@ -816,7 +816,15 @@ async function boot() {
   await loadWs();
   route(); activity();
 }
-window.addEventListener('hashchange', route);
+// where "←" in a run goes: the last list page the user came from (not another run)
+let BACK = ['#/runs', 'Runs'];
+const BACK_NAMES = { '': 'Pipelines', jk: 'Pipelines', runs: 'Runs', home: 'Home', deploy: 'Deployments' };
+window.addEventListener('hashchange', e => {
+  const old = new URL(e.oldURL).hash || '#/';
+  const top = old.replace(/^#\/?/, '').split(/[/?]/)[0];
+  if (!/^#\/runs\/./.test(old) && top in BACK_NAMES) BACK = [old, BACK_NAMES[top]];
+  route();
+});
 boot();
 
 // ---------- Progress panels from the log (docker build, Maven, Nomad, Apidog CLI, Terraform) and ETA from recent step times ----------
