@@ -22,8 +22,8 @@ from pathlib import Path
 
 ADDR = os.environ.get("CONDUIT_STEPS_NOMAD", "").rstrip("/")
 NAMESPACE = os.environ.get("CONDUIT_STEPS_NOMAD_NAMESPACE", "default")
-CPU = int(os.environ.get("CONDUIT_STEPS_CPU", 500))          # MHz, what Nomad reserves (not a hard limit)
-MEMORY = int(os.environ.get("CONDUIT_STEPS_MEMORY", 2048))   # MB, hard limit of the container
+CPU = int(os.environ.get("CONDUIT_STEPS_CPU", 1000))         # MHz, what Nomad reserves (not a hard limit)
+MEMORY = int(os.environ.get("CONDUIT_STEPS_MEMORY", 4096))   # MB, hard limit of the container
 START_TIMEOUT = 600                                            # pulling a big image can take a while
 NODE = os.environ.get("CONDUIT_STEPS_NOMAD_NODE", "")            # Nomad node ID of the agent: step jobs run there
 HOST = os.environ.get("CONDUIT_AGENT_NAME") or os.uname().nodename   # sweep() only removes this agent's jobs
