@@ -1,6 +1,6 @@
 """Demo: build an image and deploy it to a single-node Nomad ("Deployments" page, cluster "demo").
 
-Secrets: NOMAD_ADDR_DEMO (http://172.17.0.1:4646) and NOMAD_TOKEN (ACL token with write access).
+The cluster names the secrets NOMAD_ADDR_DEMO (http://172.17.0.1:4646) and NOMAD_TOKEN (ACL token with write access).
 Each run builds a new tag; Nomad rolls out the two allocations one after the other.
 """
 import time

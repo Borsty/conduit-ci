@@ -5,7 +5,7 @@ then deploy to "prod" (job demo-service). Both on the demo Nomad (cluster "demo"
 Snyk and Apidog run for real once the secrets SNYK_TOKEN and APIDOG_ACCESS_TOKEN exist
 (then set APIDOG_SCENARIO/ENV below to real IDs); without them in FAKE mode (fake="auto"):
 Snyk with a sample report, Apidog as real HTTP checks from apidog/cases.json.
-Secrets NOMAD_ADDR_DEMO (http://172.17.0.1:4646) and NOMAD_TOKEN.
+Cluster "demo" names the secrets NOMAD_ADDR_DEMO (http://172.17.0.1:4646) and NOMAD_TOKEN.
 """
 import time
 

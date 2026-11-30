@@ -49,7 +49,7 @@ const REF = [
     { s: 'kit.maven(ctx, goals="verify", args="", reports=True, image=None)', d: 'Runs Maven with progress panel; Surefire reports become test widgets.', x: 'kit.maven(ctx, "verify")', img: 'kit.MAVEN_IMAGE' },
     { s: 'kit.gradle(ctx, tasks="build", args="", reports=True, image=None)', d: 'Same for Gradle.', x: 'kit.gradle(ctx, "build")', img: 'kit.GRADLE_IMAGE' },
     { s: 'kit.junit(ctx, pattern, label="Tests")', d: 'JUnit widgets from a glob (older form of ctx.test_report).', x: 'kit.junit(ctx, "**/TEST-*.xml")' },
-    { s: 'kit.nomad_deploy(ctx, jobfile, vars=None, addr_secret="NOMAD_ADDR", token_secret="NOMAD_TOKEN", image=NOMAD_IMAGE, plan_only=False, cluster="default", job=None, namespace=None)',
+    { s: 'kit.nomad_deploy(ctx, jobfile, vars=None, cluster="default", image=None, plan_only=False, job=None, namespace=None)',
       d: 'Plan + run on Nomad with a progress panel; reports the deploy.', p: [['vars', '-var values; vars["image"] is shown as the image'], ['plan_only', 'Plan, do not run'], ['cluster', 'Name on the Deployments page']],
       x: 'kit.nomad_deploy(ctx, "deploy/app.nomad.hcl", vars={"image": ctx.vars["img"]})', img: 'kit.NOMAD_IMAGE', a: 'deployment.md' },
     { s: 'kit.snyk(ctx, mode="test", target="", threshold="high", image=None, token_secret="SNYK_TOKEN", org=None, args="", monitor=False, check=True, fake=False)',

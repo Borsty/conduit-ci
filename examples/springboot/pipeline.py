@@ -6,7 +6,8 @@ reaches it at ``http://app:8080``. After the run all containers and the network 
 
 In parallel, Snyk checks the Maven dependencies, the code and the built image.
 
-Needs secrets: SNYK_TOKEN, APIDOG_ACCESS_TOKEN, NOMAD_ADDR, NOMAD_TOKEN (locally e.g. as CONDUIT_SECRET_NOMAD_ADDR).
+Needs secrets SNYK_TOKEN and APIDOG_ACCESS_TOKEN, and a Nomad cluster "prod" on the Deployments page (its address and
+token secrets, e.g. NOMAD_ADDR and NOMAD_TOKEN). Deploying needs a run started by the server.
 The scenario/environment IDs below are placeholders.
 """
 from conduit import Pipeline

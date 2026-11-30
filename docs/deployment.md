@@ -91,50 +91,12 @@ Add `--nomad` to the agent arguments if it should report the live status of your
 
 ## Nomad
 
-[`deploy/nomad/conduit.nomad.hcl`](../deploy/nomad/conduit.nomad.hcl) runs server and agent as one group:
-
-- `server` task: config rendered from a `template` into `local/conduit.yaml` (`CONDUIT_CONFIG`), OIDC client secret from
-  the Nomad Variable `nomad/jobs/conduit` into `secrets/`. Service `conduit` with an HTTP check and Traefik tags.
-- `agent` task: `poststart` sidecar, host network, reaches the server on `127.0.0.1:8000`, reads the bootstrap token
-  from the shared keys directory.
-- `count = 1`: SQLite and the in-memory OIDC state are single-instance.
-
-Prerequisites on the Nomad client:
-
-```hcl
-plugin "docker" {
-  config {
-    volumes { enabled = true }      # bind mounts for data, keys, docker.sock, work dir
-  }
-}
-```
-
-```sh
-sudo mkdir -p /srv/conduit/data /srv/conduit/keys /var/lib/conduit-work
-docker build -t registry.example.com/conduit-ci:1.0 . && docker push registry.example.com/conduit-ci:1.0
-
-nomad var put nomad/jobs/conduit oidc_client_secret=…     # optional, only with SSO
-nomad job run \
-  -var image_registry=registry.example.com/ -var image_tag=1.0 \
-  -var public_url=https://ci.example.com \
-  -var oidc_issuer=https://sso.example.com/realms/main \
-  deploy/nomad/conduit.nomad.hcl
-
-alloc=$(nomad job allocs -t '{{range .}}{{if eq .ClientStatus "running"}}{{.ID}}{{end}}{{end}}' conduit)
-nomad alloc exec -i -task server "$alloc" python server.py adduser admin
-```
-
-Pin the job to the host that holds `/srv/conduit` (a `constraint` on `${node.unique.name}`) if you have more than one
-client, or replace the bind mounts with a CSI volume for the data. More agents: copy the `agent` task into a separate
-group or job with `count = N`, give each a token (`server.py token …`) via a Nomad Variable instead of the shared file.
-
-### Server only
-
-[`deploy/nomad/conduit-server.nomad.hcl`](../deploy/nomad/conduit-server.nomad.hcl) runs just the server, for setups
-where the agents live elsewhere (a build VM, the `conduit-agent` Nomad job). It needs a Nomad host volume `conduit`
-holding `data/` and `keys/master.key` (owned by 99:100), registers service `conduit` with a router for `-var host=…`,
-and sets `CONDUIT_TRUSTED_PROXIES` (variable `trusted_proxies`, default 2: an edge proxy in front of the Traefik that reads the
-Nomad catalog).
+[`deploy/nomad/conduit-server.nomad.hcl`](../deploy/nomad/conduit-server.nomad.hcl) runs the server, optionally with
+a build agent as a sidecar (below); agents can also live elsewhere (a build VM, the
+[`conduit-agent`](#agent-as-its-own-job) Nomad job). It needs a Nomad host volume `conduit` holding `data/` and
+`keys/master.key` (owned by 99:100), registers service `conduit` with a router for `-var host=…`, and sets
+`CONDUIT_TRUSTED_PROXIES` (variable `trusted_proxies`, default 2: an edge proxy in front of the Traefik that reads the
+Nomad catalog). `count = 1`: SQLite and the in-memory OIDC state are single-instance.
 
 Instance settings without editing the job file: every `CONDUIT_*` key of the Nomad Variable `nomad/jobs/conduit` becomes
 an environment variable of the server, e.g.
@@ -143,6 +105,9 @@ server. Keys that are not `CONDUIT_*` (like `steps_token`) never reach it.
 
 ```sh
 nomad job run -var host=ci.example.com -var image_tag=1.0 deploy/nomad/conduit-server.nomad.hcl
+
+alloc=$(nomad job allocs -t '{{range .}}{{if eq .ClientStatus "running"}}{{.ID}}{{end}}{{end}}' conduit)
+nomad alloc exec -i -task server "$alloc" python server.py adduser admin    # password on stdin
 ```
 
 The rollout uses a canary: the new version starts next to the old one and gets no Traefik traffic (`canary_tags`)

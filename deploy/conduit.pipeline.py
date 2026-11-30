@@ -162,7 +162,7 @@ def publish(ctx):
     ctx.ui.badge("Published", f"{repo}:{version}", tone="ok")
 
 
-# Titles in the flow graph. Set as attributes, not @p.step(title=...), so agents with an older SDK still run this file.
+# Titles in the run view. Set as attributes, not @p.step(title=...), so agents with an older SDK still run this file.
 for _n, _t in {"build": "Server image", "deploy": "Deploy server", "verify": "Verify live", "agent": "Agent update",
            "publish": "Publish image"}.items():
     p.steps[_n].title = _t

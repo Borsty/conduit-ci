@@ -9,7 +9,7 @@ from ..pipeline import StepFailed
 
 
 def junit(ctx, pattern: str, label: str = "Tests") -> dict:
-    """Reads JUnit XML (Surefire, Gradle, Apidog) from the workspace: the cases go to the run's Tests card (via
+    """Reads JUnit XML (Surefire, Gradle, Apidog) from the workspace: the cases go to the run's Results lane (via
     ``ctx.test_report``, without failing the step) and the counts show as a widget,
     plus a pass-rate bar if tests failed."""
     tot = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0, "time": 0.0}

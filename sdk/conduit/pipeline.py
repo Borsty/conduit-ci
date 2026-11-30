@@ -33,7 +33,7 @@ class Step:
     image: str | None = None       # None → the pipeline's image; "host" → without Docker
     allow_failure: bool = False
     when: Callable | None = None   # when(ctx) -> bool; False → step is skipped
-    title: str = ""                # shown instead of the name in the flow graph
+    title: str = ""                # shown instead of the name in the run view
     description: str = ""          # one line under it; default: first docstring line
     cond: str = ""                 # readable form of a parameter condition (shown in the UI)
     memory: int | None = None      # MB, hard limit of the step's container; None → the agent's default
