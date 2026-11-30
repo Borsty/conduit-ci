@@ -40,9 +40,13 @@ def _summary(js: dict) -> dict:
 
 def cluster_status(addr: str, token: str, tracked: list[dict]) -> dict:
     jobs = []
-    for j in (_get(addr, token, "/v1/jobs", "*") or [])[:MAX_JOBS]:
+    # Instances of parameterized/periodic jobs (e.g. every on-demand agent) are folded into their parent: Nomad keeps
+    # each one, dead, until its garbage collection, and they would crowd out the real jobs
+    for j in [j for j in _get(addr, token, "/v1/jobs", "*") or [] if not j.get("ParentID")][:MAX_JOBS]:
+        kids = ((j.get("JobSummary") or {}).get("Children") or {})
         jobs.append({"id": j.get("ID"), "namespace": j.get("Namespace") or "default", "type": j.get("Type"),
-                     "status": j.get("Status"), "allocs": _summary(j.get("JobSummary")), "stop": bool(j.get("Stop"))})
+                     "status": j.get("Status"), "allocs": _summary(j.get("JobSummary")), "stop": bool(j.get("Stop")),
+                     **({"children": {k.lower(): int(v or 0) for k, v in kids.items()}} if any(kids.values()) else {})})
     by_key = {(j["namespace"], j["id"]): j for j in jobs}
     for t in tracked:
         key = (t.get("namespace") or "default", t["job"])

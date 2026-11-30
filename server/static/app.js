@@ -784,10 +784,29 @@ function verifyTag(d) {
   const v = VT[d.verify];
   return v ? `<div><span class="st ${v[0]}" title="${esc(d.verify_note || '')}">${v[1]}</span></div>` : '';
 }
+// Instances of parameterized/periodic jobs ("<parent>/dispatch-…", "<parent>/periodic-…"): one line on the parent.
+// Current agents leave them out and send the parent's counts; this folds what older agents still report.
+const CHILD = /^(.+)\/(dispatch|periodic)-[^/]+$/;
+function foldChildren(jobs) {
+  const by = Object.fromEntries(jobs.map(j => [`${j.namespace}/${j.id}`, j])), out = [];
+  for (const j of jobs) {
+    const m = CHILD.exec(j.id || ''), p = m && by[`${j.namespace}/${m[1]}`];
+    if (!m) { out.push(j); continue; }
+    if (!p) continue;   // parent not listed: drop the leftover anyway
+    const k = p.children ||= { pending: 0, running: 0, dead: 0 };
+    k[j.status === 'running' || j.status === 'pending' ? j.status : 'dead']++;
+  }
+  return out;
+}
+function kidsLine(k) {
+  if (!k) return '';
+  const parts = [['running', 'running'], ['pending', 'pending'], ['dead', 'finished']].filter(([n]) => k[n]).map(([n, t]) => `${k[n]} ${t}`);
+  return parts.length ? `<div class="sub">instances: ${parts.join(' · ')}</div>` : '';
+}
 function clusterCard(c, now) {
   const s = c.status, age = c.reported ? now - c.reported : null, stale = age == null || age > 60;
   const ci = Object.fromEntries(c.deploys.map(d => [`${d.namespace}/${d.job}`, d]));
-  const jobs = s?.jobs || [];
+  const jobs = foldChildren(s?.jobs || []);
   const head = `<div class="row" style="gap:10px;flex-wrap:wrap"><h2 style="margin:0">⬡ ${esc(c.name)}</h2>${!WS && c.workspace ? `<span class="tag">${esc(c.workspace)}</span>` : ''}
     ${!c.reported ? '<span class="st pending">no report yet</span>' : !s.ok ? `<span class="st failed">query failed</span>` : stale ? `<span class="st allowed_failure">stale</span>` : '<span class="st running">live</span>'}
     <span class="sub">${c.reported ? `as of ${ago(c.reported)} · ${esc(c.reporter)}` : ''} · Secrets <code>${esc(c.addr_secret)}</code>${c.token_secret ? ` / <code>${esc(c.token_secret)}</code>` : ' · no ACL token'}${Object.keys(c.props || {}).length ? ` · ${Object.keys(c.props).length} properties` : ''}</span><span class="sp"></span>
@@ -800,7 +819,7 @@ function clusterCard(c, now) {
     return `<tr class="${j.tracked ? '' : 'other'}"><td><b>${esc(j.id)}</b>${j.namespace !== 'default' ? ` <span class="sub">${esc(j.namespace)}</span>` : ''}${j.type && j.type !== 'service' ? ` <span class="sub">${esc(j.type)}</span>` : ''}</td>
       <td>${nst(j.stop ? 'stopped' : j.status, j.stop ? 'cancelled' : NJ[j.status])}${j.version != null ? ` <span class="sub">v${j.version}</span>` : ''}${j.error ? ` <span class="err">${esc(j.error)}</span>` : ''}</td>
       <td>${dep ? `${nst(dep.status, ND[dep.status])} <span class="sub">${dep.healthy}/${dep.desired} healthy${dep.unhealthy ? `, ${dep.unhealthy} unhealthy` : ''}</span>${dep.description ? `<div class="sub">${esc(dep.description)}</div>` : ''}` : '<span class="sub">–</span>'}</td>
-      <td>${allocs(j.allocs)}</td>
+      <td>${allocs(j.allocs)}${kidsLine(j.children)}</td>
       <td class="mono">${(j.images || []).map(esc).join('<br>')}${d && d.image && j.images && !j.images.includes(d.image) ? `<div class="warn">CI: ${esc(d.image)}</div>` : ''}</td>
       <td>${d ? `<a href="#/runs/${d.run}">${esc(d.pipeline)} #${d.number}</a> <span class="sub">${ago(d.t)}</span>${verifyTag(d)}` : '<span class="sub">–</span>'}</td></tr>`;
   }).join('');
