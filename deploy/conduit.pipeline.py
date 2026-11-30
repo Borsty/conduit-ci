@@ -132,17 +132,21 @@ def publish(ctx):
     if not version or not all(c.isalnum() or c in "._-" for c in version) or len(version) > 128:
         raise StepFailed("parameter version missing or invalid (letters, digits, . _ -)")
     if param_true(ctx.params.get("publish_gate", "true")):
-        ctx.approve(f"Publish conduit-ci:{ctx.vars['tag']} as {repo}:{version} and :latest?")
+        ctx.approve(f"Publish commit {ctx.vars['tag']} as {repo}:{version} and :latest?")
     with tempfile.TemporaryDirectory(prefix="conduit-docker-") as cfg:
         env = {"DOCKER_CONFIG": cfg}
         if ctx.params.get("registry_secret"):
             user, pw = ctx.login(ctx.params["registry_secret"])
             ctx.sh(f"printf %s \"$REG_PW\" | docker login {shlex.quote(registry_host(repo))} "
                    f"-u {shlex.quote(user)} --password-stdin", env={**env, "REG_PW": pw})
-        src = f"conduit-ci:{ctx.vars['tag']}"
+        # Rebuild with VERSION=<version> so the UI and /api/health show the release, not the commit. Same sources as
+        # the verified build; every layer up to ARG VERSION comes from the cache, only the last metadata layer differs.
+        src = f"{repo}:{version}"
+        ctx.docker_build(src, context="..", build_args={"VERSION": version})
+        ctx.sh(f"docker tag {shlex.quote(src)} {shlex.quote(f'{repo}:latest')}")
         for t in (version, "latest"):
-            ctx.sh(f"docker tag {src} {shlex.quote(f'{repo}:{t}')} && docker push {shlex.quote(f'{repo}:{t}')}", env=env)
-            ctx.sh(f"docker rmi {shlex.quote(f'{repo}:{t}')}", env=env, check=False)   # drop the extra tag, keep src
+            ctx.sh(f"docker push {shlex.quote(f'{repo}:{t}')}", env=env)
+        ctx.sh(f"docker rmi {shlex.quote(src)} {shlex.quote(f'{repo}:latest')}", check=False)   # keep the agent's image store small
     ctx.ui.badge("Published", f"{repo}:{version}, latest", tone="ok")
 
 
