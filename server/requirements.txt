@@ -1,2 +1,2 @@
-cryptography>=44,<47
+cryptography>=48.0.1,<51
 pyyaml>=6,<7

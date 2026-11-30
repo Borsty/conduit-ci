@@ -3,10 +3,12 @@
 #   docker run conduit-ci agent --server URL …    build agent (needs the Docker socket, see docs/deployment.md)
 #   docker run conduit-ci adduser admin           any other server.py command (token, setsecret, config, …)
 FROM python:3.13-alpine
-RUN apk add --no-cache docker-cli git openssh-client
+# apk upgrade: take the Alpine security fixes released after the base image was built
+RUN apk upgrade --no-cache && apk add --no-cache docker-cli git openssh-client
 WORKDIR /app
 COPY server/requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+# pip is not needed at runtime; removing it also drops its vendored libraries (urllib3, msgpack, …) and their CVEs
+RUN pip install --no-cache-dir -r requirements.txt && pip uninstall -y pip
 COPY server/server.py ./
 COPY server/conduit_server ./conduit_server
 COPY server/static ./static
