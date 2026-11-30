@@ -10,7 +10,7 @@ p = Pipeline("shop-api", image="maven:3.9-eclipse-temurin-21", caches={"m2": "/r
 
 @p.step()
 def build(ctx):
-    kit.maven(ctx, "verify")                       # runs mvn, publishes JUnit results as widgets
+    kit.maven(ctx, "verify")                       # runs mvn, JUnit results in the Tests card + widgets
 
 @p.step(needs=[build], image="host")
 def image(ctx):
@@ -233,8 +233,8 @@ from the secrets named on the cluster. Which Nomad ACL policy the token needs: [
 
 | Function | |
 |---|---|
-| `kit.maven(ctx, goals="verify", args="")`, `kit.gradle(ctx, tasks="build")` | Build with caches; JUnit results as widgets |
-| `kit.junit(ctx, pattern)` | Parse JUnit XML into badge + table |
+| `kit.maven(ctx, goals="verify", args="")`, `kit.gradle(ctx, tasks="build")` | Build with caches; JUnit results in the Tests card (every case) and as widgets |
+| `kit.junit(ctx, pattern, label)` | JUnit XML into the Tests card (via `ctx.test_report`, never fails the step) plus a pass-rate widget; clicking the widget opens the list of all cases |
 | `kit.snyk(ctx, mode, threshold="high", report_only=False)` | Snyk `test` / `code` / `container` / `iac`, secret `SNYK_TOKEN`; fails at `threshold`. `report_only=True`: findings never fail the step; a scan that could not run (token, network, no project) marks it yellow (`allowed_failure`), the run goes on |
 | `kit.ecr_login(ctx, registry, auth=None)` | `docker login` to ECR; `auth` from `kit.cloud_auth` (`"aws-keys"` or `"aws"` with `image=kit.AWS_CLI_IMAGE`). Returns `{"DOCKER_CONFIG": …}` for `docker_build`/`docker_push` |
 | `kit.fill_placeholders(ctx, src, secret, pattern=kit.placeholders.JENKINS)` | Fills `{{PROPERTY_X}}` in `src` from a properties secret into `.conduit-secrets/…` (missing keys fail the step); returns that path, e.g. for `kit.nomad_deploy` |

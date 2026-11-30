@@ -441,7 +441,7 @@ class Context:
         self.log(f"{'✗' if bad else '✓'} tests{' ' + label if label else ''}: {r['passed']} passed, {r['failed']} failed, "
                  f"{r['errors']} errors, {r['skipped']} skipped ({r['files']} file(s), {r['time']:.1f}s)")
         for c in r["cases"]:
-            if c["status"] != "skipped":
+            if c["status"] in ("failed", "error"):
                 self.log(f"  ✗ {c['classname'] + '.' if c['classname'] else ''}{c['name']}: {c['message']}")
         self.reporter.emit("tests", step=self.step, label=label[:64], **r)
         if upload:

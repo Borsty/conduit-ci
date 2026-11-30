@@ -171,8 +171,8 @@ def step_times(pipeline: str, limit=10) -> dict:
 
 
 def flaky_tests(pipeline: str, limit=30) -> list[dict]:
-    """Cases that both failed and passed within the last ``limit`` runs that reported tests. Only non-passed cases
-    are stored, so a case counts as passed in a run whose report with the same label does not list it. Flaky: the
+    """Cases that both failed and passed within the last ``limit`` runs that reported tests. A case counts as
+    passed in a run whose report with the same label does not list it as failed (older runs stored only non-passed). Flaky: the
     result changed at least twice, or it failed and passed on the same commit."""
     reps = rows("SELECT t.run, t.number, t.label, t.step, t.cases, r.meta FROM tests t JOIN runs r ON r.id=t.run "
                 "WHERE t.pipeline=? AND t.number IN (SELECT DISTINCT number FROM tests WHERE pipeline=? "
@@ -295,12 +295,12 @@ class _Batch:
                                str(ev.get("name", ""))[:300], str(ev.get("digest") or "")[:100], t))
 
     def on_tests(self, ev, t, step):
-        """Test report of ctx.test_report: counts and non-passed cases in their own table, the event stays small."""
+        """Test report of ctx.test_report: counts and the cases (failed first) in their own table, the event stays small."""
         r, n = self.run, lambda k: max(0, int(ev.get(k) or 0))
         s = lambda c, k, cap: str(c.get(k) or "")[:cap]
         cases = [{"name": s(c, "name", 300), "classname": s(c, "classname", 300), "status": s(c, "status", 16),
                   "time": float(c.get("time") or 0), "message": s(c, "message", 500), "output": s(c, "output", 2000)}
-                 for c in (ev.pop("cases", None) or [])[:200] if isinstance(c, dict)]
+                 for c in (ev.pop("cases", None) or [])[:2000] if isinstance(c, dict)]
         self.tests.append((r["id"], r["pipeline"], r["number"], str(step)[:64], str(ev.get("label") or "")[:64],
                            n("total"), n("passed"), n("failed"), n("errors"), n("skipped"),
                            float(ev.get("time") or 0), json.dumps(cases, ensure_ascii=False)[:1_000_000], t))

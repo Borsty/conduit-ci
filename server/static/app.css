@@ -285,6 +285,8 @@ label.check input { width: auto; margin: 0; }
 .trend i { display: block; min-height: 0; }
 .cases { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; }
 .cases summary { cursor: pointer; }
+.tcases tr.grp td { padding-top: 10px; text-align: left !important; width: auto !important; } .tcases td:first-child { width: 1%; white-space: nowrap; } .tcases td:last-child { width: 1%; white-space: nowrap; text-align: right; }
+.w.click { cursor: pointer; } .w.click:hover { border-color: var(--acc); }
 .cases pre { white-space: pre-wrap; max-height: 320px; overflow: auto; margin: 6px 0 8px; padding: 8px; font-size: 12px; background: rgba(127,127,127,.08); border-radius: 6px; }
 .pbar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin: 6px 0; }
 .pbar i { display: block; height: 100%; background: var(--c); transition: width .4s; }

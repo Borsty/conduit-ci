@@ -5,7 +5,7 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-MAX_CASES = 200          # non-passed cases sent to the server per report
+MAX_CASES = 2000         # cases sent to the server per report: failed/error first, then skipped, then passed
 MAX_MESSAGE, MAX_OUTPUT = 500, 2000
 
 
@@ -25,7 +25,8 @@ def _cases(root):
 
 
 def parse(path) -> dict:
-    """{total, passed, failed, errors, skipped, time, cases: [non-passed]} of one file. Raises ValueError."""
+    """{total, passed, failed, errors, skipped, time, cases} of one file (passed cases without message/output).
+    Raises ValueError."""
     try:
         root = ET.parse(path).getroot()
     except ET.ParseError as e:
@@ -40,10 +41,13 @@ def parse(path) -> dict:
         if bad is None:
             # Surefire reruns: <flakyFailure> next to a pass means it passed in the end
             out["passed"] += 1
+            if len(out["cases"]) < MAX_CASES:
+                out["cases"].append({"name": tc.get("name", "?")[:300], "classname": (tc.get("classname") or "")[:300],
+                                     "status": "passed", "time": _f(tc.get("time")), "message": "", "output": ""})
             continue
         status = {"failure": "failed", "error": "errors", "skipped": "skipped"}[bad.tag]
         out[status] += 1
-        if len(out["cases"]) < MAX_CASES:
+        if len(out["cases"]) < MAX_CASES or status != "skipped":   # failures always (collect() caps)
             text = (bad.text or "").strip()
             sysout = "\n".join(x.text.strip() for x in tc.findall("system-out") + tc.findall("system-err") if x.text)
             out["cases"].append({
@@ -55,7 +59,7 @@ def parse(path) -> dict:
 
 
 def collect(files) -> dict:
-    """Sums several files; failed/error cases first in the case list."""
+    """Sums several files; failed/error cases first in the case list, passed last."""
     total = {"total": 0, "passed": 0, "failed": 0, "errors": 0, "skipped": 0, "time": 0.0, "cases": [], "files": 0}
     for f in files:
         r = parse(f)
@@ -63,7 +67,8 @@ def collect(files) -> dict:
         for k in ("total", "passed", "failed", "errors", "skipped", "time"):
             total[k] += r[k]
         total["cases"] += r["cases"]
-    total["cases"] = sorted(total["cases"], key=lambda c: c["status"] == "skipped")[:MAX_CASES]
+    rank = {"failed": 0, "error": 0, "skipped": 1, "passed": 2}
+    total["cases"] = sorted(total["cases"], key=lambda c: rank.get(c["status"], 0))[:MAX_CASES]
     total["time"] = round(total["time"], 3)
     return total
 
